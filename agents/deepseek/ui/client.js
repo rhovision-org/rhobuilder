@@ -692,7 +692,16 @@ function Readiness({ readiness }) {
           ),
           h(
             'div',
-            { style: { display: 'grid', gap: 9, marginTop: 8 } },
+            {
+              style: {
+                display: 'grid',
+                gap: 9,
+                marginTop: 8,
+                maxHeight: 320,
+                overflowY: 'auto',
+                paddingRight: 6,
+              },
+            },
             checks.map((check) => {
               const optional =
                 Boolean(selectedMode) &&
