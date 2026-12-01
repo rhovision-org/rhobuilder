@@ -67,10 +67,18 @@ values. See [Studio tour](ui.md) and [Studio contract](studio-spec.md).
 ## Provider credentials
 
 A model-provider key is written through the DSH credential store, not the repository. The
-studio API returns provider declarations only (label, route, endpoint, model list and the
-credential ref name); it never returns the key, an environment value or a masked preview.
+studio API returns provider declarations only (label, route, endpoint, model list, billing
+and docs URLs, and the credential ref name), plus a home-relative credential-store path and
+the stored ref names. It never returns the key, an environment value or a masked preview.
 The key input is a password field, is cleared on success, and is never logged, placed in a
 URL or persisted in browser storage. A missing key is a setup state, not a failed check.
+
+The same setup dialog is always reachable from **Studio → Providers**, the readiness card
+and **Rhobuilder settings**, so a key can be replaced after first run. Billing links are
+plain external `https://` links supplied by `harness.toml`; they carry no ref, key, token or
+user identifier. The quota notice explains a provider-account limit and never reads the
+key. The default `~/.dsh` home is shared with other DSH sessions; the launcher writes only
+the rhobuilder skill set there and never copies credential values between homes.
 
 ## Integrity
 

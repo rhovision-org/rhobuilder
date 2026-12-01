@@ -72,6 +72,10 @@ function harness({
   families = {},
   skillProfiles = {},
   defaults = {},
+  dshHome = '',
+  credentialStore = '',
+  storedKeyRefs = [],
+  legacyKeyHome = '',
 } = {}) {
   const routes = []
   let tap
@@ -99,6 +103,10 @@ function harness({
     families,
     skillProfiles,
     defaults,
+    dshHome,
+    credentialStore,
+    storedKeyRefs,
+    legacyKeyHome,
   })
   return { tap, routes, ctx }
 }
@@ -154,6 +162,8 @@ test('studio providers are declarations only', async () => {
       api: 'openai-completions',
       defaultModel: 'gpt-5.5',
       models: ['gpt-5.5'],
+      billingURL: 'https://platform.openai.com/usage',
+      docsURL: 'https://platform.openai.com/docs',
     },
   ]
   const { routes } = harness({ admit: () => ({}), providers })
@@ -221,6 +231,10 @@ test('studio catalog describes skills, families and capabilities', async () => {
     families: pairFamily(),
     skillProfiles: { core: ['rhobuilder-rholang'] },
     defaults: { family: 'pair', skillProfile: 'core' },
+    dshHome: '~/.dsh',
+    credentialStore: '~/.dsh/.credentials.yaml',
+    storedKeyRefs: ['DEEPSEEK_API_KEY'],
+    legacyKeyHome: '~/checkout/.dsh-home',
   })
   const route = routes.find((item) => item.path === '/rhobuilder/api')
   const res = await call(route, '/rhobuilder/api/studio/catalog')
@@ -230,7 +244,12 @@ test('studio catalog describes skills, families and capabilities', async () => {
   assert.equal(value.skills.length, 1)
   assert.equal(value.families.pair.root, 'architect')
   assert.deepEqual(value.skillProfiles.core, ['rhobuilder-rholang'])
+  assert.equal(value.dshHome, '~/.dsh')
+  assert.equal(value.credentialStore, '~/.dsh/.credentials.yaml')
+  assert.deepEqual(value.storedKeyRefs, ['DEEPSEEK_API_KEY'])
+  assert.equal(value.legacyKeyHome, '~/checkout/.dsh-home')
   assert.equal(typeof value.capabilities.agentPresets, 'boolean')
+  assert.doesNotMatch(res.body, /sk-[A-Za-z0-9]/)
 })
 
 test('studio status reports capability probes', async () => {

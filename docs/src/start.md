@@ -26,8 +26,10 @@ Open the printed token URL. On first start the studio asks for a provider and AP
 the endpoint prefilled. The **Studio** panel chooses the model, permission, agent family
 and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
 primitives, examples, the design composer, project status and testnet preflight. Use
-`--port` to avoid a collision and `--no-open` on a remote machine. The normative contract
-is [Studio contract](studio-spec.md).
+**Studio → Providers** to replace a key later; a `Request quota exhausted` notice means the
+provider account, not rhobuilder, is out of credit. Use `--port` to avoid a collision and
+`--no-open` on a remote machine. The normative contract is
+[Studio contract](studio-spec.md).
 
 ## 3. Start a design
 

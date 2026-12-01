@@ -13,8 +13,9 @@ python3 tools/launch_dsh.py            # source checkout
 
 There is no `web`/`headless` choice and no required mode flag. The launcher pins the
 checkout as the DSH workspace, exports the active skill pack, and starts the web profile.
-`--port` avoids a collision, `--no-open` is useful on a remote machine, and `--workspace`
-opens another registered workspace.
+It uses `--dsh-home`, else `DSH_HOME`, else the stable user-level `~/.dsh`, so the key
+survives upgrades and checkout changes. `--port` avoids a collision, `--no-open` is useful
+on a remote machine, and `--workspace` opens another registered workspace.
 
 Automation uses `--check --json`, `--print-config`, `--dry-run` and
 `--headless --provider <slug> --model <id> "…"`. These are documented as escape hatches,
@@ -32,10 +33,13 @@ not as the normal start path.
   - **Skills** — the full catalog with the `core`, `formal`, `review` and `full` packs.
     The active set is exported to a session-scoped root; a toggle applies from the next
     turn. `rhobuilder-build` is always included.
-  - **Providers** — the preloaded provider list. The key is entered in the setup dialog or
-    `Settings → Models`, never here and never returned by the studio API.
+  - **Providers** — the preloaded provider list with a **Key stored / No key** badge,
+    **Connect or replace key**, a billing/usage link and the launcher credential-store path.
+    The key is entered in the setup dialog or `Settings → Models`, never returned by the
+    studio API.
 - **Rhobuilder dashboard**:
-  - **Readiness** — required/setup/warn checks with install hints.
+  - **Readiness** — a local report with **Re-check**, **Show checks**, per-row **Show fix**
+    and **Copy**, and **Set up provider** for the key/provider rows.
   - **Networks** — devnet local, testnet gated, mainnet refused.
   - **Primitive graph** — 16 primitives, 5 cross-app edges and owner counts.
   - **Design composer** — build a `rhobuilder.design/v1` draft, validate it in memory, then
@@ -62,10 +66,30 @@ its endpoint is prefilled. Paste the key; it goes to the DSH credential store. A
 already stored may be left blank. The composer stays blocked until a model is routable, and
 the studio selects the provider's declared default model.
 
-The provider table lives in `agents/deepseek/harness.toml`. A web launch deliberately does
-not write provider rows into the overlay, because an overlay config would shadow later
-settings writes. The studio API returns declarations only: label, route, endpoint, model
-list and the credential ref name.
+The same dialog is always available from **Studio → Providers**, the readiness card and
+**Settings → Rhobuilder settings**. This is the route to replace an expired key or switch
+providers after first run; stock **Settings → Models** remains a fallback. The dialog shows
+**Key stored** or **No key**, never the key or a masked preview.
+
+`Request quota exhausted` is a provider-account limit, not a rhobuilder limit. The studio
+replaces DSH's generic `QUOTA` toast with a notice that links the provider's billing/usage
+page and offers **Connect or replace key**. DSH's own account-balance notice
+(`ACCOUNT_QUOTA`) is left alone; that account route is disabled in the web overlay because
+rhobuilder uses provider API keys.
+
+The provider table lives in `agents/deepseek/harness.toml` and includes the billing and
+docs URLs. A web launch deliberately does not write provider rows into the overlay, because
+an overlay config would shadow later settings writes. The studio API returns declarations
+only: label, route, endpoint, model list, billing/docs URLs and the credential ref name.
+
+## What belongs to DSH
+
+The bottom-left **More** menu, its **Feedback** link, the **credits/top-up** account view
+and **Settings → General → Open configuration file** are DeepSeek Harness chrome. The
+feedback form is DSH's. `Open configuration file` edits DSH's settings document
+(model/provider configuration); it is not the rhobuilder key store and cannot be moved
+without forking DSH. Use **Studio → Providers** for the rhobuilder key. Rhobuilder docs and
+the issue tracker are linked from **Settings → Rhobuilder settings**.
 
 ## Save containment
 
@@ -94,4 +118,6 @@ the browser cookie. See [Security model](security.md) and
 The title/favicon/description are applied through the supported `webServer.tapIndex`
 transform, not by editing DSH’s minified dist. The mark is an original SVG in
 `agents/deepseek/ui/assets`; the CSS uses `--dsw-alias-*` tokens with rhobuilder accents.
-Do not fork `@deepseek-ai/dsh-web-frontend`.
+Text, form fields, buttons and badges use the label, error/warn/success, border and layer
+tokens, so dark theme gets light text and light theme gets dark text. Do not hard-code a
+single theme’s ink or paper colour. Do not fork `@deepseek-ai/dsh-web-frontend`.

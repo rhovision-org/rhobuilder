@@ -75,16 +75,26 @@ register it, the studio falls back to a shared family root and says so.
 
 ## Providers
 
-`[providers.*]` declares the label, route, endpoint, credential ref, default model and
-model list for DeepSeek, OpenAI, Anthropic, Kimi, MiniMax and a custom gateway. A web launch
-leaves the provider rows unconfigured so the setup dialog and `Settings → Models` own the
-user settings layer. The studio API returns declarations only; the key is written through
-the DSH credential store and never logged or returned. See [Studio tour](ui.md).
+`[providers.*]` declares the label, route, endpoint, credential ref, default model, model
+list and billing/docs URLs for DeepSeek, OpenAI, Anthropic, Kimi, MiniMax and a custom
+gateway. A web launch leaves the provider rows unconfigured so the setup dialog and
+`Settings → Models` own the user settings layer. The studio API returns declarations only;
+the key is written through the DSH credential store and never logged or returned. See
+[Studio tour](ui.md).
+
+The same provider dialog is always reachable from **Studio → Providers**, readiness and
+**Rhobuilder settings**. The plugin registers a `shell.quota-notice` entry that claims only
+DSH's `QUOTA` code (API-key provider quota) and leaves `ACCOUNT_QUOTA` to DSH's account UI.
+The notice links the provider's billing/usage declaration and offers key replacement. DSH's
+**More**, **Feedback**, **credits** and **Open configuration file** are stock chrome, not
+rhobuilder; the project does not fork DSH to move them. With the default `~/.dsh` home,
+credentials and the exported skills root are shared with other DSH sessions in that home.
 
 ## Permissions and distribution
 
-The launcher sets `DSH_PERMISSION_MODE=workspace-write`, a repo-local `DSH_HOME`, and never
-uses `danger-full-access` or `sdk-minimal`. The session console can switch a session between
+The launcher sets `DSH_PERMISSION_MODE=workspace-write`, one authoritative `DSH_HOME`
+(`--dsh-home` > `DSH_HOME` > `~/.dsh`), and never uses `danger-full-access` or
+`sdk-minimal`. The session console can switch a session between
 `workspace-write` and `read-only`; it does not offer full access. There is no DSH plugin
 marketplace; install by cloning the repo and launching from it, or mount the
 dependency-free plugin by absolute path in your own overlay. A Claude Code `SKILL.md`

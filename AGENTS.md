@@ -19,17 +19,25 @@ primitives, and refuses duplicate commodity primitives.
   refused unless a recorded user override names the reason.
 - **Mainnet is gated.** No rhovision mainnet exists for rholo. The profile is read-only
   and refuses deploys.
-- **No secrets in the tree.** Keys stay in a keystore under the working directory, mode
-  600. `.devnet/`, `.testnet/`, `.dsh-home/` and generated manifests are ignored.
+- **No secrets in the tree.** Keys live in the DSH credential store under the DSH home
+  (`--dsh-home` > `DSH_HOME` > `~/.dsh`), mode 600. `.devnet/`, `.testnet/`, the legacy
+  `.dsh-home/` and generated manifests are ignored. Never copy credential values between
+  homes; report ref names and paths only.
 - **DSH is a preview.** Pin the tested version in `agents/deepseek/harness.toml`. Keep
   declarative DSH configuration in `tools/launch_dsh.py`; the studio host may register a
   session-scoped copy of a launcher-defined preset with a substituted skill root, and may
-  write only the contained `.dsh/studio/...` tree. Verify with `--dump-config` when a
-  runtime is available. The plugin imports nothing from `@deepseek-ai/*`; its `spawn` is
-  trusted host code, so keep tools narrow and never build a shell string from model input.
-- **Credentials stay out of host responses.** The studio API returns provider declarations
-  only; a key goes through the DSH credential store and is never logged, returned, put in a
-  URL or persisted in browser storage.
+  write only the contained `.dsh/studio/...` tree. Provider user settings are written by
+  the plugin through DSH's `remote.settings`/`remote.credentials` services; the launcher
+  supplies declarations. The plugin registers a `shell.quota-notice` entry for `QUOTA` only
+  and leaves `ACCOUNT_QUOTA` to DSH. The bottom-left More/Feedback, credits and Open
+  configuration file are DSH-owned chrome; do not fork DSH to move them. Verify with
+  `--dump-config` when a runtime is available. The plugin imports nothing from
+  `@deepseek-ai/*`; its `spawn` is trusted host code, so keep tools narrow and never build
+  a shell string from model input.
+- **Credentials stay out of host responses.** The studio API returns provider declarations,
+  a home-relative store path and ref names only; a key goes through the DSH credential
+  store and is never logged, returned (not even masked), put in a URL or persisted in
+  browser storage.
 - **Skills are selected, not accumulated.** `skills.toml` is the catalog and the pack
   source; a session exports only its active set. Critical rules stay inline in `SKILL.md`;
   `references/` are not auto-read, so name the files to read.

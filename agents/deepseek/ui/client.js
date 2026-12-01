@@ -8,8 +8,11 @@ function h(type, props, ...children) {
 }
 
 const BRAND = 'var(--rb-brand, #0f766e)'
-const INK = 'var(--rb-ink, #0b1220)'
-const PAPER = 'var(--rb-paper, #f7f5ef)'
+const INK = 'var(--dsw-alias-label-primary, #1f2328)'
+const LINK = 'var(--dsw-alias-link, #0f766e)'
+const ERROR = 'var(--dsw-alias-label-error, #b42318)'
+const WARN = 'var(--dsw-alias-state-warn-label, #b45309)'
+const OK = 'var(--dsw-alias-state-success-primary, #0f766e)'
 const MUTED = 'var(--dsw-alias-label-secondary, #5b6472)'
 const BORDER = 'var(--dsw-alias-border-l1, #d8d5cc)'
 const SOFT = 'var(--dsw-alias-bg-layer-1, #ffffff)'
@@ -44,9 +47,9 @@ const STARTERS = [
 
 function Badge({ tone = 'neutral', children }) {
   const colours = {
-    ok: ['#0f766e', 'rgba(15,118,110,0.12)'],
-    warn: ['#b45309', 'rgba(180,83,9,0.12)'],
-    fail: ['#b42318', 'rgba(180,35,24,0.12)'],
+    ok: [OK, 'rgba(15,118,110,0.12)'],
+    warn: [WARN, 'rgba(180,83,9,0.12)'],
+    fail: [ERROR, 'rgba(180,35,24,0.12)'],
     neutral: [MUTED, 'var(--dsw-alias-bg-layer-2, #f3f1eb)'],
   }
   const [colour, background] = colours[tone] ?? colours.neutral
@@ -146,7 +149,7 @@ function Hero({ hero, children }) {
           maxWidth: 760,
           margin: '0 auto 18px',
           borderLeft: `4px solid ${BRAND}`,
-          background: 'var(--dsw-alias-bg-elevated, #fbfaf7)',
+          background: 'var(--dsw-alias-bg-layer-2, #f3f1eb)',
           color: INK,
         },
       },
@@ -223,20 +226,26 @@ function Starters({ inputActions }) {
 function useApi(path, initial) {
   const [value, setValue] = React.useState(initial)
   const [error, setError] = React.useState(null)
+  const [loading, setLoading] = React.useState(false)
+  const [nonce, setNonce] = React.useState(0)
   React.useEffect(() => {
     let live = true
-    fetch(path, { credentials: 'same-origin' })
+    setLoading(true)
+    setError(null)
+    const target = nonce === 0 ? path : `${path}${path.includes('?') ? '&' : '?'}refresh=1`
+    fetch(target, { credentials: 'same-origin' })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}; open the harness with its token link`)
         return response.json()
       })
       .then((data) => live && setValue(data))
       .catch((exc) => live && setError(String(exc?.message ?? exc)))
+      .finally(() => live && setLoading(false))
     return () => {
       live = false
     }
-  }, [path])
-  return { value, error }
+  }, [path, nonce])
+  return { value, error, loading, refresh: () => setNonce((current) => current + 1) }
 }
 
 function statusTone(status) {
@@ -557,7 +566,7 @@ function DesignComposer() {
         'div',
         { style: { marginTop: 10 } },
         h(Badge, { tone: view.ok ? 'ok' : 'fail' }, view.ok ? 'Design valid' : `Design ${view.verdict}`),
-        view.error && h('p', { style: { color: '#b42318' } }, view.error),
+        view.error && h('p', { style: { color: ERROR } }, view.error),
         view.conflicts.map((conflict) =>
           h(
             'p',
@@ -588,7 +597,7 @@ function DesignComposer() {
     save.state === 'exists' &&
       h(
         'p',
-        { style: { color: '#b45309', marginTop: 8 } },
+        { style: { color: WARN, marginTop: 8 } },
         `${save.path} already exists. `,
         h(
           'button',
@@ -596,45 +605,103 @@ function DesignComposer() {
           'Overwrite design.json',
         ),
       ),
-    save.state === 'error' && h('p', { style: { color: '#b42318' } }, `Design action failed: ${save.message}`),
+    save.state === 'error' && h('p', { style: { color: ERROR } }, `Design action failed: ${save.message}`),
   )
 }
 
 function Readiness({ readiness }) {
   const checks = Array.isArray(readiness.value?.checks) ? readiness.value.checks : []
   const setup = Array.isArray(readiness.value?.setupRequired) ? readiness.value.setupRequired : []
+  const needsProvider = checks.some(
+    (check) =>
+      (check.name === 'api-key' || check.name === 'providers') && check.status !== 'ok',
+  )
   return h(
     Card,
     {
       title: 'Readiness',
-      subtitle: 'What this machine can do now. Missing setup is shown, never hidden as a pass.',
+      subtitle:
+        'Local readiness report. Each item names a check; use Show fix for the remedy. Missing setup is never hidden as a pass.',
       aside: h(Badge, { tone: readiness.value?.ok ? 'ok' : 'warn' }, readiness.value?.ok ? 'Ready' : 'Setup required'),
     },
-    readiness.error && h('p', { style: { color: '#b42318' } }, readiness.error),
-    checks.length === 0 &&
-      h('p', { style: MUTED_TEXT }, readiness.value?.note || 'Readiness has not been checked yet.'),
     h(
       'div',
-      { style: { display: 'grid', gap: 7, marginTop: 8 } },
-      checks.map((check) =>
-        h(
-          'div',
-          {
-            key: check.name,
-            style: { display: 'grid', gridTemplateColumns: '110px 90px 1fr', gap: 8, alignItems: 'baseline' },
-          },
-          h('strong', { style: { fontSize: 13 } }, check.name),
-          h(Badge, { tone: statusTone(check.status) }, check.status),
-          h('span', { style: MUTED_TEXT }, check.detail),
-        ),
+      { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 } },
+      h(
+        'button',
+        {
+          type: 'button',
+          style: BUTTON,
+          disabled: readiness.loading === true,
+          onClick: () => readiness.refresh?.(),
+        },
+        readiness.loading ? 'Checking…' : 'Re-check',
       ),
+      needsProvider &&
+        h(
+          'button',
+          {
+            type: 'button',
+            style: { ...BUTTON, background: BRAND, color: '#ffffff', borderColor: BRAND },
+            onClick: () => openProviderSetup(),
+          },
+          'Set up provider',
+        ),
     ),
+    readiness.error && h('p', { style: { color: ERROR } }, readiness.error),
     setup.length > 0 &&
       h(
         'p',
         { style: { ...MUTED_TEXT, marginTop: 10 } },
-        `Blocking setup: ${setup.join(', ')}. Open the setup instructions in the CLI handoff below.`,
+        `Blocking setup: ${setup.join(', ')}. Use the row actions or Show fix below.`,
       ),
+    checks.length === 0
+      ? h('p', { style: MUTED_TEXT }, readiness.value?.note || 'Readiness has not been checked yet.')
+      : h(
+          'details',
+          { style: { marginTop: 10 } },
+          h(
+            'summary',
+            { style: { cursor: 'pointer', ...MUTED_TEXT } },
+            `Show checks (${checks.length})`,
+          ),
+          h(
+            'div',
+            { style: { display: 'grid', gap: 9, marginTop: 8 } },
+            checks.map((check) =>
+              h(
+                'div',
+                { key: check.name },
+                h(
+                  'div',
+                  {
+                    style: {
+                      display: 'grid',
+                      gridTemplateColumns: '110px 90px 1fr',
+                      gap: 8,
+                      alignItems: 'baseline',
+                    },
+                  },
+                  h('strong', { style: { fontSize: 13 } }, check.name),
+                  h(Badge, { tone: statusTone(check.status) }, check.status),
+                  h('span', { style: MUTED_TEXT }, check.detail),
+                ),
+                check.hint &&
+                  h(
+                    'details',
+                    { style: { margin: '4px 0 0 118px' } },
+                    h('summary', { style: { cursor: 'pointer', ...MUTED_TEXT } }, 'Show fix'),
+                    h('p', { style: { ...MUTED_TEXT, margin: '4px 0' } }, check.hint),
+                    h(
+                      'button',
+                      { type: 'button', style: BUTTON, onClick: () => copyText(check.hint) },
+                      'Copy',
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        ),
   )
 }
 
@@ -717,6 +784,100 @@ let STUDIO_PROVIDERS = []
 let preferredProvider
 const STUDIO_SESSION_TOKENS = new Map()
 
+let providerCatalogPromise
+let providerSetupOpen = false
+let providerSetupSlug = ''
+let providerSetupVersion = 0
+const providerSetupListeners = new Set()
+
+function notifyProviderSetup() {
+  for (const listener of providerSetupListeners) listener()
+}
+
+function subscribeProviderSetup(listener) {
+  providerSetupListeners.add(listener)
+  return () => providerSetupListeners.delete(listener)
+}
+
+function openProviderSetup(slug = '') {
+  providerSetupSlug = slug || ''
+  providerSetupOpen = true
+  notifyProviderSetup()
+}
+
+function closeProviderSetup() {
+  providerSetupOpen = false
+  providerSetupSlug = ''
+  notifyProviderSetup()
+}
+
+function bumpProviderSetupVersion() {
+  providerSetupVersion += 1
+  notifyProviderSetup()
+}
+
+function useProviderSetupOpen() {
+  return React.useSyncExternalStore(subscribeProviderSetup, () => providerSetupOpen)
+}
+
+function useProviderSetupVersion() {
+  return React.useSyncExternalStore(subscribeProviderSetup, () => providerSetupVersion)
+}
+
+function loadProviderCatalog(force = false) {
+  if (!force && STUDIO_PROVIDERS.length > 0) return Promise.resolve(STUDIO_PROVIDERS)
+  if (!force && providerCatalogPromise) return providerCatalogPromise
+  providerCatalogPromise = fetch('/rhobuilder/api/studio/providers', {
+    credentials: 'same-origin',
+  })
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json()
+    })
+    .then((catalog) => {
+      STUDIO_PROVIDERS = Array.isArray(catalog.providers) ? catalog.providers : []
+      return STUDIO_PROVIDERS
+    })
+    .catch((error) => {
+      providerCatalogPromise = undefined
+      throw error
+    })
+  return providerCatalogPromise
+}
+
+function safeLink(value) {
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    return ''
+  }
+  if (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    parsed.search === '' &&
+    parsed.hash === ''
+  ) {
+    return parsed.href
+  }
+  return ''
+}
+
+function providerRefs(providers) {
+  return [
+    ...new Set(
+      [...providers.map((provider) => provider.ref), 'RHOBUILDER_DSH_API_KEY'].filter(Boolean),
+    ),
+  ]
+}
+
+function billingLinks(providers) {
+  return providers
+    .map((provider) => ({ label: provider.label || provider.slug, href: safeLink(provider.billingURL) }))
+    .filter((link) => link.href)
+}
+
 function validEndpoint(value) {
   let parsed
   try {
@@ -793,6 +954,7 @@ function SetupDialog({
   onToggleEndpoint,
   onModel,
   onSubmit,
+  onClose,
 }) {
   return h(
     'div',
@@ -813,7 +975,17 @@ function SetupDialog({
     h(
       'div',
       { style: { ...CARD, width: '100%', maxWidth: 540, maxHeight: '90vh', overflow: 'auto' } },
-      h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+      h(
+        'div',
+        { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'start' } },
+        h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+        onClose &&
+          h(
+            'button',
+            { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: onClose },
+            'Close',
+          ),
+      ),
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '6px 0 12px' } },
@@ -910,7 +1082,7 @@ function SetupDialog({
             ),
           ),
         ),
-      error && h('p', { style: { color: '#b42318', fontSize: 12, margin: '10px 0 0' } }, error),
+      error && h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
       h(
         'button',
         {
@@ -986,7 +1158,7 @@ function ExampleCard({ example }) {
     plan.status === 'ok' &&
       h('p', { style: { ...MUTED_TEXT, margin: '7px 0 0' } }, `Plan: ${plan.count} files; no files written.`),
     plan.status === 'loading' && h('p', { style: MUTED_TEXT }, 'Planning…'),
-    plan.status === 'error' && h('p', { style: { color: '#b42318' } }, `Plan failed: ${plan.message}`),
+    plan.status === 'error' && h('p', { style: { color: ERROR } }, `Plan failed: ${plan.message}`),
   )
 }
 
@@ -1017,7 +1189,7 @@ function ProjectStatus() {
       subtitle:
         'Design, scaffold, tests, model and deployment are separate claims. Not run is not a pass.',
     },
-    status.error && h('p', { style: { color: '#b42318' } }, status.error),
+    status.error && h('p', { style: { color: ERROR } }, status.error),
     rows.length === 0 &&
       h('p', { style: MUTED_TEXT }, 'No fixture or saved workspace designs are available.'),
     h(
@@ -1110,7 +1282,7 @@ function Evidence() {
       title: 'Measured evidence',
       subtitle: 'What actually ran, with machine states translated. Evidence is not authority.',
     },
-    evidence.error && h('p', { style: { color: '#b42318' } }, evidence.error),
+    evidence.error && h('p', { style: { color: ERROR } }, evidence.error),
     rows.length === 0 && h('p', { style: MUTED_TEXT }, 'No evidence documents are installed.'),
     h(
       'div',
@@ -1193,7 +1365,7 @@ function Preflight() {
       title: 'Testnet campaign',
       subtitle: 'Read-only preflight. Live execution needs a separate explicit approval.',
     },
-    preflight.error && h('p', { style: { color: '#b42318' } }, preflight.error),
+    preflight.error && h('p', { style: { color: ERROR } }, preflight.error),
     h(
       'div',
       { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
@@ -1262,26 +1434,47 @@ function CliHandoff() {
   )
 }
 
-function Dashboard() {
+function Dashboard({ ctx }) {
   const summary = useApi('/rhobuilder/api/summary', { networks: {} })
   const readiness = useApi('/rhobuilder/api/readiness', { checks: [] })
   const registry = useApi('/rhobuilder/api/registry', { primitives: [], vertices: [], edges: [] })
   const examples = useApi('/rhobuilder/api/examples', { examples: [] })
   const primitives = Array.isArray(registry.value?.primitives) ? registry.value.primitives : []
   const networks = summary.value?.networks ?? {}
+  const openPanel = (id) => {
+    try {
+      ctx?.layout?.selectPanel(id)
+    } catch {
+      // The panel is registered in the same apply; a missing key is a no-op here.
+    }
+  }
   return h(
     'div',
     { style: { maxWidth: 900, margin: '0 auto', padding: '22px 18px', font: '14px/1.5 system-ui, sans-serif' } },
     h(
       'div',
-      { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 16 } },
+      { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 16, flexWrap: 'wrap' } },
       h(Wordmark, { size: 34 }),
-      h(Badge, { tone: 'ok' }, 'Design save + skill root · no signing'),
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+        h(Badge, { tone: 'ok' }, 'Workspace · no signing'),
+        h(
+          'button',
+          { type: 'button', style: BUTTON, onClick: () => openPanel('rhobuilder-studio') },
+          'Session controls',
+        ),
+        h(
+          'button',
+          { type: 'button', style: BUTTON, onClick: () => openProviderSetup() },
+          'Provider setup',
+        ),
+      ),
     ),
     h(
       'p',
       { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
-      'rhobuilder · design the unique part, reuse the primitive graph, prove and test, then plan a deploy.',
+      'rhobuilder · design the unique part, reuse the primitive graph, prove and test, then plan a deploy. Open Studio for model, permission, agent family and skill controls.',
     ),
     h(Readiness, { readiness }),
     h(
@@ -1404,6 +1597,8 @@ function StudioPanel({ ctx, sessionId }) {
   const [busy, setBusy] = React.useState(false)
   const [brief, setBrief] = React.useState('')
   const [rebranch, setRebranch] = React.useState(false)
+  const setupVersion = useProviderSetupVersion()
+  const [configuredRefs, setConfiguredRefs] = React.useState([])
 
   React.useEffect(() => {
     if (sessionId) setActive(sessionId)
@@ -1426,7 +1621,25 @@ function StudioPanel({ ctx, sessionId }) {
     return () => {
       live = false
     }
-  }, [])
+  }, [setupVersion])
+  React.useEffect(() => {
+    const providers = Array.isArray(catalog.value?.providers) ? catalog.value.providers : []
+    const refs = providerRefs(providers)
+    if (!refs.length || !ctx?.remote?.credentials?.describe) return undefined
+    let live = true
+    ctx.remote.credentials
+      .describe(refs)
+      .then((result) => {
+        if (!live || !result.ok) return
+        setConfiguredRefs(
+          refs.filter((ref) => result.value?.[ref]?.configured === true),
+        )
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [setupVersion, catalog.value?.providers])
   const choices = modelChoices(models)
   React.useEffect(() => {
     if (modelKey || choices.length === 0) return
@@ -1631,6 +1844,15 @@ function StudioPanel({ ctx, sessionId }) {
       options.map(([key, label]) => h('option', { key, value: key }, label)),
     )
 
+  const openPanel = (id) => {
+    try {
+      ctx?.layout?.selectPanel(id)
+    } catch {
+      // A missing main key is a no-op; both panels are registered in this apply.
+    }
+  }
+  const providers = Array.isArray(catalog.value?.providers) ? catalog.value.providers : []
+
   return h(
     'div',
     {
@@ -1653,7 +1875,16 @@ function StudioPanel({ ctx, sessionId }) {
         },
       },
       h(Wordmark, { size: 34 }),
-      h(Badge, { tone: 'ok' }, 'Session controls · no key held'),
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+        h(Badge, { tone: 'ok' }, 'Session controls · no key held'),
+        h(
+          'button',
+          { type: 'button', style: BUTTON, onClick: () => openPanel('rhobuilder') },
+          'Open dashboard',
+        ),
+      ),
     ),
     h(
       'p',
@@ -1751,16 +1982,79 @@ function StudioPanel({ ctx, sessionId }) {
         title: 'Providers',
         subtitle: 'Endpoints are preloaded; keys stay in the DSH credential store.',
       },
+      providers.length === 0
+        ? h('p', { style: { margin: '8px 0 0', fontSize: 13 } }, 'No providers declared.')
+        : h(
+            'div',
+            { style: { display: 'grid', gap: 9, marginTop: 8 } },
+            providers.map((provider) =>
+              h(
+                'div',
+                {
+                  key: provider.slug,
+                  style: {
+                    display: 'grid',
+                    gridTemplateColumns: '1fr auto',
+                    gap: 8,
+                    alignItems: 'center',
+                  },
+                },
+                h(
+                  'div',
+                  null,
+                  h('strong', { style: { fontSize: 13 } }, provider.label),
+                  h(
+                    'div',
+                    { style: { ...MUTED_TEXT, fontSize: 12 } },
+                    provider.defaultModel || provider.baseURL || provider.provider,
+                  ),
+                ),
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+                  h(
+                    Badge,
+                    {
+                      tone: configuredRefs.includes(provider.ref) ? 'ok' : 'warn',
+                    },
+                    configuredRefs.includes(provider.ref) ? 'Key stored' : 'No key',
+                  ),
+                  safeLink(provider.billingURL) &&
+                    h(
+                      'a',
+                      {
+                        href: safeLink(provider.billingURL),
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        style: { fontSize: 12, color: LINK },
+                      },
+                      'Billing / usage',
+                    ),
+                ),
+              ),
+            ),
+          ),
       h(
-        'p',
-        { style: { margin: '8px 0 0', fontSize: 13 } },
-        (catalog.value?.providers || []).map((provider) => provider.label).join(' · ') ||
-          'No providers declared.',
+        'div',
+        { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+        button('Connect or replace key', () => openProviderSetup(), false, 'primary'),
+        button('Refresh models', refreshModels),
       ),
       h(
         'p',
-        { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
-        'Use the setup dialog on first start, or Settings → Models, to connect or change a provider. The Studio API never returns the key.',
+        { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
+        'A blank key keeps the stored one. The Studio API never returns the key; Settings → Models remains a fallback.',
+      ),
+      catalog.value?.credentialStore &&
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+          `Launcher credential store: ${catalog.value.credentialStore}`,
+        ),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        'Quota exhausted? That is the provider account limit, not a rhobuilder limit. Use Billing / usage, or replace the key here.',
       ),
     ),
     (notice || error) &&
@@ -1772,7 +2066,7 @@ function StudioPanel({ ctx, sessionId }) {
             padding: '9px 12px',
             borderRadius: 8,
             border: `1px solid ${BORDER}`,
-            color: error ? '#b42318' : BRAND,
+            color: error ? ERROR : OK,
             background: error ? 'rgba(180,35,24,0.08)' : 'rgba(15,118,110,0.08)',
             fontSize: 13,
           },
@@ -1804,16 +2098,181 @@ function StudioPanel({ ctx, sessionId }) {
   )
 }
 
-function About() {
+function About({ ctx }) {
+  const catalog = useApi('/rhobuilder/api/studio/catalog', {
+    providers: [],
+    credentialStore: '',
+  })
+  const setupVersion = useProviderSetupVersion()
+  const [configuredRefs, setConfiguredRefs] = React.useState([])
+  const providers = Array.isArray(catalog.value?.providers) ? catalog.value.providers : []
+  React.useEffect(() => {
+    const refs = providerRefs(providers)
+    if (!refs.length || !ctx?.remote?.credentials?.describe) return undefined
+    let live = true
+    ctx.remote.credentials
+      .describe(refs)
+      .then((result) => {
+        if (!live || !result.ok) return
+        setConfiguredRefs(refs.filter((ref) => result.value?.[ref]?.configured === true))
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [setupVersion, catalog.value?.providers])
+  const stored = providers.filter((provider) => configuredRefs.includes(provider.ref))
   return h(
     Card,
-    { title: 'rhobuilder' },
+    { title: 'rhobuilder settings' },
     h('p', { style: { margin: 0 } }, 'A DSH app builder for rhovision dApps on rholo.'),
-    h('p', { style: MUTED_TEXT }, 'Version 0.1.0 · UI read-only · signed actions CLI-only.'),
+    h('h3', { style: { margin: '14px 0 4px', fontSize: 14 } }, 'Provider & key'),
     h(
       'p',
-      { style: MUTED_TEXT },
-      'Docs: github.com/rhovision-org/rhobuilder · Originated by Patrick Mockridge.',
+      { style: { margin: 0, fontSize: 13 } },
+      stored.length
+        ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
+        : 'No provider key detected in the launcher credential store.',
+    ),
+    catalog.value?.credentialStore &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
+        `Launcher credential store: ${catalog.value.credentialStore}`,
+      ),
+    h(
+      'button',
+      {
+        type: 'button',
+        style: { ...BUTTON, background: BRAND, color: '#ffffff', borderColor: BRAND },
+        onClick: () => openProviderSetup(),
+      },
+      'Connect or replace key',
+    ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '12px 0 0', fontSize: 12 } },
+      'The sidebar More menu, account Feedback link, credits/top-up, and Settings → General → Open configuration file belong to DeepSeek Harness. Open configuration file edits the DSH settings document (model/provider configuration); it is not the rhobuilder key store. Keys are managed in Studio → Providers.',
+    ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
+      'Docs: ',
+      h(
+        'a',
+        {
+          href: 'https://github.com/rhovision-org/rhobuilder',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          style: { color: LINK },
+        },
+        'github.com/rhovision-org/rhobuilder',
+      ),
+      ' · ',
+      h(
+        'a',
+        {
+          href: 'https://github.com/rhovision-org/rhobuilder/issues',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          style: { color: LINK },
+        },
+        'Report a rhobuilder issue',
+      ),
+      ' · Originated by Patrick Mockridge.',
+    ),
+    h('p', { style: MUTED_TEXT }, 'Version 0.1.0 · UI read-only · signed actions CLI-only.'),
+  )
+}
+
+function quotaSelector(owner) {
+  return owner && owner.code === 'QUOTA' ? owner : null
+}
+
+function QuotaNotice({ matched }) {
+  const [providers, setProviders] = React.useState(STUDIO_PROVIDERS)
+  React.useEffect(() => {
+    let live = true
+    loadProviderCatalog()
+      .then((list) => live && setProviders(list))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  if (!matched) return null
+  const links = billingLinks(providers)
+  return h(
+    'div',
+    {
+      role: 'alert',
+      'aria-live': 'assertive',
+      style: {
+        ...CARD,
+        position: 'fixed',
+        right: 16,
+        bottom: 16,
+        zIndex: 1200,
+        width: 'min(460px, calc(100vw - 32px))',
+        borderColor: WARN,
+        boxShadow: '0 12px 32px rgba(11, 18, 32, 0.18)',
+      },
+    },
+    h(
+      'strong',
+      { style: { display: 'block', fontSize: 14, color: WARN } },
+      'Model provider quota exhausted',
+    ),
+    h(
+      'p',
+      { style: { margin: '6px 0 0', fontSize: 13 } },
+      'This is the provider account limit, not a rhobuilder limit. Top up with the provider, or connect a different key.',
+    ),
+    matched.message &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        matched.message,
+      ),
+    links.length > 0 &&
+      h(
+        'div',
+        { style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 } },
+        links.map((link) =>
+          h(
+            'a',
+            {
+              key: link.href,
+              href: link.href,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              style: { fontSize: 12, color: LINK },
+            },
+            `${link.label} billing / usage`,
+          ),
+        ),
+      ),
+    h(
+      'div',
+      { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...BUTTON, marginTop: 0, background: BRAND, color: '#ffffff', borderColor: BRAND },
+          onClick: () => openProviderSetup(),
+        },
+        'Connect or replace key',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...BUTTON, marginTop: 0 },
+          onClick: () => matched.dismiss?.(),
+        },
+        'Dismiss',
+      ),
     ),
   )
 }
@@ -1835,6 +2294,7 @@ window.__ModuleLoader__.load({
         'remote.llm',
         'remote.session',
         'remote.settings',
+        'layout',
       ],
       internals: {
         buildDesignDraft,
@@ -1845,6 +2305,15 @@ window.__ModuleLoader__.load({
         gateReason,
         defaultSelection,
         StudioPanel,
+        Readiness,
+        About,
+        QuotaNotice,
+        quotaSelector,
+        openProviderSetup,
+        closeProviderSetup,
+        providerRefs,
+        billingLinks,
+        safeLink,
       },
       apply(ctx) {
         const useStore = (store) =>
@@ -1864,9 +2333,10 @@ window.__ModuleLoader__.load({
 
         function ComposerGate({ sessionId }) {
           const directory = React.useMemo(() => directoryFor(sessionId), [sessionId])
+          const setupVersion = useProviderSetupVersion()
           React.useEffect(() => {
             if (directory) void directory.load().catch(() => {})
-          }, [directory])
+          }, [directory, setupVersion])
           const state = useStore(directory && directory.store)
           const reason = directory ? gateReason(state) : undefined
           React.useEffect(() => {
@@ -1889,7 +2359,7 @@ window.__ModuleLoader__.load({
         }
 
         function SetupGate() {
-          const [providers, setProviders] = React.useState([])
+          const [providers, setProviders] = React.useState(STUDIO_PROVIDERS)
           const [providerId, setProviderId] = React.useState('')
           const [keyValue, setKeyValue] = React.useState('')
           const [url, setUrl] = React.useState('')
@@ -1897,59 +2367,67 @@ window.__ModuleLoader__.load({
           const [model, setModel] = React.useState('')
           const [busy, setBusy] = React.useState(false)
           const [error, setError] = React.useState(undefined)
-          const [visible, setVisible] = React.useState(undefined)
+          const [firstRun, setFirstRun] = React.useState(undefined)
           const [configuredRefs, setConfiguredRefs] = React.useState([])
+          const [saved, setSaved] = React.useState(false)
+          const manualOpen = useProviderSetupOpen()
 
           React.useEffect(() => {
             let live = true
+            if (saved && manualOpen !== true) return undefined
             void (async () => {
               try {
-                const response = await fetch('/rhobuilder/api/studio/providers', {
-                  credentials: 'same-origin',
-                })
-                if (!response.ok) throw new Error(`HTTP ${response.status}`)
-                const catalog = await response.json()
-                const list = Array.isArray(catalog.providers) ? catalog.providers : []
+                if (manualOpen) {
+                  setError(undefined)
+                  setKeyValue('')
+                }
+                const list = await loadProviderCatalog(manualOpen === true)
                 if (!live) return
-                STUDIO_PROVIDERS = list
                 setProviders(list)
                 if (list.length > 0) {
-                  setProviderId(list[0].slug)
-                  setUrl(list[0].baseURL)
-                  setModel(list[0].defaultModel || '')
+                  const wanted =
+                    list.find((item) => item.slug === providerSetupSlug) || list[0]
+                  setProviderId(wanted.slug)
+                  setUrl(wanted.baseURL)
+                  setModel(wanted.defaultModel || '')
+                  setCustomEndpoint(false)
                 }
-                const refs = [
-                  ...list.map((item) => item.ref).filter(Boolean),
-                  'RHOBUILDER_DSH_API_KEY',
-                ]
+                const refs = providerRefs(list)
                 const [routes, described, models] = await Promise.all([
                   ctx.remote.llm.listProviders(),
-                  ctx.remote.credentials.describe(refs),
+                  refs.length ? ctx.remote.credentials.describe(refs) : { ok: false },
                   ctx.remote.session.modelCatalog(),
                 ])
                 if (!live) return
                 if (routes.ok && routes.value.some((route) => route.id === 'rhobuilder-gateway')) {
-                  setVisible(false)
+                  setFirstRun(false)
                   return
                 }
                 if (described.ok) {
                   setConfiguredRefs(
-                    refs.filter((ref) => described.value[ref] && described.value[ref].configured === true),
+                    refs.filter((ref) => described.value?.[ref]?.configured === true),
                   )
                 }
                 if (!models.ok) {
-                  setVisible(false)
+                  setFirstRun(false)
+                  if (manualOpen) setError('The model catalog could not load.')
                   return
                 }
-                setVisible(models.value.groups.length === 0)
-              } catch {
-                if (live) setVisible(false)
+                setFirstRun(saved ? false : models.value.groups.length === 0)
+              } catch (failure) {
+                if (!live) return
+                setFirstRun(saved ? false : manualOpen !== true)
+                setError(
+                  failure?.message
+                    ? `Provider declarations could not load: ${failure.message}`
+                    : 'Provider declarations could not load.',
+                )
               }
             })()
             return () => {
               live = false
             }
-          }, [])
+          }, [manualOpen, saved])
 
           const provider = providers.find((item) => item.slug === providerId) || providers[0]
           const chooseProvider = (slug) => {
@@ -2002,7 +2480,11 @@ window.__ModuleLoader__.load({
               }
               preferredProvider = provider.provider
               setKeyValue('')
-              setVisible(false)
+              setSaved(true)
+              setFirstRun(false)
+              bumpProviderSetupVersion()
+              closeProviderSetup()
+              void ctx.remote.session.modelCatalog().catch(() => {})
             } catch (failure) {
               setError(failure && failure.message ? failure.message : 'The provider could not be saved.')
             } finally {
@@ -2010,7 +2492,46 @@ window.__ModuleLoader__.load({
             }
           }
 
-          if (visible !== true || providers.length === 0) return null
+          const visible = firstRun === true || manualOpen
+          if (!visible) return null
+          if (providers.length === 0) {
+            return h(
+              'div',
+              {
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': 'Connect a model provider',
+                style: {
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 1000,
+                  display: 'grid',
+                  placeItems: 'center',
+                  padding: 18,
+                  background: 'rgba(11,18,32,0.48)',
+                },
+              },
+              h(
+                'div',
+                { style: { ...CARD, width: '100%', maxWidth: 460 } },
+                h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+                h(
+                  'p',
+                  { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
+                  error || 'Provider declarations could not load.',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: { ...BUTTON, marginTop: 12 },
+                    onClick: () => closeProviderSetup(),
+                  },
+                  'Close',
+                ),
+              ),
+            )
+          }
           return h(SetupDialog, {
             providers,
             provider,
@@ -2027,6 +2548,13 @@ window.__ModuleLoader__.load({
             onToggleEndpoint: () => setCustomEndpoint(true),
             onModel: setModel,
             onSubmit: submit,
+            onClose: manualOpen
+              ? () => {
+                  closeProviderSetup()
+                  setError(undefined)
+                  setKeyValue('')
+                }
+              : undefined,
           })
         }
         SetupGate.Dialog = SetupDialog
@@ -2036,6 +2564,16 @@ window.__ModuleLoader__.load({
         const register = (slot, meta, component) =>
           ctx.slots.inject(slot, () => ctx.slots.register(meta, component))
         register('shell.overlay', { name: 'shell.overlay', id: 'rhobuilder-provider-setup', order: -1000 }, SetupGate)
+        try {
+          ctx.slots.inject('shell.quota-notice', () =>
+            ctx.slots.register(
+              { name: 'shell.quota-notice', select: quotaSelector },
+              QuotaNotice,
+            ),
+          )
+        } catch {
+          // Older DSH builds have no quota-notice chain; the stock toast remains.
+        }
         register(
           'conversation.input.dock',
           { name: 'conversation.input.dock', id: 'rhobuilder-composer-gate', order: 1000 },
@@ -2078,11 +2616,20 @@ window.__ModuleLoader__.load({
               height: 22,
             }),
         )
-        register('main', { name: 'main', key: 'rhobuilder' }, Dashboard)
+        register(
+          'main',
+          { name: 'main', key: 'rhobuilder' },
+          (props) => h(Dashboard, { ...props, ctx }),
+        )
         register(
           'settings.section',
-          { name: 'settings.section', id: 'rhobuilder-about', order: 80, label: 'Rhobuilder' },
-          About,
+          {
+            name: 'settings.section',
+            id: 'rhobuilder-about',
+            order: 80,
+            label: 'Rhobuilder settings',
+          },
+          (props) => h(About, { ...props, ctx }),
         )
       },
     }

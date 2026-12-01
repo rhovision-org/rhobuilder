@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import os
 import stat
 import sys
@@ -301,6 +304,153 @@ class ProviderTests(unittest.TestCase):
             )
         self.assertEqual(check.status, "ok")
 
+    def test_dotenv_names_count_as_present_without_reading_values(self) -> None:
+        (self.home / ".env").write_text("export DEEPSEEK_API_KEY=sk-test-value\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIn("deepseek", launch_dsh.available_providers(self.config, self.home))
+            check = launch_dsh._probe_key(
+                args_for(mode="headless", provider="deepseek"), self.config, self.home
+            )
+        self.assertEqual(check.status, "ok")
+        self.assertNotIn("sk-test-value", check.detail)
+
+    def test_billing_urls_reject_credentials_and_query_strings(self) -> None:
+        self.assertEqual(
+            launch_dsh._http_url("https://platform.example.com/usage"),
+            "https://platform.example.com/usage",
+        )
+        self.assertEqual(launch_dsh._http_url("https://example.com/usage?token=x"), "")
+        self.assertEqual(launch_dsh._http_url("https://user:pass@example.com"), "")
+        self.assertEqual(launch_dsh._http_url("javascript:alert(1)"), "")
+
+    def test_provider_rows_carry_billing_declarations(self) -> None:
+        rows = launch_dsh._provider_rows(self.config)
+        deepseek = next(row for row in rows if row["slug"] == "deepseek")
+        self.assertTrue(deepseek["billingURL"].startswith("https://"))
+        self.assertTrue(deepseek["docsURL"].startswith("https://"))
+        custom = next(row for row in rows if row["slug"] == "custom")
+        self.assertEqual(custom["billingURL"], "")
+
+
+class SkillExportTests(unittest.TestCase):
+    def test_export_prunes_only_rhobuilder_owned_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "skills"
+            (out / "rhobuilder-old").mkdir(parents=True)
+            (out / "rhobuilder-old" / "SKILL.md").write_text("old", encoding="utf-8")
+            (out / "other-app").mkdir(parents=True)
+            (out / "other-app" / "SKILL.md").write_text("keep", encoding="utf-8")
+            files = {out / "rhobuilder-new" / "SKILL.md": "new"}
+            launch_dsh._export_files_to(files, out)
+            self.assertFalse((out / "rhobuilder-old").exists())
+            self.assertTrue((out / "other-app" / "SKILL.md").is_file())
+            self.assertTrue((out / "rhobuilder-new" / "SKILL.md").is_file())
+
+
+class HomeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.user_home = self.base / "user-home"
+        self.legacy = self.base / "legacy-home"
+        self.explicit = self.base / "explicit-home"
+        self.config = launch_dsh.load_config()
+        self.patches = [
+            mock.patch.object(launch_dsh, "default_dsh_home", return_value=self.user_home),
+            mock.patch.object(launch_dsh, "legacy_dsh_home", return_value=self.legacy),
+        ]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self) -> None:
+        for patch in reversed(self.patches):
+            patch.stop()
+        self.temp.cleanup()
+
+    def _store_key(self, home: Path, ref: str = "DEEPSEEK_API_KEY") -> None:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / ".credentials.yaml").write_text(
+            f"version: 1\nrefs:\n  {ref}:\n    kind: api-key\n", encoding="utf-8"
+        )
+
+    def test_default_home_is_user_level(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            home, note = launch_dsh.resolve_dsh_home(args_for(dsh_home=None), self.config)
+        self.assertEqual(home, self.user_home)
+        self.assertIsNone(note)
+
+    def test_env_and_flag_override_the_default(self) -> None:
+        with mock.patch.dict(os.environ, {"DSH_HOME": str(self.explicit)}, clear=True):
+            home, _ = launch_dsh.resolve_dsh_home(args_for(dsh_home=None), self.config)
+        self.assertEqual(home, self.explicit.resolve())
+        with mock.patch.dict(os.environ, {"DSH_HOME": str(self.user_home)}, clear=True):
+            home, _ = launch_dsh.resolve_dsh_home(
+                args_for(dsh_home=str(self.explicit)), self.config
+            )
+        self.assertEqual(home, self.explicit.resolve())
+
+    def test_legacy_home_is_used_only_when_it_holds_the_selected_key(self) -> None:
+        self._store_key(self.legacy)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            home, note = launch_dsh.resolve_dsh_home(args_for(dsh_home=None), self.config)
+        self.assertEqual(home, self.legacy)
+        self.assertIn("DEEPSEEK_API_KEY", note or "")
+        self.assertNotIn("sk-", note or "")
+        # An explicit home never falls back.
+        with mock.patch.dict(os.environ, {}, clear=True):
+            home, note = launch_dsh.resolve_dsh_home(
+                args_for(dsh_home=str(self.user_home)), self.config
+            )
+        self.assertEqual(home, self.user_home.resolve())
+        self.assertIsNone(note)
+
+    def test_explicit_env_home_never_falls_back_to_legacy(self) -> None:
+        self._store_key(self.legacy)
+        with mock.patch.dict(os.environ, {"DSH_HOME": str(self.user_home)}, clear=True):
+            home, note = launch_dsh.resolve_dsh_home(args_for(dsh_home=None), self.config)
+        self.assertEqual(home, self.user_home.resolve())
+        self.assertIsNone(note)
+
+    def test_newer_user_key_beats_the_legacy_store(self) -> None:
+        self._store_key(self.legacy)
+        self._store_key(self.user_home)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            home, note = launch_dsh.resolve_dsh_home(args_for(dsh_home=None), self.config)
+        self.assertEqual(home, self.user_home)
+        self.assertIsNone(note)
+
+    def test_child_env_always_exports_the_resolved_home(self) -> None:
+        with mock.patch.dict(os.environ, {"DSH_HOME": str(self.user_home)}, clear=True):
+            env = launch_dsh.child_env(args_for(dsh_home=str(self.explicit)), "web")
+        self.assertEqual(env["DSH_HOME"], str(self.explicit.resolve()))
+
+    def test_legacy_hint_names_the_other_home_without_values(self) -> None:
+        self._store_key(self.legacy, "OPENAI_API_KEY")
+        args = args_for(dsh_home=str(self.user_home), provider="openai")
+        hint = launch_dsh.legacy_key_hint(args, self.config, self.user_home)
+        self.assertIn("OPENAI_API_KEY", hint or "")
+        self.assertIn("legacy-home", hint or "")
+        self.assertNotIn("sk-", hint or "")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            check = launch_dsh._probe_key(args, self.config, self.user_home)
+        self.assertIn("legacy-home", check.hint or "")
+        self.assertNotIn("sk-", check.hint or "")
+
+    def test_check_json_reports_the_home_and_ref_names(self) -> None:
+        self._store_key(self.user_home)
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            launch_dsh, "run_checks", return_value=[]
+        ), mock.patch.object(launch_dsh, "load_config", return_value=self.config):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = launch_dsh.main(["--check", "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["dshHome"], launch_dsh.display_path(self.user_home))
+        self.assertEqual(payload["dshHomeSource"], "default")
+        self.assertEqual(payload["storedKeyRefs"], ["DEEPSEEK_API_KEY"])
+        self.assertNotIn("sk-", output.getvalue())
+
 
 class WorkspaceTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -322,6 +472,38 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(data["unit"], {"name": "workspace", "version": 2})
         record = next(iter(data["tables"]["workspaces"].values()))
         self.assertEqual(record["path"], str(self.root.resolve()))
+
+    def test_existing_default_and_records_are_preserved(self) -> None:
+        store = self.home / "storages" / "workspace.json"
+        store.parent.mkdir(parents=True)
+        data = {
+            "unit": {"name": "workspace", "version": 2},
+            "global": {
+                "initialized": True,
+                "defaultWorkspaceId": "keep",
+                "workspaceIds": ["keep"],
+                "archivedSessionIds": [],
+                "pinnedSessionIds": [],
+            },
+            "tables": {
+                "workspaces": {
+                    "keep": {
+                        "path": str((self.root / "other").resolve()),
+                        "title": "other",
+                        "sessionIds": [],
+                        "createdAt": "2026-01-01T00:00:00.000Z",
+                        "updatedAt": "2026-01-01T00:00:00.000Z",
+                    }
+                }
+            },
+        }
+        (self.root / "other").mkdir()
+        store.write_text(json.dumps(data), encoding="utf-8")
+        launch_dsh.ensure_workspace(self.root, self.home, write=True)
+        after = launch_dsh._workspace_store(store)
+        self.assertEqual(after["global"]["defaultWorkspaceId"], "keep")
+        self.assertIn("keep", after["tables"]["workspaces"])
+        self.assertEqual(len(after["tables"]["workspaces"]), 2)
 
     def test_second_workspace_is_added_first_without_losing_order(self) -> None:
         launch_dsh.ensure_workspace(self.root, self.home, write=True)

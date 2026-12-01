@@ -18,6 +18,7 @@ check did not execute.
 | `warn` for `api-key` | No provider key is exported or stored. A web launch still starts so the setup dialog can collect one. | Choose a provider and paste its key in the setup dialog, or export the provider's key. Read-only checks still work. |
 | `setupRequired` contains `api-key` | A headless run has no key for the selected provider. | Export the provider key or pass `--api-key-env`; headless cannot open the setup dialog. |
 | `warn` for `providers` | The provider table is declared but no key is configured yet. | Connect a provider in the studio; the endpoints are preloaded. |
+| A key that worked before now shows **No key** | The launch is using a different DSH home, often an ambient `DSH_HOME` or a legacy checkout-local `.dsh-home`. | Read `dshHome`/`credentialStore`/`legacyKeyHome` in `--check --json`; re-enter the key in **Studio → Providers**, or relaunch with `--dsh-home <old-home>`. Precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`. |
 | `setupRequired` contains `devnet` | Docker/container/node is missing, stopped or unhealthy. | `python3 tools/devnet.py status --json`; then `start`/`wait` or recover the container manually. |
 | `setupRequired` contains `lake` | Lean is not installed. | Install Lean/lake; formal checks report `not_run` without it. |
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
@@ -64,6 +65,8 @@ check did not execute.
 | HMR `EMFILE: too many open files` | Host inotify instance limit. | The web server can still serve; increase the host limit or disable/reduce watchers. |
 | Studio shows `Not checked` | The CLI/design gate could not run. | Check readiness and the CLI path; this is not a design refusal. |
 | Composer is blocked | No model route is configured or selected. | Connect a provider; the studio selects its default model automatically. |
+| `This turn failed / Request quota exhausted` | The provider account behind the API key has no quota or credit. This is not a rhobuilder limit. | Top up with the provider (the notice links billing/usage), or connect a different key in **Studio → Providers**. DSH account credits are a separate, disabled account route. |
+| **More**/`Feedback`/`Open configuration file` seem to belong to rhobuilder | They are stock DeepSeek Harness chrome. `Open configuration file` edits DSH's settings document, not the provider key. | Use **Studio → Providers** for the key; rhobuilder docs and issues are linked from **Settings → Rhobuilder settings**. |
 | Composer save 409 | `design.json` already exists. | Confirm overwrite explicitly. |
 | Composer save 400 | Absolute/`..`/symlink path, or missing `.rhobuilder.json`. | Use `designs/<slug>.json` or an existing project under the workspace. |
 | A skill toggle did not take effect | Skills apply from the next turn, and only to a session created from the Studio. | Send the next turn, or start a Studio session; an old session keeps its preset. |

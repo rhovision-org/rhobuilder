@@ -85,6 +85,7 @@ package contents before starting the launcher. Run it with no arguments to open 
 | `RHOBUILDER_NODE` | Devnet endpoint; default `http://localhost:40403`. |
 | `RHOBUILDER_CONTAINER` | Devnet container; default `devnet-bootstrap`. |
 | `RHOBUILDER_DEVNET` | Set to `1` for generated-project devnet suites. |
+| `DSH_HOME` | DSH home for credentials, sessions, skills and the workspace pin. The launcher uses `--dsh-home`, else `DSH_HOME`, else `~/.dsh`. |
 | `DEEPSEEK_API_KEY` | DeepSeek chat credential; the studio can also store it through the setup dialog. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY` | Optional provider credentials; preloaded endpoints are in `harness.toml`. |
 | `RHOBUILDER_DSH_API_KEY` | Credential ref for a custom gateway. |
@@ -92,10 +93,17 @@ package contents before starting the launcher. Run it with no arguments to open 
 ## Upgrade and uninstall
 
 - Tarball: extract the new version into a new directory and point your shell wrapper at it.
-  Keep `.ops/` and any project directories; they are not part of the package.
+  Keep `.ops/` and any project directories; they are not part of the package. Provider
+  keys, sessions and the workspace pin live in `~/.dsh` (unless you set `--dsh-home` or
+  `DSH_HOME`), so they survive extraction.
+- Upgrading from an older release that used the checkout-local `.dsh-home`: the launcher
+  names the legacy path when it holds the selected provider key. Re-enter the key once in
+  **Studio → Providers** to move it to `~/.dsh`, or launch with
+  `--dsh-home <old-checkout>/.dsh-home` to keep using the old store.
 - Source: `git pull`, rebuild, and rerun `python3 tools/package_release.py --check`.
-- The launcher and CLI do not write outside the checkout/package except for the workspace
-  designs, `.dsh/`, `.ops/` and the directories you explicitly pass to scaffold/deploy.
+- The launcher and CLI do not write outside the checkout/package except for the DSH home
+  (`~/.dsh` by default), the workspace designs, `.dsh/`, `.ops/` and the directories you
+  explicitly pass to scaffold/deploy.
 
 ## Next
 

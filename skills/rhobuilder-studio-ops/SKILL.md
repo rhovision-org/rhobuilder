@@ -26,10 +26,23 @@ start path.
 On first start, if no model route can serve a request, the studio opens the provider
 dialog. Choose a provider; its endpoint is prefilled. Paste the key; it goes to the DSH
 credential store, never to the repository, a design file, the URL or a log. A key already
-stored may be left blank. `Settings → Models` changes it later.
+stored may be left blank.
 
-The studio API returns provider declarations only: label, route, endpoint, model list and
-the credential ref name. It never returns a key or an environment value.
+The same dialog is always available from **Studio → Providers**, the readiness card and
+**Settings → Rhobuilder settings**. Use it to replace an expired key or switch provider;
+stock `Settings → Models` is a fallback. The studio API returns provider declarations,
+billing/docs URLs, a home-relative credential-store path and ref names only. It never
+returns a key, an environment value or a masked preview.
+
+The launcher uses `--dsh-home`, else `DSH_HOME`, else `~/.dsh`. If a key appears lost,
+`--check --json` reports `dshHome`, `dshHomeSource`, `credentialStore`, `storedKeyRefs` and
+`legacyKeyHome`; re-enter the key or relaunch with `--dsh-home <old-home>`.
+
+`Request quota exhausted` means the provider account is out of quota or credit, not a
+rhobuilder limit. The studio's `QUOTA` notice links the provider's billing page and offers
+key replacement. DSH account credits belong to the disabled account route. The bottom-left
+More/Feedback, credits and Open configuration file are DSH chrome; do not present them as
+rhobuilder features.
 
 ## Session console
 
@@ -61,8 +74,13 @@ to a shared family root and warns that concurrent sessions share the catalog.
 
 ## Troubleshooting
 
-- **No model**: check `Settings → Models`, the provider dialog, and that the key is stored.
-  `python3 tools/launch_dsh.py --check --json` reports `providers` and `api-key`.
+- **No model**: check **Studio → Providers**, the provider dialog, and that the key is
+  stored. `python3 tools/launch_dsh.py --check --json` reports `providers`, `api-key`,
+  `dshHome`, `credentialStore` and ref names.
+- **Key appears lost**: a different DSH home is in use; use the reported `legacyKeyHome`
+  or re-enter the key in **Studio → Providers**.
+- **Quota exhausted**: the provider account is out of credit; use the billing link in the
+  notice, then retry or replace the key.
 - **Composer blocked**: the model catalog has no routable group; connect a provider.
 - **Skill missing**: confirm the name is in `skills.toml`, re-apply the pack, and start a
   turn; the catalog is not retroactive.

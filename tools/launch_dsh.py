@@ -13,7 +13,9 @@ reused; the azoth-specific prompts, HAZOP presets and calculation bridge are not
 `--check` and `--print-config` are read-only. A real launch pins the checkout as the DSH
 workspace, exports skills to `.dsh/skills/`, writes `.dsh/patches/rhobuilder-<mode>.yml`,
 and starts the shipped `web` profile with `--patch`. `headless` remains an automation
-escape hatch, not a user-facing mode.
+escape hatch, not a user-facing mode. Keys, sessions and the workspace pin live in the DSH
+home: `--dsh-home`, else `DSH_HOME`, else `~/.dsh`. A legacy checkout-local `.dsh-home` is
+used only when it holds the selected provider key, and is reported, never copied.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import devnet
 
@@ -123,7 +126,7 @@ def resolve_node(args: argparse.Namespace) -> Path | None:
 def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("DSH_PERMISSION_MODE", args.permission_mode)
-    env.setdefault("DSH_HOME", str(Path(args.dsh_home).resolve()))
+    env["DSH_HOME"] = str(home_path(args))
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     workspace = getattr(args, "workspace", None)
     env.setdefault(
@@ -348,20 +351,151 @@ def stored_key_refs(home: Path) -> set[str]:
     return refs
 
 
+def dotenv_refs(*paths: Path) -> set[str]:
+    """Credential names declared in `.env` files; only names are retained."""
+    refs: set[str] = set()
+    for path in paths:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            entry = line.strip()
+            if not entry or entry.startswith("#"):
+                continue
+            if entry.startswith("export "):
+                entry = entry[7:].lstrip()
+            name, sep, _ = entry.partition("=")
+            name = name.strip()
+            if sep and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                refs.add(name)
+    return refs
+
+
+def key_present(key_env: str, home: Path) -> bool:
+    """Whether DSH can resolve a key from env, the credential file or a `.env` fallback."""
+    if not key_env:
+        return False
+    return bool(
+        os.environ.get(key_env)
+        or key_env in stored_key_refs(home)
+        or key_env in dotenv_refs(Path.cwd() / ".env", home / ".env")
+    )
+
+
+def display_path(path: Path) -> str:
+    """A home-relative display path; absolute when it is outside the user's home."""
+    try:
+        return "~/" + str(path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
 def available_providers(config: dict[str, Any], home: Path | None = None) -> list[str]:
     """Provider slugs whose key is exported or stored, in `harness.toml` order."""
     providers = config.get("providers", {})
     if not isinstance(providers, dict):
         return []
-    stored = stored_key_refs(home) if home is not None else set()
     available: list[str] = []
     for slug, meta in providers.items():
         if not isinstance(meta, dict):
             continue
         key_env = str(meta.get("api_key_env", ""))
-        if key_env and (os.environ.get(key_env) or key_env in stored):
+        if key_env and (
+            key_present(key_env, home) if home is not None else bool(os.environ.get(key_env))
+        ):
             available.append(str(slug))
     return available
+
+
+def default_dsh_home() -> Path:
+    """The stable user-level home; survives checkout changes and release extraction."""
+    return (Path.home() / ".dsh").resolve()
+
+
+def legacy_dsh_home() -> Path:
+    """The checkout-local store used by earlier rhobuilder releases."""
+    return (ROOT / ".dsh-home").resolve()
+
+
+def home_path(args: argparse.Namespace) -> Path:
+    """The resolved DSH home for this launch."""
+    raw = getattr(args, "dsh_home", None)
+    return Path(raw).expanduser().resolve() if raw else default_dsh_home()
+
+
+def selected_key_ref(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> tuple[str | None, str | None]:
+    """The selected provider slug and credential ref, if one is implied."""
+    if getattr(args, "base_url", None):
+        return None, str(args.api_key_env or "RHOBUILDER_DSH_API_KEY")
+    slug = getattr(args, "provider", None) or config.get("harness", {}).get("default_provider")
+    meta = config.get("providers", {}).get(slug) if slug else None
+    if isinstance(meta, dict):
+        return str(slug), str(meta.get("api_key_env", "")) or None
+    return (str(slug) if slug else None), None
+
+
+def other_key_homes(
+    args: argparse.Namespace, config: dict[str, Any], home: Path
+) -> list[Path]:
+    """Known homes other than `home` that store the selected provider's key ref."""
+    _, ref = selected_key_ref(args, config)
+    if not ref:
+        return []
+    homes: list[Path] = []
+    for candidate in (default_dsh_home(), legacy_dsh_home()):
+        if candidate == home or candidate in homes:
+            continue
+        if ref in stored_key_refs(candidate) or ref in dotenv_refs(candidate / ".env"):
+            homes.append(candidate)
+    return homes
+
+
+def legacy_key_hint(
+    args: argparse.Namespace, config: dict[str, Any], home: Path
+) -> str | None:
+    """A read-only hint when the selected key lives only in another known home."""
+    _, ref = selected_key_ref(args, config)
+    others = other_key_homes(args, config, home)
+    if not ref or not others:
+        return None
+    return (
+        f"no key for {ref} in {display_path(home)}; a key is stored in "
+        f"{display_path(others[0])}. Re-enter it in Studio -> Providers, or relaunch "
+        f"with --dsh-home {others[0]}."
+    )
+
+
+def resolve_dsh_home(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> tuple[Path, str | None]:
+    """One authoritative home: --dsh-home > DSH_HOME > ~/.dsh.
+
+    An implicit home falls back to the legacy checkout-local store only when the
+    selected provider's ref is there and absent from ~/.dsh. This keeps an existing
+    key usable across the default change without copying secrets.
+    """
+    explicit = getattr(args, "dsh_home", None)
+    if explicit:
+        return Path(explicit).expanduser().resolve(), None
+    env = os.environ.get("DSH_HOME")
+    if env:
+        return Path(env).expanduser().resolve(), None
+    home = default_dsh_home()
+    _, ref = selected_key_ref(args, config)
+    legacy = legacy_dsh_home()
+    if ref and legacy != home:
+        legacy_has = ref in stored_key_refs(legacy) or ref in dotenv_refs(legacy / ".env")
+        home_has = ref in stored_key_refs(home) or ref in dotenv_refs(home / ".env")
+        if legacy_has and not home_has:
+            return legacy, (
+                f"using the legacy checkout-local DSH home {display_path(legacy)} because "
+                f"it stores {ref}; re-enter the key in Studio -> Providers to move it to "
+                f"{display_path(home)}"
+            )
+    return home, None
 
 
 def key_warning(
@@ -384,12 +518,11 @@ def key_warning(
                 "start (the endpoint is filled in automatically)"
             )
         key_env = args.api_key_env or str(meta["api_key_env"])
-    stored = stored_key_refs(home) if home is not None else set()
-    if os.environ.get(key_env) or key_env in stored:
+    if key_present(key_env, home) if home is not None else bool(os.environ.get(key_env)):
         return None
     return (
         f"{key_env} is not set; the studio will ask for a provider and key on start, or "
-        "save one in Settings -> Models"
+        "use Studio -> Providers to connect or replace it"
     )
 
 
@@ -705,6 +838,24 @@ def _skill_catalog() -> list[dict[str, str]]:
     ]
 
 
+def _http_url(value: Any) -> str:
+    text = str(value or "").strip()
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return ""
+    if (
+        parsed.scheme in ("http", "https")
+        and parsed.netloc
+        and not parsed.username
+        and not parsed.password
+        and not parsed.query
+        and not parsed.fragment
+    ):
+        return text
+    return ""
+
+
 def _provider_rows(config: dict[str, Any]) -> list[dict[str, Any]]:
     providers: list[dict[str, Any]] = []
     table = config.get("providers", {})
@@ -728,6 +879,8 @@ def _provider_rows(config: dict[str, Any]) -> list[dict[str, Any]]:
                 "api": str(meta.get("api", "openai-completions")),
                 "defaultModel": str(meta.get("default_model", "")),
                 "models": [str(model) for model in meta.get("models", [])],
+                "billingURL": _http_url(meta.get("billing_url")),
+                "docsURL": _http_url(meta.get("docs_url")),
             }
         )
     return providers
@@ -845,6 +998,8 @@ def _ui_row(
     if "full" not in profiles:
         profiles["full"] = [entry["name"] for entry in catalog]
     workspace = workspace_path(args)
+    home = home_path(args)
+    legacy = other_key_homes(args, config, home)
     return {
         "id": "rhobuilder-ui",
         "name": str(ui.resolve()),
@@ -859,6 +1014,10 @@ def _ui_row(
             "skillProfiles": profiles,
             "families": _family_rows(args, config),
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
+            "dshHome": display_path(home),
+            "credentialStore": display_path(home / ".credentials.yaml"),
+            "storedKeyRefs": sorted(stored_key_refs(home)),
+            **({"legacyKeyHome": display_path(legacy[0])} if legacy else {}),
             "defaults": {
                 "family": getattr(args, "preset", None)
                 or config.get("studio", {}).get("default_family", "team"),
@@ -1101,7 +1260,13 @@ def _export_files_to(files: dict[Path, str], out: Path) -> int:
     current = _skill_hashes(files)
     expected_names = {path.parent.name for path in files}
     for child in out.iterdir():
-        if not child.is_dir() or child.name in expected_names:
+        if (
+            not child.is_dir()
+            or child.name in expected_names
+            or not child.name.startswith("rhobuilder-")
+        ):
+            # Never prune a skill this launcher does not own; the user-level
+            # skill root may be shared with other DSH apps.
             continue
         stale = child / "SKILL.md"
         if stale.is_file():
@@ -1124,7 +1289,7 @@ def export_skills_for_launch(args: argparse.Namespace, config: dict[str, Any]) -
     files = _skill_files(args, config)
     if not files:
         return 0
-    home = Path(args.dsh_home).expanduser().resolve()
+    home = home_path(args)
     roots = [ROOT / ".dsh" / "skills", home / "skills"]
     written = 0
     for out in roots:
@@ -1141,7 +1306,7 @@ def skills_report(args: argparse.Namespace, config: dict[str, Any]) -> tuple[str
         return "fail", str(exc)
     if not files:
         return "ok", "skill export disabled"
-    home = Path(args.dsh_home).expanduser().resolve()
+    home = home_path(args)
     targets = [
         (ROOT / ".dsh" / "skills", files),
         (home / "skills", _rebase_skill_files(files, home / "skills")),
@@ -1455,7 +1620,7 @@ def _probe_providers(config: dict[str, Any], home: Path | None = None) -> Check:
         "providers",
         "warn",
         f"{len(providers)} declared; no key yet (the studio will ask)",
-        "Choose a provider and save its key in the studio setup dialog",
+        "Choose a provider and save its key in the studio setup dialog or Studio -> Providers",
     )
 
 
@@ -1481,26 +1646,33 @@ def _probe_key(
             if isinstance(meta, dict):
                 key_env = key_env or str(meta["api_key_env"])
         key_env = key_env or "DEEPSEEK_API_KEY"
-    stored = stored_key_refs(home) if home is not None else set()
-    if os.environ.get(key_env) or key_env in stored:
+    if key_present(key_env, home) if home is not None else bool(os.environ.get(key_env)):
         return Check("api-key", "ok", f"{key_env} is set")
+    others = other_key_homes(args, config, home) if home is not None and config else []
+    legacy_hint = (
+        f"a key is stored in {display_path(others[0])}; re-enter it in Studio -> Providers "
+        f"or relaunch with --dsh-home {others[0]}"
+        if others
+        else ""
+    )
     if getattr(args, "mode", "web") == "web":
         return Check(
             "api-key",
             "warn",
             f"{key_env} is not set; the studio setup dialog will ask",
-            "Choose a provider and paste its key on start; read-only checks still work",
+            legacy_hint
+            or "Choose a provider and paste its key on start, or use Studio -> Providers; read-only checks still work",
         )
     return Check(
         "api-key",
         "setup",
         f"{key_env} is not set; {provider_hint}",
-        f"Export {key_env} or save it in DSH Settings → Models",
+        legacy_hint or f"Export {key_env} or use Studio -> Providers to save it",
     )
 
 
 def run_checks(args: argparse.Namespace, config: dict[str, Any]) -> list[Check]:
-    home = Path(args.dsh_home).expanduser().resolve()
+    home = home_path(args)
     checks = [
         _probe_node(args, config),
         _probe_dsh(args, config),
@@ -1554,7 +1726,7 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
         print("launch_dsh: no rhobuilder CLI and no cargo", file=sys.stderr)
         return 1
 
-    home = Path(args.dsh_home).expanduser().resolve()
+    home = home_path(args)
     target = workspace_path(args)
     try:
         workspace = ensure_workspace(ROOT, home, write=True, workspace=target)
@@ -1563,8 +1735,14 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     except WorkspaceError as exc:
         print(f"launch_dsh: cannot pin the workspace: {exc}", file=sys.stderr)
         return 1
+    note = getattr(args, "dsh_home_note", None)
+    if note:
+        print(f"launch_dsh: {note}", file=sys.stderr)
+    hint = legacy_key_hint(args, config, home)
     warning = key_warning(args, config, home)
-    if warning:
+    if hint:
+        print(f"launch_dsh: {hint}", file=sys.stderr)
+    elif warning:
         print(f"launch_dsh: {warning}", file=sys.stderr)
     if workspace.changed:
         print(f"launch_dsh: {workspace.detail}")
@@ -1610,7 +1788,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--node", help="node binary path")
     p.add_argument("--dsh", help="dsh binary/command")
     p.add_argument("--no-npx", action="store_true", help="do not fall back to npx")
-    p.add_argument("--dsh-home", default=str(ROOT / ".dsh-home"))
+    p.add_argument(
+        "--dsh-home",
+        default=None,
+        help="DSH home (default: $DSH_HOME, else ~/.dsh; legacy .dsh-home is detected)",
+    )
     p.add_argument("--workspace", default=None, help="workspace to open; created when absent")
     p.add_argument("--provider", default=None, help="provider slug for a headless run")
     p.add_argument("--model", default=None)
@@ -1695,11 +1877,30 @@ def main(argv: list[str] | None = None) -> int:
         args.model = ""
     if args.mode not in MODES:
         args.mode = "web"
+    requested_home = args.dsh_home
+    home, home_note = resolve_dsh_home(args, config)
+    if requested_home and os.environ.get("DSH_HOME"):
+        ambient = Path(os.environ["DSH_HOME"]).expanduser().resolve()
+        if ambient != home:
+            home_note = (
+                f"--dsh-home {home} wins over DSH_HOME={ambient} for this launch"
+            )
+    args.dsh_home = str(home)
+    args.dsh_home_note = home_note
+    if requested_home:
+        args.dsh_home_source = "flag"
+    elif os.environ.get("DSH_HOME"):
+        args.dsh_home_source = "env"
+    elif home_note:
+        args.dsh_home_source = "legacy"
+    else:
+        args.dsh_home_source = "default"
     if args.check:
         checks = run_checks(args, config)
         failed = [check for check in checks if check.status == "fail"]
         setup = [check for check in checks if check.status == "setup"]
         ok = not failed and not setup
+        legacy_homes = other_key_homes(args, config, home)
         if args.json:
             print(
                 json.dumps(
@@ -1708,6 +1909,15 @@ def main(argv: list[str] | None = None) -> int:
                         "ok": ok,
                         "status": "ok" if ok else ("failed" if failed else "setup_required"),
                         "setupRequired": [check.name for check in setup],
+                        "dshHome": display_path(home),
+                        "dshHomeSource": args.dsh_home_source,
+                        "credentialStore": display_path(home / ".credentials.yaml"),
+                        "storedKeyRefs": sorted(stored_key_refs(home)),
+                        **(
+                            {"legacyKeyHome": display_path(legacy_homes[0])}
+                            if legacy_homes
+                            else {}
+                        ),
                         "checks": [
                             {
                                 "name": c.name,
@@ -1729,6 +1939,11 @@ def main(argv: list[str] | None = None) -> int:
                 "dsh-check: "
                 + ("ok" if ok else ("setup required" if setup and not failed else "failed"))
             )
+        if home_note:
+            print(f"launch_dsh: {home_note}", file=sys.stderr)
+        hint = legacy_key_hint(args, config, home)
+        if hint:
+            print(f"launch_dsh: {hint}", file=sys.stderr)
         if failed:
             return 1
         if setup:
@@ -1750,7 +1965,7 @@ def main(argv: list[str] | None = None) -> int:
             patch = ROOT / ".dsh" / "patches" / f"rhobuilder-{args.mode}.yml"
             if dsh is not None:
                 print(f"# argv: {_launch_argv(args, dsh, patch, ' '.join(args.task) if args.task else None)}", file=sys.stderr)
-            print(f"# env: DSH_PERMISSION_MODE={args.permission_mode} DSH_HOME={Path(args.dsh_home).resolve()}", file=sys.stderr)
+            print(f"# env: DSH_PERMISSION_MODE={args.permission_mode} DSH_HOME={home_path(args)}", file=sys.stderr)
         return 0
     return _launch(args, config)
 

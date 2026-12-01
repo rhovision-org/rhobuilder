@@ -41,6 +41,32 @@ The studio starts without one and opens a provider setup dialog; the endpoint is
 and the key goes to the DSH credential store. A headless run needs a provider key before it
 starts.
 
+## Where do I update or replace my API key?
+
+Use **Studio → Providers → Connect or replace key**, or the same action in **Settings →
+Rhobuilder settings** and the readiness card. Leaving the key blank keeps the stored one.
+The key is never shown, not even masked. Stock **Settings → Models** also works but is
+easier to miss.
+
+The launcher uses `--dsh-home`, else `DSH_HOME`, else `~/.dsh`. If a key that worked before
+shows **No key**, `--check --json` reports `dshHome`, `credentialStore` and (when relevant)
+`legacyKeyHome`; re-enter the key or relaunch with `--dsh-home <old-home>`.
+
+## Do I need DeepSeek credits? What does “Request quota exhausted” mean?
+
+That message means the provider account behind your API key is out of quota or credit. It
+is not a rhobuilder limit. Top up on that provider's platform — the rhobuilder notice links
+its billing/usage page — or connect a different key. DSH's account **credits/top-up** view
+belongs to the DeepSeek account route, which the web overlay disables because rhobuilder
+uses provider API keys.
+
+## Are the More, Feedback or Open configuration file controls rhobuilder’s?
+
+No. The bottom-left **More** menu, its **Feedback** link, the account credits/top-up view
+and **Settings → General → Open configuration file** are DeepSeek Harness chrome.
+`Open configuration file` edits DSH's settings document, not the rhobuilder key store.
+Rhobuilder docs and the issue tracker are linked from **Settings → Rhobuilder settings**.
+
 ## Can I change the model, permission or mode during a session?
 
 Yes for the model, reasoning effort, permission and skills. Model and permission change in

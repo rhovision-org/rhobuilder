@@ -84,7 +84,10 @@ python3 tools/launch_dsh.py   (source checkout)
 
 Both commands MUST start the web studio when given no mode argument. The launcher MUST pin
 the checkout as the DSH workspace so that `AGENTS.md` and `.dsh/skills` are discovered.
-It MUST write a repo-local `DSH_HOME` unless one is supplied.
+It MUST use one authoritative DSH home: `--dsh-home`, else `DSH_HOME`, else the stable
+user-level `~/.dsh`. A checkout-local `.dsh-home` from an earlier release MAY be used for
+one launch when it is the only home that stores the selected provider key, and the launcher
+MUST name that legacy path and the migration choice. It MUST NOT copy credential values.
 
 Automation escape hatches are supported but are not the product:
 
@@ -97,6 +100,15 @@ Automation escape hatches are supported but are not the product:
 
 `--headless` and `--check` MUST NOT be presented as the normal start path. `--study` is
 retired; passing it MUST fail with a migration hint that names `--preset`.
+
+## Readiness and setup
+
+The Rhobuilder dashboard MUST read as a workspace, not a settings page. The readiness card
+MUST expose a **Re-check** action and collapse its technical rows behind **Show checks**.
+Each row with a launcher hint MUST reveal that hint under **Show fix** and offer **Copy**.
+Provider rows (`api-key`, `providers`) MUST offer **Set up provider**, which opens the same
+provider dialog as the Studio panel. The dashboard MUST link to the Studio panel, and the
+Studio panel MUST link back.
 
 ## Session model
 
@@ -171,6 +183,9 @@ contains.
 - **Materialization.** The launcher writes `.dsh/skills` and `$DSH_HOME/skills`. A studio
   session MAY use a token-scoped root
   `.dsh/studio/sessions/<token>/skills`, materialized from the validated catalog.
+  With the default `~/.dsh` home, `$DSH_HOME/skills` is the user-level DSH skill root;
+  other DSH sessions in that home will see the exported rhobuilder skills. Pruning is
+  restricted to `rhobuilder-*` directories; other apps' skills are never deleted.
 - **Freshness.** `dsh-skill-filesystem` watches skill roots. A rewrite invalidates the
   catalog; the next turn sees the change. The studio MUST describe that latency.
 - **Concurrency.** Two sessions with different skill sets SHOULD use different token-scoped
@@ -213,7 +228,19 @@ On a web launch:
 - The SetupGate MUST appear when the model catalog has no groups.
 - The composer MUST stay blocked until a model is routable.
 - Once a catalog exists, the studio SHOULD select the provider's declared default model.
-- The Studio panel MUST let the user connect or update a provider at any time.
+- The Studio panel MUST let the user connect or update a provider at any time. The same
+  action MUST be reachable from the readiness card and the Rhobuilder settings section.
+  A blank key keeps the stored key; a key is never shown, not even as a masked preview.
+- The studio MUST show whether each declared provider has a stored key and MUST link to
+  the provider's billing/usage page when declared in `harness.toml`.
+- When DSH reports `QUOTA` for an API-key provider, the studio SHOULD replace the generic
+  quota toast with a notice that names the provider-account limit, links to billing and
+  offers **Connect or replace key**. It MUST leave DSH's `ACCOUNT_QUOTA` notice alone.
+- The studio MUST NOT claim that DSH's account **More**, **Feedback**, **credits/top-up**
+  or **Settings → General → Open configuration file** controls are rhobuilder features.
+  `Open configuration file` edits the DSH settings document; it is not the key store.
+- A user-level `~/.dsh` home is shared with other DSH apps. The studio MUST document that
+  provider credentials and exported skills in that home are visible to those sessions.
 
 Secrets:
 
@@ -352,6 +379,10 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC13 | Relaunch with the same `DSH_HOME` preserves provider, model and workspace. | Manual step 8. |
 | AC14 | `--check --json`, `--print-config web` and `--dry-run` still work. | Launcher test. |
 | AC15 | `make check` and `make docs-check` pass. | CI. |
+| AC16 | A provider key can be replaced after first run from Studio and Rhobuilder settings. | Client test + manual step 10. |
+| AC17 | A `QUOTA` failure shows provider billing and a replace-key action; `ACCOUNT_QUOTA` still uses DSH. | Client test + manual step 11. |
+| AC18 | Readiness rows are actionable and Re-check bypasses the host cache. | Client/host tests + manual step 12. |
+| AC19 | The home precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`; a legacy key is reported, never copied. | Launcher test. |
 
 ## Compatibility and evolution
 
@@ -387,6 +418,14 @@ python3 tools/launch_dsh.py --dsh-home "$DSH_HOME" --no-open
 python3 tools/launch_dsh.py --check --json
 python3 tools/launch_dsh.py --headless --provider deepseek --model deepseek-flash \
   --dsh-home "$DSH_HOME" "Probe the devnet and summarize readiness"
+
+# 10. Studio -> Providers shows the stored key; Connect or replace key reopens the dialog;
+#     a blank key keeps the old one.
+# 11. Simulate a QUOTA failure; the rhobuilder notice links billing and offers key replacement.
+# 12. Dashboard -> Readiness: Re-check bypasses the 20s cache; Show fix reveals the hint;
+#     the api-key row opens provider setup. Both panels link to each other.
+# 13. First launch with the old checkout-local .dsh-home: the launcher names the legacy
+#     home and the migration choice; --dsh-home wins over an ambient DSH_HOME.
 ```
 
 Steps that require a live model are `not_run` until they are actually executed. A green

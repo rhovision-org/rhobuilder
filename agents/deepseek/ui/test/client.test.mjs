@@ -28,6 +28,7 @@ function load() {
   vm.runInNewContext(SOURCE, { window, console, URL })
   assert.equal(module.id, 'rhobuilder-dsh-ui')
   const slots = new Map()
+  const entries = []
   const ctx = {
     slots: {
       inject(_name, register) {
@@ -35,6 +36,7 @@ function load() {
       },
       register(meta, component) {
         slots.set(meta.name, { meta, component })
+        entries.push({ meta, component })
         return meta
       },
     },
@@ -42,6 +44,7 @@ function load() {
   const applied = module.factory(() => React)
   applied.apply(ctx)
   slots.internals = applied.internals
+  slots.entries = entries
   return slots
 }
 
@@ -82,6 +85,7 @@ test('registers the rhobuilder surface', () => {
   const slots = load()
   assert.deepEqual([...slots.keys()], [
     'shell.overlay',
+    'shell.quota-notice',
     'conversation.input.dock',
     'conversation.hero.frame',
     'conversation.hero.options',
@@ -95,6 +99,11 @@ test('registers the rhobuilder surface', () => {
   assert.equal(slots.get('sidebar.panellist').meta.label, 'Rhobuilder')
   assert.equal(slots.get('shell.overlay').meta.id, 'rhobuilder-provider-setup')
   assert.equal(slots.get('conversation.input.dock').meta.id, 'rhobuilder-composer-gate')
+  assert.equal(slots.get('settings.section').meta.label, 'Rhobuilder settings')
+  const panels = slots.entries.filter((entry) => entry.meta.name === 'sidebar.panellist')
+  const mains = slots.entries.filter((entry) => entry.meta.name === 'main')
+  assert.deepEqual(panels.map((entry) => entry.meta.id).sort(), ['rhobuilder', 'rhobuilder-studio'])
+  assert.deepEqual(mains.map((entry) => entry.meta.key).sort(), ['rhobuilder', 'rhobuilder-studio'])
 })
 
 test('configuration ops fill the provider namespace and endpoint', () => {
@@ -166,8 +175,108 @@ test('the studio panel exposes session, family, skills and provider controls', (
   assert.match(words, /Agent family/)
   assert.match(words, /Skills/)
   assert.match(words, /Providers/)
+  assert.match(words, /Connect or replace key/)
   assert.match(words, /Start session/)
   assert.match(words, /Rebranch/)
+  assert.match(words, /Open dashboard/)
+})
+
+test('readiness rows expose fixes and provider setup', () => {
+  const { Readiness } = load().internals
+  const tree = expand(
+    Readiness({
+      readiness: {
+        value: {
+          ok: false,
+          setupRequired: ['api-key'],
+          checks: [
+            {
+              name: 'api-key',
+              status: 'warn',
+              detail: 'DEEPSEEK_API_KEY is not set',
+              hint: 'Use Studio -> Providers',
+            },
+            { name: 'devnet', status: 'ok', detail: 'running' },
+          ],
+        },
+        loading: false,
+        refresh() {},
+      },
+    }),
+  )
+  const words = text(tree)
+  assert.match(words, /Re-check/)
+  assert.match(words, /Set up provider/)
+  assert.match(words, /Show checks/)
+  assert.match(words, /Show fix/)
+  assert.match(words, /Use Studio -> Providers/)
+})
+
+test('the quota notice explains provider billing and key replacement', () => {
+  const { QuotaNotice } = load().internals
+  const tree = expand(
+    QuotaNotice({
+      matched: {
+        code: 'QUOTA',
+        message: 'Request quota exhausted.',
+        dismiss() {},
+        keepOpen() {
+          return () => {}
+        },
+      },
+    }),
+  )
+  const words = text(tree)
+  assert.match(words, /provider account limit/)
+  assert.match(words, /Request quota exhausted/)
+  assert.match(words, /Connect or replace key/)
+  assert.match(words, /Dismiss/)
+  const { quotaSelector } = load().internals
+  const quota = { code: 'QUOTA' }
+  const account = { code: 'ACCOUNT_QUOTA' }
+  assert.equal(quotaSelector(quota), quota)
+  assert.equal(quotaSelector(account), null)
+})
+
+test('billing links reject unsafe values and dedupe refs', () => {
+  const { billingLinks, providerRefs, safeLink } = load().internals
+  assert.equal(safeLink('https://platform.example.com/usage'), 'https://platform.example.com/usage')
+  assert.equal(safeLink('javascript:alert(1)'), '')
+  assert.equal(safeLink('https://user:pass@example.com'), '')
+  assert.equal(safeLink('https://example.com/usage?token=x'), '')
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        billingLinks([
+          { label: 'DeepSeek', billingURL: 'https://platform.deepseek.com/usage' },
+          { label: 'Unsafe', billingURL: 'javascript:alert(1)' },
+        ]),
+      ),
+    ),
+    [{ label: 'DeepSeek', href: 'https://platform.deepseek.com/usage' }],
+  )
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        providerRefs([
+          { ref: 'DEEPSEEK_API_KEY' },
+          { ref: 'DEEPSEEK_API_KEY' },
+          { ref: 'OPENAI_API_KEY' },
+        ]),
+      ),
+    ),
+    ['DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'RHOBUILDER_DSH_API_KEY'],
+  )
+})
+
+test('rhobuilder settings explains DSH-owned chrome and offers the key action', () => {
+  const { About } = load().internals
+  const words = text(expand(About({ ctx: {} })))
+  assert.match(words, /rhobuilder settings/)
+  assert.match(words, /Connect or replace key/)
+  assert.match(words, /DeepSeek Harness/)
+  assert.match(words, /Open configuration file/)
+  assert.match(words, /Report a rhobuilder issue/)
 })
 
 test('the hero names rhobuilder, the primitive graph and the key boundary', () => {
@@ -201,7 +310,9 @@ test('the starters fill and submit the composer', () => {
 test('the dashboard exposes readiness, composer, status and CLI sections', () => {
   const dashboard = load().get('main').component
   const words = text(expand(dashboard({})))
-  assert.match(words, /Design save \+ skill root/)
+  assert.match(words, /Workspace · no signing/)
+  assert.match(words, /Session controls/)
+  assert.match(words, /Provider setup/)
   assert.match(words, /Readiness/)
   assert.match(words, /Primitive graph/)
   assert.match(words, /Design composer/)

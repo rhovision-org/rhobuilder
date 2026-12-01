@@ -121,6 +121,10 @@ function studioCatalog(ctx, config) {
     skillProfiles: config?.skillProfiles || {},
     families: config?.families || {},
     defaults: config?.defaults || {},
+    dshHome: config?.dshHome || '',
+    credentialStore: config?.credentialStore || '',
+    storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
+    ...(config?.legacyKeyHome ? { legacyKeyHome: config.legacyKeyHome } : {}),
     capabilities: studioCapabilities(ctx, config),
   }
 }
@@ -325,8 +329,8 @@ async function readJsonBody(req, res, sendJson) {
   }
 }
 
-async function readiness() {
-  if (Date.now() - readinessCache.at < 20_000) return readinessCache.value
+async function readiness(force = false) {
+  if (!force && Date.now() - readinessCache.at < 20_000) return readinessCache.value
   const script = join(ROOT, 'tools', 'launch_dsh.py')
   let value
   if (!existsSync(script)) {
@@ -1032,7 +1036,7 @@ async function apiHandler(req, res, ctx, config) {
       return
     }
     if (path === '/readiness') {
-      sendJson(res, 200, await readiness())
+      sendJson(res, 200, await readiness(target.searchParams.get('refresh') === '1'))
       return
     }
     if (path === '/registry') {
@@ -1113,7 +1117,7 @@ function brandIndex(html) {
     '<meta name="theme-color" content="#0f766e">',
     '<link rel="icon" type="image/svg+xml" href="/rhobuilder-ui/rhobuilder-favicon.svg">',
     '<link rel="apple-touch-icon" href="/rhobuilder-ui/rhobuilder-favicon.svg">',
-    '<style>:root{--rb-brand:#0f766e;--rb-brand-strong:#115e59;--rb-ink:#0b1220;--rb-paper:#f7f5ef;--rb-amber:#b45309;--rb-muted:#5b6472}</style>',
+    '<style>:root{--rb-brand:#0f766e;--rb-brand-strong:#115e59}</style>',
   ].join('')
   if (out.includes('</head>')) out = out.replace('</head>', `${head}</head>`)
   else out = `${head}${out}`

@@ -126,7 +126,10 @@ python3 tools/launch_dsh.py
 Open the printed token URL. On first start the studio asks for a provider and API key with
 the endpoint prefilled. The **Studio** panel selects the model, permission, agent family
 and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
-primitives, examples and the design composer. The normative contract is
+primitives, examples and the design composer. Replace a key later from **Studio →
+Providers**; a `Request quota exhausted` notice is the provider account limit, not a
+rhobuilder limit. Keys and sessions live in `~/.dsh` by default (`--dsh-home`/`DSH_HOME`
+override), so they survive upgrades. The normative contract is
 [Studio contract](docs/src/studio-spec.md).
 
 Validate the worked example and plan a scaffold without writing:

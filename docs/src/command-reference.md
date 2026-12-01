@@ -157,7 +157,7 @@ instead of the error envelope.
 
 | Command | Purpose |
 |---|---|
-| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. |
+| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. `--dsh-home` selects the DSH home; the default is `$DSH_HOME`, else `~/.dsh`. |
 | `python3 tools/devnet.py status|start|wait|onboard` | Safe local devnet lifecycle. |
 | `python3 tools/package_release.py --check --build --self-test` | Complete release tarball. |
 | `python3 tools/check_registry.py` | Registry shape/identity. |
@@ -166,11 +166,19 @@ instead of the error envelope.
 | `python3 tools/check_docs.py` | Docs/README links, anchors and status. |
 | `python3 tools/export_skills.py` | Skill catalog export. |
 
+## Launcher readiness
+
+`python3 tools/launch_dsh.py --check --json` reports `dshHome` and its source (`flag`, `env`,
+`legacy` or `default`), a home-relative `credentialStore`, `storedKeyRefs` (names only, never
+values) and `legacyKeyHome` when a key lives only in an older checkout-local store. The
+`checks[]` entries include `hint` where a remedy exists.
+
 ## Environment
 
 See [Install](install.md#environment-variables) for the full matrix. The most common are
 `RHOBUILDER_REGISTRY`, `RHOBUILDER_TEMPLATES`, `RHOBUILDER_BIN`, `RHOBUILDER_WORKSPACE`,
-`RHOBUILDER_NODE`, `RHOBUILDER_CONTAINER`, `RHOBUILDER_DEVNET` and `DEEPSEEK_API_KEY`.
+`RHOBUILDER_NODE`, `RHOBUILDER_CONTAINER`, `RHOBUILDER_DEVNET`, `DSH_HOME` and
+`DEEPSEEK_API_KEY`.
 
 ## Live gates
 

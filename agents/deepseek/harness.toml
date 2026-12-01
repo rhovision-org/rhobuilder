@@ -54,6 +54,8 @@ api_key_env = "DEEPSEEK_API_KEY"
 base_url = "https://api.deepseek.com/anthropic"
 default_model = "deepseek-flash"
 models = ["deepseek-flash", "deepseek-v4-pro"]
+billing_url = "https://platform.deepseek.com/usage"
+docs_url = "https://api-docs.deepseek.com/"
 
 [providers.openai]
 label = "OpenAI"
@@ -64,6 +66,8 @@ base_url = "https://api.openai.com/v1"
 api = "openai-completions"
 default_model = "gpt-5.5"
 models = ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4"]
+billing_url = "https://platform.openai.com/usage"
+docs_url = "https://platform.openai.com/docs"
 
 [providers.anthropic]
 label = "Anthropic"
@@ -74,6 +78,8 @@ base_url = "https://api.anthropic.com"
 api = "anthropic-messages"
 default_model = "claude-sonnet-5"
 models = ["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"]
+billing_url = "https://console.anthropic.com/settings/billing"
+docs_url = "https://docs.anthropic.com/"
 
 [providers.kimi]
 label = "Kimi (Moonshot)"
@@ -84,6 +90,8 @@ base_url = "https://api.moonshot.ai/v1"
 api = "openai-completions"
 default_model = "kimi-k2.6"
 models = ["kimi-k2.6", "kimi-k3.1-pro"]
+billing_url = "https://platform.moonshot.ai/console/account"
+docs_url = "https://platform.moonshot.ai/docs"
 
 [providers.minimax]
 label = "MiniMax"
@@ -94,6 +102,8 @@ base_url = "https://api.minimax.io/anthropic"
 api = "anthropic-messages"
 default_model = "MiniMax-M2.7"
 models = ["MiniMax-M2.7", "MiniMax-M3"]
+billing_url = "https://platform.minimaxi.com/user-center/basic-information"
+docs_url = "https://platform.minimaxi.com/document"
 
 [providers.custom]
 label = "Custom gateway"
