@@ -109,6 +109,9 @@ enum Command {
         /// Allow a target outside the working directory or a non-empty target.
         #[arg(long)]
         force: bool,
+        /// Mark a Vibe demo project: banner every code file and refuse deploy.
+        #[arg(long)]
+        demo: bool,
     },
 }
 
@@ -524,6 +527,7 @@ async fn main() -> ExitCode {
             plan,
             apply,
             force,
+            demo,
         } => scaffold_new(
             cli.json,
             &cli.registry,
@@ -534,6 +538,7 @@ async fn main() -> ExitCode {
             plan,
             apply,
             force,
+            demo,
         ),
         Command::Registry { command } => match command {
             RegistryCommand::List {
@@ -1953,7 +1958,28 @@ fn app_values(roots: &BTreeMap<String, String>, dummy: bool) -> BTreeMap<String,
     values
 }
 
+fn demo_project(project: &Path) -> bool {
+    std::fs::read_to_string(project.join(".rhobuilder.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.get("demo").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn demo_refusal(json: bool) -> ExitCode {
+    fail(
+        json,
+        "DemoProject",
+        Some("project"),
+        "this project is marked demo; complete SysDev/End-to-end verification and remove the demo marker before deploy",
+        5,
+    )
+}
+
 async fn deploy_plan(json: bool, registry_path: &Path, project: &Path, network: &str) -> ExitCode {
+    if demo_project(project) {
+        return demo_refusal(json);
+    }
     let (profile, observed, checks) = match probe_checked(json, registry_path, network).await {
         Ok(value) => value,
         Err(code) => return code,
@@ -2024,6 +2050,9 @@ async fn deploy_execute(
             "deploy execute needs exactly one of --dry-run or --execute",
             2,
         );
+    }
+    if demo_project(project) {
+        return demo_refusal(json);
     }
     let (profile, observed, checks) = match probe_checked(json, registry_path, network).await {
         Ok(value) => value,
@@ -2342,6 +2371,7 @@ fn scaffold_new(
     plan_only: bool,
     apply_now: bool,
     force: bool,
+    demo: bool,
 ) -> ExitCode {
     if plan_only && apply_now {
         return fail(
@@ -2352,10 +2382,14 @@ fn scaffold_new(
             2,
         );
     }
-    let design = match rhobuilder_core::design::load(design_path) {
+    let mut design = match rhobuilder_core::design::load(design_path) {
         Ok(design) => design,
         Err(error) => return fail(json, "DesignError", None, &error.to_string(), 2),
     };
+    if demo {
+        design.demo = Some(true);
+        design.work_mode = Some("vibe".to_string());
+    }
     let validation = design.validate();
     let registry = match rhobuilder_registry::Registry::load(registry_path) {
         Ok(registry) => registry,
@@ -3283,6 +3317,10 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "gate_failure",
             Some("A generated-project gate failed. Open the gate output before continuing."),
         ),
+        "DemoProject" => (
+            "demo",
+            Some("This project is labelled demo. Complete SysDev/End-to-end verification and remove the demo marker before deploy."),
+        ),
         "DesignError" | "RegistryError" | "InstallPlanError" | "Io" | "Json" | "ScaffoldError"
         | "ChainError" | "PlanError" | "AppPlanError" | "UnknownPrimitive" | "UnknownVertex" => (
             "setup",
@@ -3370,6 +3408,7 @@ mod tests {
             "GateFailure",
             "GateError",
             "FormalError",
+            "DemoProject",
             "DesignError",
             "RegistryError",
             "InstallPlanError",
@@ -3386,6 +3425,27 @@ mod tests {
             let (_, hint) = error_copy(kind);
             assert!(hint.is_some(), "{kind} has no hint");
         }
+    }
+
+    #[test]
+    fn a_demo_project_is_detected_and_refused() {
+        let directory =
+            std::env::temp_dir().join(format!("rhobuilder-demo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("tempdir");
+        std::fs::write(
+            directory.join(".rhobuilder.json"),
+            r#"{"schema":"rhobuilder.app/v1","demo":true}"#,
+        )
+        .expect("manifest");
+        assert!(demo_project(&directory));
+        std::fs::write(
+            directory.join(".rhobuilder.json"),
+            r#"{"schema":"rhobuilder.app/v1","demo":false}"#,
+        )
+        .expect("manifest");
+        assert!(!demo_project(&directory));
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

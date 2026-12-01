@@ -32,6 +32,7 @@ DIRS = [
     "gates",
     "fixtures",
     "docs/src",
+    "docs/book",
 ]
 FILES = [
     "README.md",
@@ -57,7 +58,6 @@ EXCLUDE_DIRS = {
     "__pycache__",
     ".pytest_cache",
     ".lake",
-    "book",
 }
 TEXT_SUFFIXES = {".md", ".py", ".sh", ".toml", ".json", ".yml", ".yaml", ".rs", ".js", ".mjs"}
 
@@ -98,9 +98,16 @@ def included_files() -> list[Path]:
 
 def check_layout() -> list[str]:
     errors: list[str] = []
-    for name in ["registry/primitives.json", "templates/dapp/common/Makefile", "skills.toml"]:
+    for name in [
+        "registry/primitives.json",
+        "templates/dapp/common/Makefile",
+        "skills.toml",
+        "docs/book/index.html",
+        "docs/book/manual.html",
+        "docs/book/modes.html",
+    ]:
         if not (ROOT / name).is_file():
-            errors.append(f"missing {name}")
+            errors.append(f"missing {name}; run make docs first")
     for name in [
         "agents/deepseek/plugin/index.js",
         "agents/deepseek/ui/index.js",
@@ -170,6 +177,9 @@ def self_test(tar_path: Path) -> list[str]:
         if len(roots) != 1:
             return ["tarball must contain one top-level directory"]
         root = roots[0]
+        for name in ["docs/book/index.html", "docs/book/manual.html", "docs/book/modes.html"]:
+            if not (root / name).is_file():
+                errors.append(f"tarball is missing {name}")
         binary = root / "bin" / "rhobuilder"
         commands = [
             ([str(binary), "--json", "version"], "version"),

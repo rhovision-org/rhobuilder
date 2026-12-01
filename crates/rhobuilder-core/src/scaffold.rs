@@ -15,6 +15,8 @@ use thiserror::Error;
 
 use crate::design::Design;
 
+pub const DEMO_NOTICE: &str = "DEMO CODE — vibe prototype; not formally verified; do not deploy.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
     Full,
@@ -59,6 +61,8 @@ pub struct ScaffoldPlan {
     pub template: String,
     pub app_slug: String,
     pub files: Vec<String>,
+    pub demo: bool,
+    pub demo_notice: String,
     pub design: Value,
     pub reuse: Value,
     pub manifest: Value,
@@ -258,6 +262,98 @@ fn yaml_json(value: &Value) -> Result<Vec<u8>, ScaffoldError> {
     serde_json::to_vec_pretty(value).map_err(|error| ScaffoldError::Unresolved(error.to_string()))
 }
 
+pub fn demo_enabled(design: &Design) -> bool {
+    design.demo == Some(true) || design.work_mode.as_deref() == Some("vibe")
+}
+
+fn demo_comment(path: &str) -> Option<(&'static str, &'static str)> {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())?
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "rho" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" => Some(("// ", "")),
+        "lean" => Some(("-- ", "")),
+        "py" | "sh" | "yml" | "yaml" | "toml" => Some(("# ", "")),
+        "md" | "html" => Some(("<!-- ", " -->")),
+        "css" => Some(("/* ", " */")),
+        _ => None,
+    }
+}
+
+fn frontmatter_end(text: &str) -> Option<usize> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end() != "---" {
+        return None;
+    }
+    let mut offset = first.len();
+    for line in lines {
+        offset += line.len();
+        if line.trim_end() == "---" {
+            return Some(offset);
+        }
+    }
+    None
+}
+
+fn demo_insert_at(path: &str, text: &str) -> usize {
+    if let Some(offset) = frontmatter_end(text) {
+        return offset;
+    }
+    if text.starts_with("#!") {
+        return text.find('\n').map_or(text.len(), |index| index + 1);
+    }
+    if Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("html"))
+    {
+        let lower = text.to_ascii_lowercase();
+        if lower.starts_with("<!doctype") {
+            if let Some(index) = text.find('>') {
+                let mut offset = index + 1;
+                if text[offset..].starts_with('\n') {
+                    offset += 1;
+                }
+                return offset;
+            }
+        }
+    }
+    0
+}
+
+fn demo_banner(path: &str) -> Option<String> {
+    let (open, close) = demo_comment(path)?;
+    Some(format!("{open}{DEMO_NOTICE}{close}"))
+}
+
+fn apply_demo_markers(files: &mut BTreeMap<String, Vec<u8>>) {
+    for (path, bytes) in files.iter_mut() {
+        if path == "LICENSE" || path == "Cargo.lock" || path.ends_with(".json") {
+            continue;
+        }
+        let Some(banner) = demo_banner(path) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let head = text.lines().take(8).collect::<Vec<_>>().join("\n");
+        if text.is_empty() || head.contains("DEMO CODE") {
+            continue;
+        }
+        let offset = demo_insert_at(path, text);
+        let next = if offset == 0 {
+            format!("{banner}\n{text}")
+        } else {
+            let (before, after) = text.split_at(offset);
+            format!("{before}{banner}\n{after}")
+        };
+        *bytes = next.into_bytes();
+    }
+}
+
 fn generated_files(
     design: &Design,
     template: Template,
@@ -322,6 +418,7 @@ fn generated_files(
         yaml_json(&json!({"schema": "rhobuilder.audit.findings/v1", "findings": []}))?,
     );
 
+    let demo = demo_enabled(design);
     let manifest = json!({
         "schema": "rhobuilder.app/v1",
         "generator": "rhobuilder",
@@ -329,6 +426,9 @@ fn generated_files(
         "template": template.name(),
         "app": {"name": design.app.name, "slug": design.app.slug},
         "designSchema": design.schema,
+        "demo": demo,
+        "workMode": design.work_mode.as_deref(),
+        "demoNotice": if demo { DEMO_NOTICE } else { "" },
     });
     files.insert(
         ".rhobuilder.json".into(),
@@ -404,6 +504,10 @@ fn render(
         }
         crate::formal::vendor_into(repo_root, &mut files)?;
     }
+    let demo = demo_enabled(design);
+    if demo {
+        apply_demo_markers(&mut files);
+    }
 
     let file_list = files.keys().cloned().collect::<Vec<_>>();
     let plan = ScaffoldPlan {
@@ -412,6 +516,12 @@ fn render(
         template: template.name().to_string(),
         app_slug: design.app.slug.clone(),
         files: file_list.clone(),
+        demo,
+        demo_notice: if demo {
+            DEMO_NOTICE.to_string()
+        } else {
+            String::new()
+        },
         design: serde_json::to_value(design)
             .map_err(|error| ScaffoldError::Unresolved(error.to_string()))?,
         reuse: reuse.clone(),
@@ -421,6 +531,9 @@ fn render(
             "template": template.name(),
             "app": design.app.slug,
             "files": file_list,
+            "demo": demo,
+            "workMode": design.work_mode.as_deref(),
+            "demoNotice": if demo { DEMO_NOTICE } else { "" },
         }),
     };
     Ok((plan, files))
@@ -658,5 +771,93 @@ mod tests {
     fn parent_components_are_rejected() {
         assert!(normalize_target(Path::new("../escape")).is_err());
         assert!(normalize_target(Path::new("/tmp/app")).is_ok());
+    }
+
+    #[test]
+    fn demo_markers_cover_each_comment_syntax_and_are_idempotent() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "contracts/root.rho".into(),
+            b"new ret in { ret!(true) }\n".to_vec(),
+        );
+        files.insert("src/lib.rs".into(), b"pub fn x() {}\n".to_vec());
+        files.insert(
+            "spec/Model.lean".into(),
+            b"theorem t : True := by trivial\n".to_vec(),
+        );
+        files.insert("tools/check.py".into(), b"print('x')\n".to_vec());
+        files.insert(
+            "web/App.tsx".into(),
+            b"export const App = () => null\n".to_vec(),
+        );
+        files.insert("README.md".into(), b"# demo\n".to_vec());
+        files.insert("style.css".into(), b"body{}\n".to_vec());
+        files.insert(".rhobuilder.json".into(), b"{}\n".to_vec());
+        apply_demo_markers(&mut files);
+        fn text(files: &BTreeMap<String, Vec<u8>>, name: &str) -> String {
+            String::from_utf8(files[name].clone()).expect("utf8")
+        }
+        assert!(text(&files, "contracts/root.rho").starts_with("// DEMO CODE"));
+        assert!(text(&files, "src/lib.rs").starts_with("// DEMO CODE"));
+        assert!(text(&files, "spec/Model.lean").starts_with("-- DEMO CODE"));
+        assert!(text(&files, "tools/check.py").starts_with("# DEMO CODE"));
+        assert!(text(&files, "web/App.tsx").starts_with("// DEMO CODE"));
+        assert!(text(&files, "README.md").starts_with("<!-- DEMO CODE"));
+        assert!(text(&files, "style.css").starts_with("/* DEMO CODE"));
+        assert_eq!(text(&files, ".rhobuilder.json"), "{}\n");
+        let once = text(&files, "contracts/root.rho");
+        apply_demo_markers(&mut files);
+        assert_eq!(text(&files, "contracts/root.rho"), once);
+    }
+
+    #[test]
+    fn demo_markers_keep_a_shebang_first() {
+        let mut files = BTreeMap::new();
+        files.insert("tools/run.sh".into(), b"#!/bin/sh\necho ok\n".to_vec());
+        apply_demo_markers(&mut files);
+        let text = String::from_utf8(files["tools/run.sh"].clone()).expect("utf8");
+        assert!(text.starts_with("#!/bin/sh\n# DEMO CODE"));
+    }
+
+    #[test]
+    fn a_vibe_design_marks_the_manifest_and_plan() {
+        let root = template();
+        let mut design = design();
+        design.work_mode = Some("vibe".into());
+        design.demo = Some(true);
+        let plan = plan(
+            root.path(),
+            &design,
+            Template::Headless,
+            &json!({"verdict": "pass"}),
+            Path::new("/tmp/demo"),
+        )
+        .expect("plan");
+        assert!(plan.demo);
+        assert_eq!(plan.demo_notice, DEMO_NOTICE);
+        assert_eq!(plan.manifest["demo"].as_bool(), Some(true));
+        assert_eq!(plan.manifest["workMode"].as_str(), Some("vibe"));
+        assert_eq!(plan.manifest["demoNotice"].as_str(), Some(DEMO_NOTICE));
+    }
+
+    #[test]
+    fn a_non_demo_plan_has_no_banner() {
+        let root = template();
+        let target = tempfile::tempdir().expect("target");
+        apply(
+            root.path(),
+            &design(),
+            Template::Full,
+            &json!({"verdict": "pass"}),
+            target.path(),
+            false,
+        )
+        .expect("apply");
+        let root_contract =
+            std::fs::read_to_string(target.path().join("contracts/00_root.rho")).expect("read");
+        assert!(!root_contract.contains("DEMO CODE"));
+        let manifest =
+            std::fs::read_to_string(target.path().join(".rhobuilder.json")).expect("manifest");
+        assert!(manifest.contains("\"demo\": false"));
     }
 }

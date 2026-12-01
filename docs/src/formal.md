@@ -4,6 +4,13 @@ Generated apps keep a shallow Lean 4.12 model and vendor the shared `RhoApp` lib
 model is deliberately shallow: it does not formalise Rholang syntax, ERTP, phlo or
 cryptography, and a `proved-model` result is not a refinement of deployed Rholang.
 
+**Rholo SysDev** is the mode that requires this path. It is locked until Lean 4.12 + lake,
+Docker and a healthy devnet are present. It requires `rhobuilder formal check --strict`
+and the `formal` profile, plus the design-soundness checklist: typed/exhaustive `match`,
+nesting at three levels or fewer, reuse of registered components and a componentised
+backend. The mode does not turn a shallow model into a Rholang refinement; report
+`proved-model`, `owed` and `not_run` honestly.
+
 ## RhoApp
 
 `formal/lean/RhoApp` is extracted from r-share’s proven `Basic.lean` and

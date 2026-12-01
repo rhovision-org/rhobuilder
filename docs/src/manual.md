@@ -1,0 +1,84 @@
+# User manual
+
+This is the short path through rhobuilder. It assumes no prior knowledge of Rholang,
+DeepSeek Harness or Lean.
+
+## 1. Install and check
+
+```sh
+git clone https://github.com/rhovision-org/rhobuilder
+cd rhobuilder
+python3 tools/launch_dsh.py --check --json
+```
+
+`--check` is read-only. It reports the runtime, the rhobuilder CLI and the work-mode
+prerequisites. A missing package is shown as `setup` with a remedy; it is never treated as
+a pass. See [Install](install.md) for versions and packaged installs.
+
+## 2. Start the studio
+
+```sh
+python3 tools/launch_dsh.py
+```
+
+Open the printed token URL. The first start asks for a model provider and API key. The key
+is stored in the DSH credential store, not in this repository. On later starts, replace it
+from **Studio → Providers** or **Settings → Rhobuilder settings**.
+
+## 3. Choose a mode
+
+Open **Studio** from the left sidebar. The **Mode** card has three choices:
+
+| Mode | Best for | What it labels |
+|---|---|---|
+| **Vibe coding** | A front-end or prototype demo | Every code file carries the `DEMO CODE` banner; the project cannot deploy. |
+| **Rholo SysDev** | Formal verification and design review | No demo banner; Lean/lake, Docker and a healthy devnet are required. |
+| **End-to-end** | The full build and test flow | Team roster, core skills, formal and devnet checks. |
+
+A mode sets the default agent family and skills. A mode change after the first turn starts
+a continuity session through **Rebranch**. The studio remembers the last mode for the
+workspace; if its prerequisites disappear, it visibly falls back to Vibe.
+
+See [Modes](modes.md) for the exact prerequisites, unlock commands and the SysDev design
+checklist.
+
+## 4. Ask for the app
+
+Describe the unique part of the app, not the commodity parts. rhobuilder reuses r-cash,
+r-sure, r-gen, r-share, r-print and r-bridge through the registry; a `new` component that
+duplicates a protected primitive is refused.
+
+For a demo, ask for a prototype in **Vibe coding**. For a verified design, switch to
+**Rholo SysDev** and expect the agent to use typed/exhaustive `match`, keep nesting at
+three levels or fewer, reuse registered components and componentise the backend Rholang.
+
+## 5. Review status honestly
+
+The Dashboard and **Rhobuilder settings** use these labels:
+
+- `Scaffold` — structure only.
+- `Implemented` — the code path exists.
+- `Tested` — a suite actually ran and passed.
+- `Proved model` — a shallow Lean model; never a refinement of deployed Rholang.
+- `Owed` — known missing work.
+- `Not run` — the check did not execute; it is not a pass.
+- `Refused` — a gate rejected the action.
+
+## 6. Docs
+
+The **Docs** button opens this manual at `/docs` in a new tab. The page is served by the
+studio behind the same browser token. If the book has not been built, the page explains
+how to run `make docs`; a release tarball ships the built manual.
+
+## 7. Deploy safety
+
+The studio never signs, funds or holds signing keys. A demo project refuses `deploy plan`
+and `deploy execute`. Signing, funding and live execution are CLI-only and gated. Mainnet
+is refused before HTTP.
+
+## Where to go next
+
+- First launch: [Quickstart](start.md).
+- Studio controls: [Studio tour](ui.md).
+- Errors and missing tools: [Troubleshooting](troubleshooting.md).
+- Exact CLI flags: [Command reference](command-reference.md).

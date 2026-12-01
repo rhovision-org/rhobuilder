@@ -84,6 +84,7 @@ export const TOOLS = [
         target: { type: 'string' },
         design: { type: 'string' },
         template: { type: 'string', enum: ['full', 'headless'] },
+        demo: { type: 'boolean' },
       },
       ['target', 'design'],
     ),

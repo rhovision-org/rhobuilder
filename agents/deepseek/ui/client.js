@@ -612,6 +612,9 @@ function DesignComposer() {
 function Readiness({ readiness }) {
   const checks = Array.isArray(readiness.value?.checks) ? readiness.value.checks : []
   const setup = Array.isArray(readiness.value?.setupRequired) ? readiness.value.setupRequired : []
+  const modes = readiness.value?.modes || {}
+  const selectedMode = readiness.value?.selectedMode || ''
+  const modeNotice = readiness.value?.modeNotice || ''
   const needsProvider = checks.some(
     (check) =>
       (check.name === 'api-key' || check.name === 'providers') && check.status !== 'ok',
@@ -649,6 +652,28 @@ function Readiness({ readiness }) {
         ),
     ),
     readiness.error && h('p', { style: { color: ERROR } }, readiness.error),
+    Object.keys(modes).length > 0 &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, marginTop: 10 } },
+        'Modes: ',
+        Object.entries(modes)
+          .map(
+            ([slug, state]) =>
+              `${state.label || slug} ${
+                state.available === false
+                  ? `locked (${(state.missing || []).join(', ')})`
+                  : 'available'
+              }`,
+          )
+          .join(' · '),
+      ),
+    modeNotice &&
+      h(
+        'p',
+        { role: 'alert', style: { color: WARN, marginTop: 8, fontSize: 13 } },
+        modeNotice,
+      ),
     setup.length > 0 &&
       h(
         'p',
@@ -668,8 +693,12 @@ function Readiness({ readiness }) {
           h(
             'div',
             { style: { display: 'grid', gap: 9, marginTop: 8 } },
-            checks.map((check) =>
-              h(
+            checks.map((check) => {
+              const optional =
+                Boolean(selectedMode) &&
+                Array.isArray(check.requiredFor) &&
+                !check.requiredFor.includes(selectedMode)
+              return h(
                 'div',
                 { key: check.name },
                 h(
@@ -683,8 +712,16 @@ function Readiness({ readiness }) {
                     },
                   },
                   h('strong', { style: { fontSize: 13 } }, check.name),
-                  h(Badge, { tone: statusTone(check.status) }, check.status),
-                  h('span', { style: MUTED_TEXT }, check.detail),
+                  h(
+                    Badge,
+                    { tone: optional ? 'neutral' : statusTone(check.status) },
+                    optional ? 'optional' : check.status,
+                  ),
+                  h(
+                    'span',
+                    { style: MUTED_TEXT },
+                    `${check.detail}${optional ? ' · not required for this mode' : ''}`,
+                  ),
                 ),
                 check.hint &&
                   h(
@@ -698,8 +735,8 @@ function Readiness({ readiness }) {
                       'Copy',
                     ),
                   ),
-              ),
-            ),
+              )
+            }),
           ),
         ),
   )
@@ -1434,6 +1471,106 @@ function CliHandoff() {
   )
 }
 
+function DocsButton() {
+  return h(
+    'a',
+    {
+      href: '/docs',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      style: { ...BUTTON, textDecoration: 'none', display: 'inline-block' },
+    },
+    'Docs',
+  )
+}
+
+function mergeModes(staticModes, liveModes) {
+  const out = { ...(staticModes || {}) }
+  for (const [slug, state] of Object.entries(liveModes || {})) {
+    out[slug] = { ...(out[slug] || {}), ...state }
+  }
+  return out
+}
+
+function effectiveDefaultMode(preferred, modes) {
+  const rows = modes || {}
+  const slug = preferred && rows[preferred] ? preferred : Object.keys(rows)[0] || ''
+  if (!slug) return ''
+  if (rows[slug]?.available !== false) return slug
+  if (rows.vibe?.available !== false) return 'vibe'
+  return slug
+}
+
+function ModePanel({ modes, mode, onChange, onRecheck }) {
+  const entries = Object.entries(modes || {})
+  const meta = modes?.[mode] || {}
+  return h(
+    Card,
+    {
+      title: 'Mode',
+      subtitle:
+        'Mode sets the default agent family and required skills. Both remain editable; a mode change after the first turn uses Rebranch.',
+    },
+    h(
+      'div',
+      { style: GRID },
+      h(
+        'label',
+        { style: LABEL },
+        'Mode',
+        h(
+          'select',
+          {
+            style: FIELD,
+            value: mode,
+            onChange: (event) => onChange(event.target.value),
+          },
+          entries.map(([key, value]) =>
+            h(
+              'option',
+              { key, value: key },
+              `${value.label || key} — ${value.available === false ? 'Locked' : 'Available'}`,
+            ),
+          ),
+        ),
+      ),
+    ),
+    meta.summary && h('p', { style: { ...MUTED_TEXT, margin: '8px 0 0' } }, meta.summary),
+    meta.available === false &&
+      h(
+        'div',
+        {
+          role: 'alert',
+          style: {
+            marginTop: 10,
+            padding: '10px 12px',
+            border: `1px solid ${WARN}`,
+            borderRadius: 8,
+            color: WARN,
+            fontSize: 13,
+          },
+        },
+        h('strong', null, `${meta.label || mode} is locked. `),
+        `Missing: ${(meta.missing || []).join(', ') || 'unknown prerequisites'}.`,
+        meta.hint && h('p', { style: { margin: '6px 0 0' } }, meta.hint),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+          onRecheck &&
+            h('button', { type: 'button', style: BUTTON, onClick: onRecheck }, 'Re-check'),
+          h(DocsButton),
+        ),
+      ),
+    mode === 'end-to-end' &&
+      meta.available === false &&
+      h(
+        'p',
+        { style: { color: WARN, margin: '8px 0 0', fontSize: 13 } },
+        'Starting now runs as Vibe. Generated code will carry the DEMO CODE banner.',
+      ),
+  )
+}
+
 function Dashboard({ ctx }) {
   const summary = useApi('/rhobuilder/api/summary', { networks: {} })
   const readiness = useApi('/rhobuilder/api/readiness', { checks: [] })
@@ -1469,12 +1606,13 @@ function Dashboard({ ctx }) {
           { type: 'button', style: BUTTON, onClick: () => openProviderSetup() },
           'Provider setup',
         ),
+        h(DocsButton),
       ),
     ),
     h(
       'p',
       { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
-      'rhobuilder · design the unique part, reuse the primitive graph, prove and test, then plan a deploy. Open Studio for model, permission, agent family and skill controls.',
+      'rhobuilder · choose Vibe for a labelled demo, Rholo SysDev for formal verification, or End-to-end for the full flow. Open Studio for mode, model, permission, agent family and skill controls.',
     ),
     h(Readiness, { readiness }),
     h(
@@ -1565,7 +1703,9 @@ async function postStudio(path, body) {
   })
   const value = await response.json().catch(() => ({}))
   if (!response.ok || value?.ok === false) {
-    throw new Error(value?.error || `HTTP ${response.status}`)
+    const error = new Error(value?.error || `HTTP ${response.status}`)
+    error.value = value
+    throw error
   }
   return value
 }
@@ -1580,6 +1720,7 @@ function StudioPanel({ ctx, sessionId }) {
     capabilities: {},
     workspace: '',
   })
+  const readiness = useApi('/rhobuilder/api/readiness', { checks: [], modes: {} })
   const sessions = useSyncStore(ctx?.sessions?.list)
   const ids = Array.isArray(sessions?.ids) ? sessions.ids : []
   const [active, setActive] = React.useState(sessionId || '')
@@ -1590,6 +1731,8 @@ function StudioPanel({ ctx, sessionId }) {
   const [permission, setPermission] = React.useState('workspace-write')
   const [family, setFamily] = React.useState(catalog.value?.defaults?.family || 'team')
   const [profile, setProfile] = React.useState(catalog.value?.defaults?.skillProfile || 'core')
+  const [mode, setMode] = React.useState('')
+  const [modeTouched, setModeTouched] = React.useState(false)
   const [skills, setSkills] = React.useState([])
   const [token, setToken] = React.useState('')
   const [notice, setNotice] = React.useState('')
@@ -1659,9 +1802,38 @@ function StudioPanel({ ctx, sessionId }) {
     if (Array.isArray(names)) setSkills(names)
   }, [profile, catalog.value])
 
+  const modes = mergeModes(catalog.value?.modes, readiness.value?.modes)
+  React.useEffect(() => {
+    if (modeTouched) return
+    const preferred = catalog.value?.lastMode || catalog.value?.defaults?.mode
+    if (!preferred) return
+    const next = effectiveDefaultMode(preferred, modes)
+    if (next) setMode(next)
+  }, [modeTouched, catalog.value?.lastMode, catalog.value?.defaults?.mode, readiness.value?.modes])
+
   const activeSession = Boolean(active)
   const familyMeta = catalog.value?.families?.[family] || {}
+  const modeMeta = modes[mode] || {}
+  const requiredSkills = new Set(
+    Array.isArray(catalog.value?.skillProfiles?.[modeMeta.skillProfile])
+      ? catalog.value.skillProfiles[modeMeta.skillProfile]
+      : [],
+  )
   const catalogSkills = Array.isArray(catalog.value?.skills) ? catalog.value.skills : []
+  const applyMode = (next) => {
+    setModeTouched(true)
+    setMode(next)
+    const meta = modes[next] || {}
+    if (meta.family) setFamily(meta.family)
+    if (meta.skillProfile) {
+      setProfile(meta.skillProfile)
+      const names = catalog.value?.skillProfiles?.[meta.skillProfile]
+      if (Array.isArray(names)) setSkills(names)
+    }
+    if (activeSession) {
+      setNotice('Mode applies to a new session; use Rebranch to keep continuity.')
+    }
+  }
 
   const button = (label, onClick, disabled = false, tone = 'plain') =>
     h(
@@ -1766,6 +1938,7 @@ function StudioPanel({ ctx, sessionId }) {
       const freshToken = studioToken()
       const preset = await postStudio('/rhobuilder/api/studio/preset', {
         token: freshToken,
+        mode,
         family,
         skills,
       })
@@ -1782,6 +1955,12 @@ function StudioPanel({ ctx, sessionId }) {
       STUDIO_SESSION_TOKENS.set(newId, freshToken)
       setToken(freshToken)
       setActive(newId)
+      if (preset.mode) {
+        setMode(preset.mode)
+        setModeTouched(true)
+      }
+      if (preset.family) setFamily(preset.family)
+      if (Array.isArray(preset.skills)) setSkills(preset.skills)
       if (continuity) {
         const content = [{ type: 'text', text: continuity }]
         if (ctx.sessions?.using) {
@@ -1803,10 +1982,21 @@ function StudioPanel({ ctx, sessionId }) {
       if (ctx.uiWorkspace?.openSession) ctx.uiWorkspace.openSession(newId)
       setRebranch(false)
       setNotice(
-        `Started a ${family} session${preset.fallback ? ' with the shared skill catalog' : ''}.`,
+        preset.downgraded
+          ? `End-to-end is unavailable; started as Vibe. Missing: ${(preset.missing || []).join(', ')}.`
+          : `Started a ${preset.family || family} session in ${preset.mode || mode} mode${
+              preset.fallback ? ' with the shared skill catalog' : ''
+            }.`,
       )
     } catch (failure) {
-      setError(failure?.message ?? String(failure))
+      const value = failure?.value || {}
+      const detail =
+        value.modeNotice ||
+        (Array.isArray(value.missing) && value.missing.length
+          ? `${failure?.message || 'mode unavailable'}; missing: ${value.missing.join(', ')}`
+          : failure?.message ?? String(failure))
+      setError(detail)
+      if (value.hint) setNotice(value.hint)
     } finally {
       setBusy(false)
     }
@@ -1817,7 +2007,7 @@ function StudioPanel({ ctx, sessionId }) {
     setNotice('')
     setRebranch(true)
     setBrief(
-      `Continue the rhobuilder work from session ${active || '(none)'}.\n\nObjective: \nDecisions: \nOpen work: \nFiles: design.json and the current project.`,
+      `Continue the rhobuilder work from session ${active || '(none)'}.\n\nMode: ${mode || '(choose a mode)'}\nObjective: \nDecisions: \nOpen work: \nFiles: design.json and the current project.`,
     )
     if (!active || !ctx?.remote?.session?.events) return
     try {
@@ -1879,6 +2069,7 @@ function StudioPanel({ ctx, sessionId }) {
         'div',
         { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
         h(Badge, { tone: 'ok' }, 'Session controls · no key held'),
+        h(DocsButton),
         h(
           'button',
           { type: 'button', style: BUTTON, onClick: () => openPanel('rhobuilder') },
@@ -1889,7 +2080,7 @@ function StudioPanel({ ctx, sessionId }) {
     h(
       'p',
       { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
-      'Pick the model, permission, agent family and skills for this session. Model and permission change in place; skills apply from the next turn; a family change after the first turn starts a continuity session.',
+      'Pick the mode, model, permission, agent family and skills for this session. Model and permission change in place; skills apply from the next turn; a mode or family change after the first turn starts a continuity session.',
     ),
     h(
       Card,
@@ -1918,6 +2109,12 @@ function StudioPanel({ ctx, sessionId }) {
         button('Refresh models', refreshModels),
       ),
     ),
+    h(ModePanel, {
+      modes,
+      mode,
+      onChange: applyMode,
+      onRecheck: () => readiness.refresh?.(),
+    }),
     h(
       Card,
       {
@@ -1949,13 +2146,16 @@ function StudioPanel({ ctx, sessionId }) {
       h(
         'div',
         { style: { maxHeight: 180, overflow: 'auto', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '6px 10px', marginTop: 10 } },
-        catalogSkills.map((skill) =>
-          h(
+        catalogSkills.map((skill) => {
+          const locked = requiredSkills.has(skill.name)
+          return h(
             'label',
             { key: skill.name, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', fontSize: 12 } },
             h('input', {
               type: 'checkbox',
               checked: skills.includes(skill.name),
+              disabled: locked,
+              title: locked ? 'Required by the selected mode' : undefined,
               onChange: () =>
                 setSkills((current) =>
                   current.includes(skill.name)
@@ -1964,8 +2164,9 @@ function StudioPanel({ ctx, sessionId }) {
                 ),
             }),
             h('span', null, skill.name),
-          ),
-        ),
+            locked && h('span', { style: { ...MUTED_TEXT, fontSize: 11 } }, 'mode-required'),
+          )
+        }),
       ),
       h(
         'p',
@@ -2157,7 +2358,13 @@ function About({ ctx }) {
     h(
       'p',
       { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
-      'Docs: ',
+      h(DocsButton),
+      ' The same manual is served at /docs.',
+    ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
+      'Source: ',
       h(
         'a',
         {
@@ -2309,6 +2516,10 @@ window.__ModuleLoader__.load({
         About,
         QuotaNotice,
         quotaSelector,
+        DocsButton,
+        ModePanel,
+        mergeModes,
+        effectiveDefaultMode,
         openProviderSetup,
         closeProviderSetup,
         providerRefs,

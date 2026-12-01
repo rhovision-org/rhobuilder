@@ -36,6 +36,11 @@ pub struct Design {
     pub remedies: Vec<Value>,
     #[serde(default)]
     pub acceptance: Vec<Acceptance>,
+    /// `vibe`, `sysdev` or `end-to-end`; `vibe` implies demo labelling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demo: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

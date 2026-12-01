@@ -14,6 +14,9 @@ acting.
 
 ## Before you start
 
+- Read `rhobuilder-mode/SKILL.md` when present. It names this session's mode (Vibe coding,
+  Rholo SysDev or End-to-end) and the demo-labelling rules. In Vibe mode every code file
+  carries the `DEMO CODE` banner; never relabel demo code as verified.
 - Read `rhobuilder-dapp-design`, `rhobuilder-primitive-reuse` and
   `rhobuilder-standards`.
 - Ask for the target network if it is not stated. Default is `devnet`; `testnet` needs an

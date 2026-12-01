@@ -5,6 +5,7 @@
 tested_dsh = "0.2.2-rc.5"
 dsh_version = "0.2.2-rc.5"
 tested_node = "24.9.0"
+lean_floor = "4.12.0"
 default_provider = "deepseek"
 default_model = "deepseek-flash"
 max_tasks = 64
@@ -23,6 +24,7 @@ close_timeout_ms = 5000
 [studio]
 default_family = "team"
 default_skill_profile = "core"
+default_work_mode = "end-to-end"
 
 [studio.families.team]
 label = "Planner team"
@@ -43,6 +45,83 @@ label = "Solo architect"
 root = "architect"
 max_depth = 0
 max_tasks = 0
+
+# Work modes are per-session. They set the default family, skill floor and instruction
+# suffix; the launcher and host gate SysDev/End-to-end on the live prerequisite probes.
+# `mode` is already the launcher lane (web/headless), hence `work_mode`/`--work-mode`.
+[modes.vibe]
+label = "Vibe coding"
+summary = "Front-end and prototype demos with unverified demo Rholang."
+order = 10
+family = "solo"
+skill_profile = "vibe"
+template = "full"
+demo = true
+requires = [
+  "node",
+  "dsh",
+  "rhobuilder",
+  "plugin",
+  "ui",
+  "skills",
+  "python",
+  "registry",
+  "templates",
+]
+recommends = []
+instructions = "prompts/modes/vibe.md"
+
+[modes.sysdev]
+label = "Rholo SysDev"
+summary = "Formal verification of the Rholang, process and construction calculus, and the front-end conceptual design."
+order = 20
+family = "pair"
+skill_profile = "sysdev"
+template = "full"
+demo = false
+requires = [
+  "node",
+  "dsh",
+  "rhobuilder",
+  "plugin",
+  "ui",
+  "skills",
+  "python",
+  "registry",
+  "templates",
+  "lean",
+  "lake",
+  "docker",
+  "devnet",
+]
+recommends = ["rholo"]
+instructions = "prompts/modes/sysdev.md"
+
+[modes.end-to-end]
+label = "End-to-end"
+summary = "The full all-bases flow: team roster, core skills, full scaffold, formal and devnet checks."
+order = 30
+family = "team"
+skill_profile = "core"
+template = "full"
+demo = false
+requires = [
+  "node",
+  "dsh",
+  "rhobuilder",
+  "plugin",
+  "ui",
+  "skills",
+  "python",
+  "registry",
+  "templates",
+  "lean",
+  "lake",
+  "docker",
+  "devnet",
+]
+recommends = ["rholo", "mdbook"]
+instructions = "prompts/modes/end-to-end.md"
 
 # Provider declarations. The studio preloads these endpoints; a web launch does not write
 # them into the overlay (that would shadow the user settings layer the setup dialog uses).

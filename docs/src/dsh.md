@@ -9,14 +9,17 @@ and keeps every DSH-specific value in `agents/deepseek/harness.toml` and
 
 1. pins the checkout (or `--workspace`) as the DSH workspace;
 2. exports the active skill pack to `.dsh/skills/` and the session roots;
-3. writes the overlay to `.dsh/patches/rhobuilder-<mode>.yml`;
-4. starts the shipped `web` profile with `--patch`.
+3. builds `docs/book` when mdBook is available and the book is missing/stale;
+4. writes the overlay to `.dsh/patches/rhobuilder-<mode>.yml`;
+5. starts the shipped `web` profile with `--patch`.
 
 ```sh
-python3 tools/launch_dsh.py                 # the studio
-python3 tools/launch_dsh.py --check --json  # read-only checks
-python3 tools/launch_dsh.py --print-config  # overlay only
-python3 tools/launch_dsh.py --dry-run       # overlay and argv; writes nothing
+python3 tools/launch_dsh.py                    # the studio
+python3 tools/launch_dsh.py --check --json     # read-only checks
+python3 tools/launch_dsh.py --print-config     # overlay only
+python3 tools/launch_dsh.py --dry-run          # overlay and argv; writes nothing
+python3 tools/launch_dsh.py --no-docs-build    # skip the mdBook build
+python3 tools/launch_dsh.py --work-mode vibe   # default mode for this launch
 ```
 
 `--check`, `--print-config` and `--dry-run` are read-only. The web launch mounts the
@@ -54,11 +57,22 @@ a signed deploy.
 ## Skills and presets
 
 `skills.toml` is the catalog and the pack source. Packs (`core`, `formal`, `review`,
-`full`) are named active sets; only the selected set is exported, so the catalog can grow
-without spending prompt space on every skill. `core` is the default and includes the build
-procedure and agent coordination. `rhobuilder-build` is always exported with a selection.
-Critical platform rules stay inline in each `SKILL.md`; DSH does not auto-read
-`references/`.
+`vibe`, `sysdev`, `full`) are named active sets; only the selected set is exported, so the
+catalog can grow without spending prompt space on every skill. `core` is the default and
+includes the build procedure and agent coordination. `rhobuilder-build` and the generated
+`rhobuilder-mode` skill are always exported with a session. Critical platform rules stay
+inline in each `SKILL.md`; DSH does not auto-read `references/`.
+
+## Work modes
+
+`[modes.*]` in `harness.toml` declares Vibe coding, Rholo SysDev and End-to-end. The
+launcher passes the mode metadata and readiness to the UI; `POST /studio/preset` validates
+the request server-side. SysDev is refused with `409` when Lean/lake, Docker or the devnet
+is missing, and never silently downgraded. End-to-end without the stack starts Vibe and
+returns `requestedMode`, `mode`, `downgraded`, `missing` and `hint`. The mode instruction
+is appended to every persona in the session preset and written as
+`rhobuilder-mode/SKILL.md`; the fallback shared-catalog path can guarantee only the skill.
+The last requested mode is stored in `<workspace>/.dsh/studio/preferences.json`.
 
 The web overlay mounts every agent family so the studio can select one per session:
 
@@ -82,8 +96,10 @@ gateway. A web launch leaves the provider rows unconfigured so the setup dialog 
 the key is written through the DSH credential store and never logged or returned. See
 [Studio tour](ui.md).
 
-The same provider dialog is always reachable from **Studio → Providers**, readiness and
-**Rhobuilder settings**. The plugin registers a `shell.quota-notice` entry that claims only
+The manual is served at `/docs` by a fenced `kind: 'prefix'` handler, with traversal and
+symlink containment and a build fallback. The same provider dialog is always reachable
+from **Studio → Providers**, readiness and **Rhobuilder settings**. The plugin registers a
+`shell.quota-notice` entry that claims only
 DSH's `QUOTA` code (API-key provider quota) and leaves `ACCOUNT_QUOTA` to DSH's account UI.
 The notice links the provider's billing/usage declaration and offers key replacement. DSH's
 **More**, **Feedback**, **credits** and **Open configuration file** are stock chrome, not

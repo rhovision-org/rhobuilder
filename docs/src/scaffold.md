@@ -8,11 +8,16 @@ rhobuilder --json new /tmp/app --design fixtures/designs/booking.json \
   --template full --plan
 rhobuilder --json new /tmp/app --design fixtures/designs/booking.json \
   --template full --apply
+rhobuilder --json new /tmp/demo --design fixtures/designs/booking.json \
+  --template full --demo --apply
 ```
 
 - `--template full` includes the React/Vite shell; `headless` omits `web/`.
 - `--plan` is the default. `--apply` writes.
 - A target outside the working directory or a non-empty target needs `--force`.
+- `--demo` sets `"demo": true` / `"workMode": "vibe"` in `.rhobuilder.json`, puts
+  `DEMO CODE — vibe prototype; not formally verified; do not deploy.` at the top of every
+  supported code file, and makes deploy refuse the project.
 - The design gate runs first; a `refuse` verdict writes nothing.
 - Applying is a user decision; the studio shows a read-only plan and the chat requires an
   explicit confirmation.
@@ -31,7 +36,11 @@ rhobuilder --json new /tmp/app --design fixtures/designs/booking.json \
 - `harness/` — standard-library smoke and a `not_run` behavioural runner.
 - `crates/` — Rust core, SDK and CLI stubs; `web/` in the full template.
 - `docs/` — mdBook source; `audit/registers/` — generated arm and finding registers.
-- `design.json`, `reuse-report.json`, `.rhobuilder.json`.
+- `design.json`, `reuse-report.json`, `.rhobuilder.json` — the manifest records
+  `demo`, `workMode` and `demoNotice` for a Vibe project.
+- `tools/check_demo.py` and the `make demo-check` target — a demo project fails the gate if
+  a code file is missing the `DEMO CODE` banner. The tool is a project gate, not a
+  canonical `GATES.json` entry.
 
 ## Project status
 
@@ -53,6 +62,7 @@ The read-only report reads `design.json`, `.rhobuilder.json`,
 | `Owed` | A proof obligation is missing. |
 | `Not run` | The check did not execute; not a pass. |
 | `Refused` | The design or reuse gate rejected the project. |
+| `Demo` | `.rhobuilder.json` marks the project demo; it cannot deploy and every code file carries `DEMO CODE`. |
 
 `project status` uses recorded evidence, not a fresh gate run. To run the gates, use
 `rhobuilder check` or `make check`; see [Testing and gates](testing.md).

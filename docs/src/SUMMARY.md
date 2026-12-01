@@ -1,5 +1,10 @@
 # Summary
 
+# User manual
+
+- [User manual](manual.md)
+- [Modes](modes.md)
+
 # Front
 
 - [rhobuilder](index.md)

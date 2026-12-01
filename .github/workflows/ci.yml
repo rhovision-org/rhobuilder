@@ -48,7 +48,6 @@ jobs:
       - run: python3 tools/check_registry.py --json
       - run: python3 tools/vendor_install.py --check
       - run: python3 tools/gate_sync.py --check
-      - run: python3 tools/package_release.py --check
       - run: python3 tools/launch_dsh.py --print-config headless
       - run: python3 tools/launch_dsh.py --print-config web | grep -q rhobuilder-ui
 
@@ -98,7 +97,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: "0.4.40"
       - run: cargo build --release -p rhobuilder-cli
+      - run: mdbook build
       - run: python3 tools/package_release.py --check --build --self-test --json
 
   docs:
@@ -112,4 +115,4 @@ jobs:
         with:
           mdbook-version: "0.4.40"
       - run: mdbook build
-      - run: python3 tools/check_docs.py
+      - run: python3 tools/check_docs.py --book

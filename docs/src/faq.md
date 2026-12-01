@@ -1,5 +1,32 @@
 # FAQ
 
+## What are the three modes?
+
+**Vibe coding** is for a front-end/prototype demo with demo Rholang; it needs only the
+minimum runtime and labels every code file `DEMO CODE`. **Rholo SysDev** is for formal
+verification and design soundness and requires Lean 4/lake, Docker and a healthy devnet.
+**End-to-end** is the existing all-bases flow with the same full stack. Mode is a
+per-session choice; see [Modes](modes.md).
+
+## How do I unlock Rholo SysDev?
+
+Install Lean 4.12 + lake, Docker and a healthy devnet, then Re-check:
+`python3 tools/launch_dsh.py --check --work-mode sysdev --json` names every missing tool.
+The studio shows SysDev as Locked with the same hint. End-to-end without the stack visibly
+starts as Vibe.
+
+## Is Vibe code deployable?
+
+No. A Vibe project is marked `"demo": true`; every code file carries the `DEMO CODE`
+banner, `make demo-check` fails on an unlabelled file, and `deploy plan`/`deploy execute`
+refuse it with exit 5. Remove the marker only after SysDev or End-to-end verification.
+
+## Where is the user manual?
+
+The **Docs** button opens the mdBook manual at `/docs` in a new tab. It is behind the same
+studio browser token. A release tarball ships the built book; a source launch builds it
+when mdBook is available, and shows a `make docs` hint when it is not.
+
 ## Is rhobuilder production-ready?
 
 The builder and devnet path are usable and measured. The public-testnet campaign is
@@ -70,10 +97,11 @@ Rhobuilder docs and the issue tracker are linked from **Settings → Rhobuilder 
 
 ## Can I change the model, permission or mode during a session?
 
-Yes for the model, reasoning effort, permission and skills. Model and permission change in
-place; a skill toggle applies from the next turn. DSH locks an agent preset after the first
-turn, so changing the agent family opens a **Rebranch**: a new session in the same
-workspace with an editable continuity brief. The old session stays intact.
+Yes for the model, reasoning effort, permission, mode and skills. Model and permission
+change in place; a skill toggle applies from the next turn. DSH locks an agent preset after
+the first turn, so changing the mode or agent family opens a **Rebranch**: a new session in
+the same workspace with an editable continuity brief. The old session stays intact. The
+last requested mode is remembered per workspace.
 
 ## Should I use the tarball or the source checkout?
 

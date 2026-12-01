@@ -47,15 +47,31 @@ DSH studio / native plugin / MCP server
 Read [Core concepts](docs/src/concepts.md) for the mental model and
 [Architecture](docs/src/architecture.md) for the component map.
 
+## Three modes
+
+The studio asks which kind of work you are doing. Mode is a per-session choice, not a
+launcher lock-in.
+
+| Mode | Use it for | Requires | Demo labels |
+|---|---|---|---|
+| **Vibe coding** | A front-end or prototype demo with demo Rholang | Node, Python and the rhobuilder runtime | Yes — every code file says `DEMO CODE`; deploy is refused |
+| **Rholo SysDev** | Formal verification and design soundness | Vibe tools + Lean 4, lake, Docker and a healthy devnet | No |
+| **End-to-end** | The existing all-bases flow | The same full stack as SysDev | No |
+
+A missing prerequisite is loud and names the install command; SysDev stays locked until
+the full stack is present. End-to-end without the stack visibly falls back to Vibe and
+labels the output as demo. The mode is remembered per workspace; see
+[Modes](docs/src/modes.md) for the unlock commands and the SysDev checklist.
+
 ## What is real today
 
 - **P5 is measured on devnet.** Five primitive roots and a generated `bookable-service`
   app root were installed and verified; nine behavioural suites pass. See
   [Evidence](docs/src/evidence.md).
-- **The studio is usable now.** One launch opens the studio; provider onboarding,
-  always-available key replacement, session controls, skill packs, the planner hierarchy,
-  actionable readiness and provider quota/billing guidance are implemented. Live model
-  turns are not part of CI.
+- **The studio is usable now.** One launch opens the studio; three gated work modes,
+  provider onboarding, always-available key replacement, session controls, skill packs,
+  the planner hierarchy, actionable readiness and provider quota/billing guidance are
+  implemented. The mdBook manual is served at `/docs`. Live model turns are not part of CI.
 - **P6 is code-complete but live-gated.** The all-five public-testnet plan, dry-run,
   executor, keys, funding and Root verification exist. No signed testnet deploy, faucet
   spend or consolidation has run.
@@ -85,9 +101,9 @@ README intentionally does not duplicate it.
 | Node | 24.9.0+ for DSH 0.2.2-rc.5 (the package declares `engines.node >=24.9.0`). DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older Node may start DSH but is unsupported. |
 | Rust | 1.95.0; pinned in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and packager. |
-| Docker | Only for local devnet execution and onboarding. |
-| Lean / `lake` | Only for formal checks; otherwise `not_run`. |
-| mdBook | Only to build the manual. |
+| Docker | Required for Rholo SysDev and End-to-end; not for Vibe. |
+| Lean / `lake` | Required for Rholo SysDev and End-to-end; a missing tool locks those modes, not Vibe. |
+| mdBook | Only to rebuild the manual; release tarballs ship the built book at `/docs`. |
 | git + network | The first source build fetches the pinned `rcash-sdk` dependency. |
 
 ## Quickstart
@@ -102,10 +118,13 @@ cd rhobuilder
 python3 tools/launch_dsh.py --check --json
 ```
 
-`setupRequired` is honest. A typical fresh machine shows `devnet` and, on Node below the
-DSH engine floor, `node`; a missing provider key is a `warn` for the studio (the setup
-dialog will ask) and `setup` only for a headless run. Install hints are in the response and
-in [Troubleshooting](docs/src/troubleshooting.md). A `setup` item is not a pass.
+`setupRequired` is honest. The default check verdict is Vibe: a machine without Lean,
+Docker or a devnet can still launch a demo, and the response lists SysDev/End-to-end as
+locked with their missing tools. `--check --work-mode sysdev` (or `end-to-end`) exits 2
+and prints the full-stack unlock commands. A missing provider key is a `warn` for the
+studio (the setup dialog will ask) and `setup` only for a headless run. Install hints are
+in the response and in [Troubleshooting](docs/src/troubleshooting.md). A `setup` item is
+not a pass.
 
 ```sh
 cargo build -p rhobuilder-cli
@@ -128,13 +147,13 @@ python3 tools/launch_dsh.py
 ```
 
 Open the printed token URL. On first start the studio asks for a provider and API key with
-the endpoint prefilled. The **Studio** panel selects the model, permission, agent family
-and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
-primitives, examples and the design composer. Replace a key later from **Studio →
-Providers**; a `Request quota exhausted` notice is the provider account limit, not a
-rhobuilder limit. Keys and sessions live in `~/.dsh` by default (`--dsh-home`/`DSH_HOME`
-override), so they survive upgrades. The normative contract is
-[Studio contract](docs/src/studio-spec.md).
+the endpoint prefilled. The **Studio** panel selects the mode, model, permission, agent
+family and skill pack per session and during the session; **Rhobuilder** has readiness,
+networks, primitives, examples and the design composer. The **Docs** button opens the
+manual at `/docs` in a new tab. Replace a key later from **Studio → Providers**; a
+`Request quota exhausted` notice is the provider account limit, not a rhobuilder limit.
+Keys and sessions live in `~/.dsh` by default (`--dsh-home`/`DSH_HOME` override), so they
+survive upgrades. The normative contract is [Studio contract](docs/src/studio-spec.md).
 
 Validate the worked example and plan a scaffold without writing:
 
@@ -227,6 +246,10 @@ Every command supports `--json`; flags and exit codes are in
 - Testnet execution needs an explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding network, genesis and the plan digest.
 - Mainnet is refused before HTTP.
+- A Vibe project is marked `"demo": true`, every code file carries the `DEMO CODE`
+  banner, `make demo-check` fails on an unlabelled file, and `deploy plan`/`deploy
+  execute` refuse it. The demo marker is a guardrail, not a security control; it is
+  removable only after SysDev/End-to-end verification.
 - Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
   default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
   under the working directory. Devnet-named keys are refused on live networks.
@@ -250,6 +273,7 @@ See [Security model](docs/src/security.md) and [SECURITY.md](SECURITY.md).
 
 | Part | Entry |
 |---|---|
+| User manual | [User manual](docs/src/manual.md), [Modes](docs/src/modes.md) |
 | Front | [Install](docs/src/install.md), [Quickstart](docs/src/start.md), [Studio tour](docs/src/ui.md), [Core concepts](docs/src/concepts.md), [Glossary](docs/src/glossary.md) |
 | Studio | [Studio contract](docs/src/studio-spec.md), [DeepSeek Harness](docs/src/dsh.md) |
 | Build loop | [Workflow](docs/src/workflow.md), [Design](docs/src/design.md), [Scaffold](docs/src/scaffold.md), [Formal](docs/src/formal.md), [Registry](docs/src/registry.md), [Testing](docs/src/testing.md) |

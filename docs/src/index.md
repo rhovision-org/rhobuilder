@@ -27,10 +27,24 @@ This is the canonical status table. Other pages summarize and link here.
 P5 evidence is in [Evidence](evidence.md); the P6 blockers are in
 [Public testnet](baseline.md). Mainnet is refused.
 
+## Three modes
+
+| Mode | Use it for | Prerequisites |
+|---|---|---|
+| **Vibe coding** | Front-end/prototype demos with demo Rholang | Node, Python and the rhobuilder runtime |
+| **Rholo SysDev** | Formal verification and design soundness | Vibe tools + Lean 4/lake + Docker and a healthy devnet |
+| **End-to-end** | The existing all-bases flow | The same full stack as SysDev |
+
+Vibe code is labelled `DEMO CODE`, checked by `make demo-check` and refused by deploy.
+SysDev is locked until every prerequisite is present; the studio names the missing tools.
+End-to-end without the stack visibly falls back to Vibe. The mode is per session and the
+last one is remembered per workspace. See [Modes](modes.md) and the
+[User manual](manual.md).
+
 ## Choose your path
 
-- **Non-technical author** — [Quickstart](start.md), then [Studio tour](ui.md) and
-  [Core concepts](concepts.md).
+- **Non-technical author** — [User manual](manual.md), then [Quickstart](start.md) and
+  [Studio tour](ui.md).
 - **Developer** — [Workflow](workflow.md), [Design and reuse](design.md), then
   [Command reference](command-reference.md).
 - **Operator** — [Install](install.md), [Local devnet](devnet.md), then
@@ -47,16 +61,17 @@ python3 tools/launch_dsh.py
 ```
 
 Open the printed token URL. On first start the studio asks for a provider and API key with
-the endpoint prefilled. The Studio panel chooses the model, permission, agent family and
-skills per session; the Rhobuilder dashboard shows readiness, networks, the primitive
-graph, the design composer, project status, evidence and testnet blockers. Read the setup
-hints; a `setup` item is not a pass. Continue with [Quickstart](start.md) and the
-[Studio contract](studio-spec.md).
+the endpoint prefilled. The Studio panel chooses the mode, model, permission, agent family
+and skills per session; the Rhobuilder dashboard shows readiness, networks, the primitive
+graph, the design composer, project status, evidence and testnet blockers. The **Docs**
+button opens the manual at `/docs`. Read the setup hints; a `setup` item is not a pass.
+Continue with [Quickstart](start.md) and the [Studio contract](studio-spec.md).
 
 ## Docs map
 
 | Part | Start here | Also |
 |---|---|---|
+| User manual | [User manual](manual.md) | [Modes](modes.md), [Troubleshooting](troubleshooting.md) |
 | Front | [Install](install.md) | [Quickstart](start.md), [Studio tour](ui.md), [Core concepts](concepts.md), [Glossary](glossary.md) |
 | Studio | [Studio contract](studio-spec.md) | [Studio tour](ui.md), [DeepSeek Harness](dsh.md) |
 | Build loop | [Workflow](workflow.md) | [Design](design.md), [Scaffold](scaffold.md), [Formal](formal.md), [Registry](registry.md), [Testing](testing.md) |

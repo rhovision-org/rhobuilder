@@ -210,6 +210,7 @@ export function apply(ctx, config = {}) {
           design: { type: 'string', description: 'path to design.json' },
           template: { type: 'string', enum: ['full', 'headless'] },
           confirm: { type: 'boolean', description: 'true applies; false or absent plans' },
+          demo: { type: 'boolean', description: 'mark a Vibe demo project, banner code and refuse deploy' },
         },
         required: ['target', 'design'],
         additionalProperties: false,

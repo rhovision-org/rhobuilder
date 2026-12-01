@@ -69,6 +69,7 @@ export function buildInvocation(tool, args = {}, cfg = {}) {
         throw new Error('rhobuilder: `template` must be full or headless')
       }
       argv = [...base, 'new', target, '--design', design, '--template', template]
+      if (args.demo === true) argv.push('--demo')
       argv.push(args.confirm === true ? '--apply' : '--plan')
       break
     }

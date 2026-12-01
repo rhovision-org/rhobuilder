@@ -28,12 +28,18 @@ the generated project also runs.
 
 | Profile | Contents |
 |---|---|
-| `static` | `make check`: spec, graph, flows, docs |
+| `static` | `make check`: spec, graph, flows, docs and `demo-check` |
 | `formal` | `make formal-check`: Lean, vendored hash, per-arm obligations |
 | `full` | static + formal + `make unit-all` (devnet harness; `not_run` when off) |
 
 `parse-check` is separate because it needs the pinned node parser. `static` does not claim
 it ran.
+
+`demo-check` is a project gate (not a canonical `GATES.json` entry). It reads
+`.rhobuilder.json`; a project marked `"demo": true` must carry the `DEMO CODE` banner in
+every supported code file. It fails with the paths and tells the author to remove the
+marker only after SysDev/End-to-end verification. Deploy independently refuses a demo
+project with exit 5.
 
 ## Not run is a result
 
@@ -58,8 +64,9 @@ for flags and exit codes.
 
 `.github/workflows/ci.yml` has jobs for Rust, plugin/UI, launcher, Lean, scaffold, package
 and docs. A release package is built and self-tested on every run. The docs job runs
-`mdbook build` and `tools/check_docs.py`; the checker rejects unlisted pages, broken links,
-bad anchors and a second status table.
+`mdbook build` and `tools/check_docs.py --book`; the checker rejects unlisted pages, broken
+links, bad anchors, a second status table, a missing mode guide and a missing built
+`docs/book`.
 
 ## Evidence is not authority
 

@@ -40,6 +40,18 @@ primitives, and refuses duplicate commodity primitives.
   a home-relative store path and ref names only; a key goes through the DSH credential
   store and is never logged, returned (not even masked), put in a URL or persisted in
   browser storage.
+- **Work modes are gated, not cosmetic.** Vibe needs only the core runtime and labels all
+  code `DEMO CODE`; SysDev and End-to-end require Lean 4/lake, Docker and a healthy devnet.
+  The host refuses an unavailable SysDev with `409` and may downgrade End-to-end to Vibe
+  only with a visible `requestedMode`/`downgraded`/`missing` result. The last requested mode
+  is stored in `.dsh/studio/preferences.json`; never put a key or prompt there.
+- **A demo project cannot deploy.** `.rhobuilder.json` carries `demo`/`workMode`, every
+  code file carries the banner, `make demo-check` enforces it, and `deploy plan`/`deploy
+  execute` return `DemoProject`/5. The marker is a guardrail, not a proof; do not present a
+  demo as verified.
+- **The manual is served at `/docs`.** The route is admission-fenced and path-contained;
+  the launcher builds `docs/book` when mdBook is available, and the release tarball ships
+  the built book. Do not make it a public unauthenticated file server.
 - **Skills are selected, not accumulated.** `skills.toml` is the catalog and the pack
   source; a session exports only its active set. Critical rules stay inline in `SKILL.md`;
   `references/` are not auto-read, so name the files to read.
@@ -58,8 +70,9 @@ is 50 blocks. Finality = finalized + processedWithSuccess + `(true, …)`.
 ## Commands
 
 ```sh
-make check          # rust + plugin + launcher + docs
+make check          # rust + plugin + launcher + docs + package layout
 make dsh-check      # read-only DSH preflight
+python3 tools/launch_dsh.py --check --work-mode vibe|sysdev|end-to-end --json
 make registry-check # P1
 make scaffold-e2e   # P2
 make formal-check   # P4

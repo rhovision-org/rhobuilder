@@ -26,7 +26,7 @@ The main risks are:
 | Surface | May do | Must not do |
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
-| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root, write provider settings through DSH | Sign, fund, hold signing keys, apply a scaffold, execute a deploy |
+| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH | Sign, fund, hold signing keys, apply a scaffold, execute a deploy |
 | DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
@@ -64,9 +64,22 @@ directories are refused; writes are atomic and overwrite needs confirmation.
 The Studio panel may materialize the active skill set under
 `.dsh/studio/sessions/<token>/skills` (or the shared `.dsh/skills` fallback). The token is
 validated against `^[a-z0-9][a-z0-9-]{0,63}$`, the root is checked against the studio
-directory, and only `*/SKILL.md` directories inside that root are pruned. No code, scaffold,
-key or deploy write exists. The host never returns secrets, keystores or environment
-values. See [Studio tour](ui.md) and [Studio contract](studio-spec.md).
+directory, and only `*/SKILL.md` directories inside that root are pruned. It also writes
+the last requested mode to `.dsh/studio/preferences.json`; no key, prompt or code is stored
+there. No code, scaffold, key or deploy write exists. The host never returns secrets,
+keystores or environment values.
+
+The `/docs` route serves the built mdBook behind the same browser-token admission fence. It
+accepts GET/HEAD, redirects `/docs` to `/docs/`, rejects NUL/backslash/`..` paths and
+symlink escapes, and returns a build hint when `docs/book` is missing. Docs contain no
+secrets; the fence keeps the manual on the same loopback/token boundary as the studio.
+
+A demo project is marked `"demo": true` and every code file carries `DEMO CODE`;
+`make demo-check` catches an unlabelled file, and `deploy plan`/`deploy execute` refuse the
+project with exit 5. This is a guardrail, not a security control: a model that writes
+outside the project or removes the marker can bypass it. Remove the marker only after
+SysDev/End-to-end verification. See [Studio tour](ui.md) and
+[Studio contract](studio-spec.md).
 
 ## Provider credentials
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add Vibe coding, Rholo SysDev and End-to-end work modes with live prerequisite gating,
+  loud missing-tool hints, per-workspace last-mode memory, and a visible End-to-end →
+  Vibe downgrade. SysDev requires Lean 4/lake, Docker and a healthy devnet; Vibe needs only
+  the minimum runtime.
+- Enforce Vibe demo labelling end-to-end: generated and scaffolded code carries the
+  `DEMO CODE` banner, `.rhobuilder.json` records `demo`/`workMode`, `make demo-check`
+  catches unlabelled files, and deploy refuses a demo project with exit 5.
+- Serve the mdBook user manual and mode guide from the studio at `/docs`, with a Docs
+  button, a fenced static route, a launcher build when mdBook is available, and prebuilt
+  `docs/book` in the release tarball.
 - Integrate the studio: one launch with provider onboarding, an always-available provider
   key dialog, session console, skill packs, planner → leads → specialists hierarchy and
   rebranch, with the full skill catalog mounted.

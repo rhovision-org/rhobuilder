@@ -8,13 +8,17 @@ role presets and a launcher that renders a mode-specific overlay for the shipped
 
 ```sh
 python3 tools/launch_dsh.py --check --json
+python3 tools/launch_dsh.py --check --work-mode sysdev --json
 python3 tools/launch_dsh.py --print-config headless
 python3 tools/launch_dsh.py web
+python3 tools/launch_dsh.py --work-mode vibe
 python3 tools/launch_dsh.py headless "Design a bookable service"
 ```
 
 `--check` and `--print-config` are read-only. A launch exports skills to `.dsh/skills/`,
-writes `.dsh/patches/rhobuilder-<mode>.yml`, and starts DSH with `--patch`.
+builds `docs/book` when mdBook is available, writes
+`.dsh/patches/rhobuilder-<mode>.yml`, and starts DSH with `--patch`. `--work-mode` sets the
+default session mode; `--no-docs-build` skips the mdBook build.
 
 ## Plugin
 
@@ -36,17 +40,25 @@ narrow and never exposes signed deploys.
 `ui/` is a second absolute-path package for the web profile. It brands the shell and adds
 the Rhobuilder dashboard; its server half serves `/rhobuilder/api/*` behind DSH's
 browser-token fence. The composer validates in memory and may save a validated
-`design.json`; all other routes are read-only. See `docs/src/ui.md`.
+`design.json`; all other routes are read-only. It also serves the built mdBook at `/docs`
+(admission-fenced, traversal-checked, with a build fallback). See `docs/src/ui.md`.
 
 ## Skills and presets
 
 `skills.toml` is the catalog source; the launcher exports `.dsh/skills/<name>/SKILL.md`.
-The catalog is capped at 12 entries including the `/rhobuilder-build` procedure. Critical
-rules stay inline in `SKILL.md`; DSH does not auto-read `references/`.
+The catalog is capped at 12 entries including the `/rhobuilder-build` procedure. Packs are
+`core`, `formal`, `review`, `vibe`, `sysdev` and `full`. Critical rules stay inline in
+`SKILL.md`; DSH does not auto-read `references/`.
 
-The base `rhobuilder` persona is applied by default without Agent Teams. `--study build`
-additionally enables Agent Teams and the architect (root), reviewer and prover presets.
-Web overwrites `agent-preset-registry`; headless inserts it.
+The base `rhobuilder` persona is applied by default without Agent Teams. `--preset team`
+enables the planner/leads/specialists hierarchy; `--preset pair` and `--preset solo` are
+the smaller rosters. Web overwrites `agent-preset-registry`; headless inserts it.
+
+Work modes set the default family, a required skill floor and a mode instruction that is
+appended to every persona and written as `rhobuilder-mode/SKILL.md`. Vibe requires the
+`DEMO CODE` banner and deploy refuses a demo project; SysDev requires Lean/lake, Docker and
+a healthy devnet and never silently downgrades. The last requested mode is stored in
+`<workspace>/.dsh/studio/preferences.json` (mode only).
 
 ## Versions and permissions
 

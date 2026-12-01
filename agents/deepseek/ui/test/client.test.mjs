@@ -81,6 +81,16 @@ function buttons(node, found = []) {
   return found
 }
 
+function anchors(node, found = []) {
+  if (Array.isArray(node)) {
+    node.forEach((child) => anchors(child, found))
+  } else if (node && typeof node === 'object') {
+    if (node.type === 'a') found.push(node)
+    anchors(node.children, found)
+  }
+  return found
+}
+
 test('registers the rhobuilder surface', () => {
   const slots = load()
   assert.deepEqual([...slots.keys()], [
@@ -369,6 +379,64 @@ test('the design report view surfaces conflicts and owed arms', () => {
   assert.equal(view.verdict, 'refuse')
   assert.equal(view.conflicts.length, 1)
   assert.deepEqual(view.owed, ['panel'])
+})
+
+test('mode helpers merge live availability and fall back visibly', () => {
+  const { mergeModes, effectiveDefaultMode } = load().internals
+  const merged = mergeModes(
+    { vibe: { label: 'Vibe coding' }, sysdev: { label: 'Rholo SysDev' } },
+    { vibe: { available: true }, sysdev: { available: false, missing: ['lean'] } },
+  )
+  assert.equal(merged.vibe.available, true)
+  assert.deepEqual(merged.sysdev.missing, ['lean'])
+  assert.equal(effectiveDefaultMode('sysdev', merged), 'vibe')
+  assert.equal(effectiveDefaultMode('vibe', merged), 'vibe')
+  assert.equal(effectiveDefaultMode('end-to-end', merged), 'vibe')
+})
+
+test('the mode card locks SysDev and links to the manual', () => {
+  const { ModePanel } = load().internals
+  const tree = expand(
+    ModePanel({
+      modes: {
+        vibe: { label: 'Vibe coding', available: true },
+        sysdev: {
+          label: 'Rholo SysDev',
+          available: false,
+          missing: ['lean', 'lake'],
+          hint: 'Install Lean 4.12 and lake',
+        },
+      },
+      mode: 'sysdev',
+      onChange: () => {},
+      onRecheck: () => {},
+    }),
+  )
+  const words = text(tree)
+  assert.match(words, /Rholo SysDev is locked/)
+  assert.match(words, /lean, lake/)
+  assert.match(words, /Install Lean 4\.12 and lake/)
+  assert.match(words, /Re-check/)
+  const docs = anchors(tree).find((node) => node.props.href === '/docs')
+  assert.ok(docs)
+  assert.equal(docs.props.target, '_blank')
+  assert.match(docs.props.rel, /noopener/)
+  assert.match(docs.props.rel, /noreferrer/)
+})
+
+test('dashboard, studio and settings expose the docs button', () => {
+  const slots = load()
+  const { StudioPanel, About } = slots.internals
+  const dashboard = text(expand(slots.get('main').component({})))
+  assert.match(dashboard, /Docs/)
+  const studio = text(expand(StudioPanel({ ctx: {}, sessionId: '' })))
+  assert.match(studio, /Mode/)
+  assert.match(studio, /Docs/)
+  const about = anchors(expand(About({ ctx: {} }))).filter(
+    (node) => node.props.href === '/docs',
+  )
+  assert.equal(about.length, 1)
+  assert.equal(about[0].props.target, '_blank')
 })
 
 test('the evidence view translates the p5 record', () => {

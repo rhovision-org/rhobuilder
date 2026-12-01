@@ -76,6 +76,30 @@ names = [
   "rhobuilder-agent-coordination",
 ]
 
+[packs.vibe]
+names = [
+  "rhobuilder-rholang",
+  "rhobuilder-dapp-design",
+  "rhobuilder-primitive-reuse",
+  "rhobuilder-testing",
+  "rhobuilder-standards",
+]
+
+[packs.sysdev]
+names = [
+  "rhobuilder-rholang",
+  "rhobuilder-rholo-platform",
+  "rhobuilder-dapp-design",
+  "rhobuilder-primitive-reuse",
+  "rhobuilder-testing",
+  "rhobuilder-deploy",
+  "rhobuilder-standards",
+  "rhobuilder-agent-coordination",
+  "rhobuilder-lean4",
+  "rhobuilder-coc-types",
+  "rhobuilder-rho-calculus",
+]
+
 [packs.formal]
 names = [
   "rhobuilder-lean4",

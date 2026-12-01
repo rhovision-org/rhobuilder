@@ -10,11 +10,11 @@ and tarball installation, see [Install](install.md).
 python3 tools/launch_dsh.py --check --json
 ```
 
-Read `setupRequired` and each `hint`. A `setup` item is not a pass. The common items are
-`node` below the DSH `engines.node` floor (use Node 24.9+ for DSH 0.2.2-rc.5), devnet
-(Docker plus a healthy local node), `lake` (formal checks) and mdBook (docs only). A missing
-provider key is a `warn` for the studio: the setup dialog will ask for one. See
-[Troubleshooting](troubleshooting.md).
+Read `setupRequired`, `modes` and each `hint`. A `setup` item is not a pass. The default
+Vibe verdict needs only Node at the DSH engine floor, Python and the rhobuilder runtime; a
+missing Lean/lake or Docker/devnet locks SysDev and End-to-end rather than blocking a demo.
+A missing provider key is a `warn` for the studio: the setup dialog will ask for one. See
+[Modes](modes.md) and [Troubleshooting](troubleshooting.md).
 
 ## 2. Build and launch
 
@@ -24,13 +24,18 @@ python3 tools/launch_dsh.py
 ```
 
 Open the printed token URL. On first start the studio asks for a provider and API key with
-the endpoint prefilled. The **Studio** panel chooses the model, permission, agent family
-and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
-primitives, examples, the design composer, project status and testnet preflight. Use
-**Studio → Providers** to replace a key later; a `Request quota exhausted` notice means the
-provider account, not rhobuilder, is out of credit. Use `--port` to avoid a collision and
-`--no-open` on a remote machine. The normative contract is
-[Studio contract](studio-spec.md).
+the endpoint prefilled. The **Studio** panel chooses the mode, model, permission, agent
+family and skill pack per session and during the session; **Rhobuilder** has readiness,
+networks, primitives, examples, the design composer, project status and testnet preflight.
+Use **Studio → Providers** to replace a key later; a `Request quota exhausted` notice means
+the provider account, not rhobuilder, is out of credit. The **Docs** button opens the
+manual at `/docs`. Use `--port` to avoid a collision and `--no-open` on a remote machine.
+The normative contract is [Studio contract](studio-spec.md).
+
+Choose **Vibe coding** for a demo. It writes the `DEMO CODE` banner into every code file
+and the project cannot deploy. Choose **Rholo SysDev** only after the full stack is
+installed; choose **End-to-end** for the all-bases flow. If End-to-end is unavailable, the
+studio starts Vibe and says so. The last mode is remembered per workspace.
 
 ## 3. Start a design
 

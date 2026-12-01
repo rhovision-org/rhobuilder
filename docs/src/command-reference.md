@@ -108,10 +108,14 @@ Runs the generated project’s Makefile gates. Exit 1 on a failed gate, 2 when n
 ```sh
 rhobuilder --json new <target> --design <design.json> --template full|headless --plan
 rhobuilder --json new <target> --design <design.json> --template full|headless --apply
+rhobuilder --json new <target> --design <design.json> --demo --apply
 ```
 
 `--plan` is the default and writes nothing. `--apply` writes once. `--force` allows a
-non-empty/outside-workspace target.
+non-empty/outside-workspace target. `--demo` sets `"demo": true` and
+`"workMode": "vibe"` in `.rhobuilder.json`, prefixes every code file with the
+`DEMO CODE` banner, and makes `deploy plan`/`deploy execute` refuse the project with exit
+5. The generated `make demo-check` fails if a later code file misses the banner.
 
 ## Exit codes
 
@@ -124,7 +128,7 @@ The CLI documents these broad meanings:
 | 2 | usage/config/identity, invalid design, or `not_run` |
 | 3 | missing pin or dependency |
 | 4 | node unavailable |
-| 5 | live gate/plan digest missing, or a failed gate |
+| 5 | live gate/plan digest missing, a failed gate, or a demo project refused for deploy |
 | 6 | unsafe key |
 
 The mapping is not uniform: `design check` refuses with 2, `registry drift --strict` with
@@ -163,15 +167,24 @@ instead of the error envelope.
 | `python3 tools/check_registry.py` | Registry shape/identity. |
 | `python3 tools/vendor_install.py --check` | Vendored pinned terms. |
 | `python3 tools/gate_sync.py --check` | Gates and hashes. |
-| `python3 tools/check_docs.py` | Docs/README links, anchors and status. |
+| `python3 tools/check_docs.py [--book]` | Docs/README links, anchors, status, mode guide and optionally `docs/book`. |
 | `python3 tools/export_skills.py` | Skill catalog export. |
+| `make demo-check` (generated project) | Require the `DEMO CODE` banner on a demo project. |
 
 ## Launcher readiness
 
 `python3 tools/launch_dsh.py --check --json` reports `dshHome` and its source (`flag`, `env`,
 `legacy` or `default`), a home-relative `credentialStore`, `storedKeyRefs` (names only, never
 values) and `legacyKeyHome` when a key lives only in an older checkout-local store. The
-`checks[]` entries include `hint` where a remedy exists.
+`checks[]` entries include `hint` where a remedy exists and `requiredFor` for mode-only
+checks. `modes` reports each work mode’s `available`, `missing`, `requires`, `recommends`,
+`family`, `skillProfile` and `hint`; `selectedMode` defaults to Vibe and `modeNotice`
+summarises locked modes.
+
+`--check --work-mode vibe|sysdev|end-to-end` evaluates that mode. SysDev/End-to-end require
+Lean 4/lake, Docker and a healthy devnet, and exit 2 while anything is missing. The
+launcher also accepts `--work-mode` as the default session mode and `--no-docs-build` to
+skip the mdBook build. The studio serves the built manual at `/docs`.
 
 ## Environment
 

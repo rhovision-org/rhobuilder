@@ -131,6 +131,9 @@ pub fn status(project: &Path) -> Value {
     let scaffold = json!({
         "present": meta.is_some() || manifest.is_some(),
         "template": meta.as_ref().and_then(|value| value.get("template")).and_then(Value::as_str),
+        "demo": meta.as_ref().and_then(|value| value.get("demo")).and_then(Value::as_bool).unwrap_or(false),
+        "workMode": meta.as_ref().and_then(|value| value.get("workMode")).and_then(Value::as_str),
+        "demoNotice": meta.as_ref().and_then(|value| value.get("demoNotice")).and_then(Value::as_str),
         "steps": manifest.as_ref().and_then(|value| value.get("steps")).and_then(Value::as_array).map_or(0, Vec::len),
         "requiredKeys": manifest.as_ref().and_then(|value| value.get("requiredKeys")).and_then(Value::as_array).map_or(0, Vec::len),
         "note": manifest.as_ref().and_then(|value| value.get("note")).and_then(Value::as_str),

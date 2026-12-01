@@ -1,8 +1,10 @@
 # Non-technical fitness review
 
 This is historical acceptance evidence from the original audit, not the current user guide.
-The product has changed since the verdict; use [Quickstart](../start.md) and
-[Studio tour](../ui.md) for current instructions.
+The product has changed since the verdict; use the [User manual](../manual.md),
+[Modes](../modes.md), [Quickstart](../start.md) and [Studio tour](../ui.md) for current
+instructions. The current build adds gated Vibe/SysDev/End-to-end modes, demo labelling and
+a `/docs` manual; the findings below describe the earlier state.
 
 **Verdict at review time:** rhobuilder was a strong, honest developer/CI engine and a weak
 non-technical product. The technical gate was roughly **7.5/10**; the one-stop-shop

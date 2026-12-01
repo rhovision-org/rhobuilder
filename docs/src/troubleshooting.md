@@ -20,7 +20,8 @@ check did not execute.
 | `warn` for `providers` | The provider table is declared but no key is configured yet. | Connect a provider in the studio; the endpoints are preloaded. |
 | A key that worked before now shows **No key** | The launch is using a different DSH home, often an ambient `DSH_HOME` or a legacy checkout-local `.dsh-home`. | Read `dshHome`/`credentialStore`/`legacyKeyHome` in `--check --json`; re-enter the key in **Studio → Providers**, or relaunch with `--dsh-home <old-home>`. Precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`. |
 | `setupRequired` contains `devnet` | Docker/container/node is missing, stopped or unhealthy. | `python3 tools/devnet.py status --json`; then `start`/`wait` or recover the container manually. |
-| `setupRequired` contains `lake` | Lean is not installed. | Install Lean/lake; formal checks report `not_run` without it. |
+| `setupRequired` contains `lake`/`lean` | Lean is not installed (or is below 4.12). | Install Lean 4.12 + lake with elan; SysDev/End-to-end stay locked without it. |
+| `setupRequired` contains `docker` | Docker is missing or its daemon is stopped. | Install Docker Engine, start the daemon, and confirm `docker info` succeeds. |
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
 | `npx` warning | DSH will be fetched on first launch. | Needs network; install DSH locally to avoid the fetch. |
 | Node/DSH engine mismatch | DSH 0.2.2-rc.5 declares Node `>=24.9.0`; DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older guides said Node 22 for 0.2.2-rc.5, which is wrong. | Install Node 24.9+ (for 0.2.2-rc.5) or the 0.2.3 range. The launcher and `--check` report the engine floor; older Node may start DSH but is unsupported. |
@@ -45,6 +46,18 @@ check did not execute.
 | `project status` shows `Not run` | No recorded suite, no lake, or devnet off. | Run the relevant gate/suite; do not treat it as pass. |
 | Generated suite says `not_run` | Devnet unreachable or `RHOBUILDER_DEVNET` unset. | Start the devnet and export `RHOBUILDER_DEVNET=1`; check `run_suites.py` first. |
 | `formal check` fails on generated scaffold | Generic arms are `owed` and `--strict` rejects that. | Expected by design; the `bookable-service` example is the reference strict pass. |
+
+## Modes, demo code and docs
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| **Rholo SysDev is locked** | The full stack is missing. SysDev requires Lean 4.12 + lake, Docker and a healthy devnet, in addition to the Vibe runtime. | Read `modes.sysdev.missing` or the Mode card. Install Lean/lake with elan, start Docker, then `python3 tools/devnet.py start`. Re-check. |
+| **End-to-end started as Vibe** | An End-to-end prerequisite is missing. This is a visible downgrade, not a claim that the full flow ran. | Install the missing tools from `missing`/`hint`; the last requested mode is remembered and returns when the stack is ready. |
+| Remembered mode fell back to Vibe | The prerequisites for the remembered SysDev/End-to-end mode disappeared. | Re-check the machine and reinstall the named tool; the notice is loud, not silent. |
+| `demo-check` fails | A code file in a demo project is missing the `DEMO CODE` banner. | Add the banner to every code file, or remove `"demo": true` only after SysDev/End-to-end verification. |
+| `deploy plan` exits 5 with `DemoProject` | The project is still marked demo. | Complete SysDev/End-to-end verification, remove `"demo": true` (and the banner), then plan again. |
+| `/docs` shows “The manual is not built” | `docs/book/index.html` is missing and mdBook was unavailable at launch. | Run `make docs` (requires mdBook) or use a release tarball, which ships the built book. |
+| `/docs` asks you to reopen from the studio | The docs route is behind the studio browser token. | Use the **Docs** button or the launch URL; the page is not public. |
 
 ## Keys and live gates
 

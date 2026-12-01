@@ -414,6 +414,8 @@ mod tests {
             concurrency: vec![],
             remedies: vec![],
             acceptance: vec![],
+            work_mode: None,
+            demo: None,
         }
     }
 

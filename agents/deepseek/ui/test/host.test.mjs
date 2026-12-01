@@ -76,6 +76,9 @@ function harness({
   credentialStore = '',
   storedKeyRefs = [],
   legacyKeyHome = '',
+  modes = {},
+  readiness = null,
+  docsRoot = '',
 } = {}) {
   const routes = []
   let tap
@@ -107,6 +110,9 @@ function harness({
     credentialStore,
     storedKeyRefs,
     legacyKeyHome,
+    modes,
+    ...(readiness ? { readiness } : {}),
+    ...(docsRoot ? { docsRoot } : {}),
   })
   return { tap, routes, ctx }
 }
@@ -216,6 +222,38 @@ function pairFamily() {
   }
 }
 
+function modeConfig() {
+  return {
+    vibe: {
+      label: 'Vibe coding',
+      summary: 'demo',
+      family: 'pair',
+      skillProfile: 'vibe',
+      demo: true,
+      requires: ['node'],
+      instructions: 'VIBE MODE TEXT — DEMO CODE',
+    },
+    sysdev: {
+      label: 'Rholo SysDev',
+      summary: 'formal',
+      family: 'pair',
+      skillProfile: 'sysdev',
+      demo: false,
+      requires: ['node', 'lean'],
+      instructions: 'SYSDEV MODE TEXT',
+    },
+    'end-to-end': {
+      label: 'End-to-end',
+      summary: 'full',
+      family: 'pair',
+      skillProfile: 'core',
+      demo: false,
+      requires: ['node', 'docker'],
+      instructions: 'END TO END MODE TEXT',
+    },
+  }
+}
+
 const STUDIO_SKILLS = [
   {
     name: 'rhobuilder-rholang',
@@ -250,6 +288,94 @@ test('studio catalog describes skills, families and capabilities', async () => {
   assert.equal(value.legacyKeyHome, '~/checkout/.dsh-home')
   assert.equal(typeof value.capabilities.agentPresets, 'boolean')
   assert.doesNotMatch(res.body, /sk-[A-Za-z0-9]/)
+})
+
+test('studio catalog exposes public modes without instruction text', async () => {
+  const { routes } = harness({ admit: () => ({}), modes: modeConfig() })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/catalog')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.modes.vibe.label, 'Vibe coding')
+  assert.equal(value.modes.sysdev.label, 'Rholo SysDev')
+  assert.equal(value.modes['end-to-end'].label, 'End-to-end')
+  assert.equal(value.modes.vibe.instructions, undefined)
+  assert.doesNotMatch(res.body, /VIBE MODE TEXT|SYSDEV MODE TEXT/)
+  assert.equal(value.lastMode, '')
+})
+
+test('end-to-end without prerequisites visibly downgrades to Vibe and remembers the request', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+  const { routes } = harness({
+    admit: () => ({}),
+    workspace,
+    modes: modeConfig(),
+    readiness: {
+      modes: {
+        vibe: { available: true },
+        sysdev: { available: false, missing: ['lean'], hint: 'install Lean' },
+        'end-to-end': { available: false, missing: ['docker'], hint: 'install Docker' },
+      },
+    },
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+    skillProfiles: {
+      vibe: ['rhobuilder-rholang'],
+      sysdev: ['rhobuilder-rholang'],
+      core: ['rhobuilder-rholang'],
+    },
+    defaults: { mode: 'end-to-end', family: 'pair', skillProfile: 'core' },
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: 't1', mode: 'end-to-end', family: 'pair', skills: ['rhobuilder-rholang'] }),
+  })
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.mode, 'vibe')
+  assert.equal(value.requestedMode, 'end-to-end')
+  assert.equal(value.downgraded, true)
+  assert.deepEqual(value.missing, ['docker'])
+  assert.equal(value.family, 'pair')
+  const prefs = JSON.parse(
+    readFileSync(join(workspace, '.dsh', 'studio', 'preferences.json'), 'utf8'),
+  )
+  assert.equal(prefs.lastMode, 'end-to-end')
+  assert.ok(existsSync(join(workspace, '.dsh', 'skills', 'rhobuilder-mode', 'SKILL.md')))
+})
+
+test('SysDev is refused with its missing tools and writes nothing', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+  const { routes } = harness({
+    admit: () => ({}),
+    workspace,
+    modes: modeConfig(),
+    readiness: {
+      modes: {
+        vibe: { available: true },
+        sysdev: { available: false, missing: ['lean', 'lake'], hint: 'install Lean' },
+        'end-to-end': { available: false, missing: ['docker'], hint: 'install Docker' },
+      },
+    },
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+    skillProfiles: { core: ['rhobuilder-rholang'] },
+    defaults: { mode: 'vibe', family: 'pair', skillProfile: 'core' },
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: 't2', mode: 'sysdev', family: 'pair', skills: ['rhobuilder-rholang'] }),
+  })
+  assert.equal(res.status, 409)
+  const value = JSON.parse(res.body)
+  assert.equal(value.ok, false)
+  assert.deepEqual(value.missing, ['lean', 'lake'])
+  assert.equal(existsSync(join(workspace, '.dsh', 'studio', 'preferences.json')), false)
+  assert.equal(existsSync(join(workspace, '.dsh', 'studio', 'sessions', 't2')), false)
 })
 
 test('studio status reports capability probes', async () => {
@@ -347,6 +473,64 @@ test('static brand assets are served', async () => {
   const body = await favicon.resource()
   assert.match(await body.text(), /<svg/)
   assert.equal(body.headers.get('content-type'), 'image/svg+xml')
+})
+
+test('the docs route redirects, serves the book and supports HEAD', async () => {
+  const docs = mkdtempSync(join(tmpdir(), 'rhobuilder-docs-'))
+  writeFileSync(join(docs, 'index.html'), '<!doctype html><title>Manual</title>')
+  writeFileSync(join(docs, 'style.css'), 'body{color:#111}')
+  mkdirSync(join(docs, 'nested'))
+  writeFileSync(join(docs, 'nested', 'page.html'), '<!doctype html><title>Page</title>')
+  const { routes } = harness({ admit: () => ({}), docsRoot: docs })
+  const route = routes.find((item) => item.path === '/docs')
+  assert.ok(route)
+  const redirect = await call(route, '/docs')
+  assert.equal(redirect.status, 302)
+  assert.equal(redirect.headers.location, '/docs/')
+  const index = await call(route, '/docs/')
+  assert.equal(index.status, 200)
+  assert.match(String(index.body), /Manual/)
+  const css = await call(route, '/docs/style.css')
+  assert.equal(css.status, 200)
+  assert.equal(css.headers['content-type'], 'text/css; charset=utf-8')
+  const nested = await call(route, '/docs/nested/page.html')
+  assert.equal(nested.status, 200)
+  assert.match(String(nested.body), /Page/)
+  const head = await call(route, '/docs/', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(head.body, '')
+})
+
+test('the docs route refuses traversal, symlink escapes and missing books', async () => {
+  const docs = mkdtempSync(join(tmpdir(), 'rhobuilder-docs-'))
+  writeFileSync(join(docs, 'index.html'), '<!doctype html><title>Manual</title>')
+  const outside = mkdtempSync(join(tmpdir(), 'rhobuilder-secret-'))
+  writeFileSync(join(outside, 'secret.txt'), 'nope')
+  symlinkSync(join(outside, 'secret.txt'), join(docs, 'escape.txt'))
+  const { routes } = harness({ admit: () => ({}), docsRoot: docs })
+  const route = routes.find((item) => item.path === '/docs')
+  const backslash = await call(route, '/docs/..%5Csecret')
+  assert.equal(backslash.status, 403)
+  const symlink = await call(route, '/docs/escape.txt')
+  assert.equal(symlink.status, 403)
+  const missing = await call(route, '/docs/nope.html')
+  assert.equal(missing.status, 404)
+  const empty = mkdtempSync(join(tmpdir(), 'rhobuilder-docs-empty-'))
+  const emptyHarness = harness({ admit: () => ({}), docsRoot: empty })
+  const emptyRoute = emptyHarness.routes.find((item) => item.path === '/docs')
+  const unbuilt = await call(emptyRoute, '/docs/')
+  assert.equal(unbuilt.status, 503)
+  assert.match(unbuilt.body, /make docs/)
+})
+
+test('the docs route requires admission', async () => {
+  const docs = mkdtempSync(join(tmpdir(), 'rhobuilder-docs-'))
+  writeFileSync(join(docs, 'index.html'), '<!doctype html><title>Manual</title>')
+  const { routes } = harness({ docsRoot: docs })
+  const route = routes.find((item) => item.path === '/docs')
+  const res = await call(route, '/docs/')
+  assert.equal(res.status, 401)
+  assert.match(res.body, /studio browser token/)
 })
 
 test('the API prefix requires admission and returns summary data', async () => {

@@ -11,10 +11,14 @@ checkout.
 | Node | 24.9.0+ for DSH 0.2.2-rc.5 (the package declares `engines.node >=24.9.0`). DSH 0.2.3-alpha.2 declares `^24.22.3 || >=26.13.1`. Older Node may start DSH but is unsupported. |
 | Rust | 1.95.0; the repository pins it in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and release packager. |
-| Docker | Only for local devnet execution and onboarding. |
-| Lean / `lake` | Only for formal checks; `make formal-check` reports `not_run` without it. |
-| mdBook | Only to build this book. |
+| Docker | Required for Rholo SysDev and End-to-end; not for Vibe. |
+| Lean / `lake` | Required for Rholo SysDev and End-to-end; a missing tool locks those modes, not Vibe. |
+| mdBook | Only to rebuild this book; release tarballs ship `docs/book` at `/docs`. |
 | git + network | The first source build fetches the pinned `rcash-sdk` git dependency. |
+
+The modes and their exact prerequisites are in [Modes](modes.md). Vibe is the minimum
+path: Node, Python, the rhobuilder CLI and DSH. SysDev and End-to-end require Lean 4.12 +
+lake, Docker and a healthy devnet.
 
 ## Check first
 
@@ -22,20 +26,32 @@ checkout.
 python3 tools/launch_dsh.py --check --json
 ```
 
-Read `setupRequired` and each `hint`. A `setup` item is not a pass. A Node below the DSH
-package's `engines.node` floor is reported as `node: setup`; the launcher warns but may
-still start an older Node, which is unsupported. `--check` is
-read-only; it does not start the devnet or change the workspace.
+Read `setupRequired`, `modes` and each `hint`. A `setup` item is not a pass. The default
+verdict is Vibe, so missing Lean/Docker/devnet does not block a demo launch; the `modes`
+object lists them as locked for SysDev/End-to-end. `--check --work-mode sysdev` (or
+`end-to-end`) evaluates that mode and exits 2 with the full-stack unlock commands. A Node
+below the DSH package's `engines.node` floor is reported as `node: setup`; the launcher
+warns but may still start an older Node, which is unsupported. `--check` is read-only; it
+does not start the devnet or change the workspace.
 
 Typical results:
 
-- `ok` — Node at or above the DSH engine floor, DSH, CLI, plugin, UI, registry and
+- `ok` — Node at or above the DSH engine floor, DSH, CLI, plugin, UI, Python, registry and
   templates.
-- `warn` — npx/network fetch, source-build fallback, missing mdBook.
-- `setup` — Node below the DSH `engines.node` floor, API key for a headless run,
-  Docker/devnet, Lean/lake, unexported skills.
+- `warn` — npx/network fetch, source-build fallback, missing mdBook, unset `RHOLO_DIR`.
+- `setup` — Node below the DSH `engines.node` floor, API key for a headless run, or a
+  prerequisite of the selected work mode (Docker/devnet, Lean/lake, unexported skills).
 
 See [Troubleshooting](troubleshooting.md) for each setup item.
+
+```sh
+python3 tools/launch_dsh.py --check --work-mode vibe
+python3 tools/launch_dsh.py --check --work-mode sysdev
+python3 tools/launch_dsh.py --check --work-mode end-to-end
+```
+
+The studio builds this book at launch when mdBook is available and serves it at `/docs`.
+A release tarball ships the built book, so `/docs` works without mdBook.
 
 ## Source checkout
 

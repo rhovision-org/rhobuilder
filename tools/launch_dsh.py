@@ -44,6 +44,16 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "agents" / "deepseek" / "harness.toml"
 CHECK_SCHEMA = "rhobuilder.dsh-check/v1"
 MODES = ("web", "headless")
+WORK_MODES = ("vibe", "sysdev", "end-to-end")
+LEAN_HINT = (
+    'curl https://elan.lean-lang.org/elan-init.sh -sSf | sh -s -- -y && '
+    'source "$HOME/.elan/env" && '
+    "elan toolchain install leanprover/lean4:v4.12.0"
+)
+DOCKER_HINT = (
+    "Install Docker Engine and start the daemon; `docker info` must succeed. "
+    "Then start the local devnet with `python3 tools/devnet.py start`."
+)
 WORKSPACE_DOMAIN = "workspace"
 WORKSPACE_VERSION = 2
 WORKSPACE_TITLE = "rhobuilder"
@@ -1013,16 +1023,19 @@ def _ui_row(
             "skills": catalog,
             "skillProfiles": profiles,
             "families": _family_rows(args, config),
+            "modes": _mode_rows(config),
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
             "dshHome": display_path(home),
             "credentialStore": display_path(home / ".credentials.yaml"),
             "storedKeyRefs": sorted(stored_key_refs(home)),
             **({"legacyKeyHome": display_path(legacy[0])} if legacy else {}),
+            "docsRoot": str((ROOT / "docs" / "book").resolve()),
             "defaults": {
                 "family": getattr(args, "preset", None)
                 or config.get("studio", {}).get("default_family", "team"),
                 "skillProfile": getattr(args, "skills", None)
                 or config.get("studio", {}).get("default_skill_profile", "core"),
+                "mode": _default_work_mode(args, config),
             },
         },
     }
@@ -1338,6 +1351,7 @@ class Check:
     status: str
     detail: str
     hint: str | None = None
+    required_for: tuple[str, ...] = ()
 
 
 def _run(
@@ -1522,6 +1536,151 @@ def _probe_tool(name: str, missing_status: str, hint: str) -> Check:
     return Check(name, "ok", found)
 
 
+def _version_tuple(text: str) -> tuple[int, ...] | None:
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups(default="0"))
+
+
+def _probe_python(args: argparse.Namespace) -> Check:
+    python = os.environ.get("RHOBUILDER_PYTHON") or shutil.which("python3")
+    if not python:
+        return Check("python", "fail", "python3 not found")
+    try:
+        proc = _run([python, "--version"], timeout=args.timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Check("python", "fail", str(exc))
+    text = (proc.stdout or proc.stderr).strip()
+    found = _version_tuple(text)
+    if found is None:
+        return Check("python", "warn", text or "unknown version")
+    if found[:2] < (3, 11):
+        return Check(
+            "python",
+            "setup",
+            f"{text} is below the launcher floor 3.11",
+            "Install Python 3.11+ (the launcher uses tomllib)",
+        )
+    return Check("python", "ok", text)
+
+
+def _probe_lean(args: argparse.Namespace, config: dict[str, Any]) -> Check:
+    lean = which("lean")
+    if lean is None:
+        return Check(
+            "lean",
+            "setup",
+            "lean not found",
+            LEAN_HINT,
+            ("sysdev", "end-to-end"),
+        )
+    try:
+        proc = _run([str(lean), "--version"], timeout=args.timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Check(
+            "lean", "setup", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
+        )
+    text = (proc.stdout or proc.stderr).strip()
+    found = _version_tuple(text)
+    floor = str(config.get("harness", {}).get("lean_floor", "4.12.0"))
+    need = _version_tuple(floor) or (4, 12, 0)
+    if found is None:
+        return Check(
+            "lean", "warn", text or "unknown version", None, ("sysdev", "end-to-end")
+        )
+    if found[:2] < need[:2]:
+        return Check(
+            "lean",
+            "setup",
+            f"{text} is below the required Lean {floor}",
+            LEAN_HINT,
+            ("sysdev", "end-to-end"),
+        )
+    return Check("lean", "ok", text, None, ("sysdev", "end-to-end"))
+
+
+def _probe_lake(args: argparse.Namespace) -> Check:
+    lake = which("lake")
+    if lake is None:
+        return Check(
+            "lake",
+            "setup",
+            "lake not found",
+            f"{LEAN_HINT} (lake ships with the Lean toolchain)",
+            ("sysdev", "end-to-end"),
+        )
+    try:
+        proc = _run([str(lake), "--version"], timeout=args.timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Check(
+            "lake", "setup", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
+        )
+    if proc.returncode != 0:
+        return Check(
+            "lake",
+            "setup",
+            (proc.stderr or proc.stdout).strip()[-200:] or "lake --version failed",
+            f"{LEAN_HINT} (lake ships with the Lean toolchain)",
+            ("sysdev", "end-to-end"),
+        )
+    return Check("lake", "ok", str(lake), None, ("sysdev", "end-to-end"))
+
+
+def _probe_docker(args: argparse.Namespace) -> Check:
+    docker = which("docker")
+    if docker is None:
+        return Check(
+            "docker", "setup", "docker not found", DOCKER_HINT, ("sysdev", "end-to-end")
+        )
+    try:
+        proc = _run(
+            [str(docker), "version", "--format", "{{.Server.Version}}"],
+            timeout=min(args.timeout, 15),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Check(
+            "docker", "setup", str(exc), DOCKER_HINT, ("sysdev", "end-to-end")
+        )
+    version = proc.stdout.strip()
+    if proc.returncode != 0 or not version:
+        detail = (proc.stderr or proc.stdout).strip()[-200:] or "Docker daemon is not running"
+        return Check("docker", "setup", detail, DOCKER_HINT, ("sysdev", "end-to-end"))
+    return Check("docker", "ok", version, None, ("sysdev", "end-to-end"))
+
+
+def _probe_rholo() -> Check:
+    value = os.environ.get("RHOLO_DIR")
+    if not value:
+        return Check(
+            "rholo",
+            "warn",
+            "RHOLO_DIR is not set",
+            "Optional: export RHOLO_DIR=/path/to/rholo-fixed to run the node parse check",
+        )
+    path = Path(value).expanduser()
+    if not path.is_dir() or not (path / "rholang").exists():
+        return Check(
+            "rholo",
+            "warn",
+            f"RHOLO_DIR={path} has no rholang entry",
+            "Optional: point RHOLO_DIR at a rholo checkout containing `rholang`",
+        )
+    return Check("rholo", "ok", str(path))
+
+
+def _probe_docs() -> Check:
+    index = ROOT / "docs" / "book" / "index.html"
+    if index.is_file():
+        return Check("docs", "ok", str(index.relative_to(ROOT)))
+    return Check(
+        "docs",
+        "warn",
+        "docs/book/index.html is missing",
+        "Run `make docs` (requires mdBook); a release tarball ships the built manual",
+    )
+
+
 def _probe_devnet(args: argparse.Namespace) -> Check:
     node = os.environ.get("RHOBUILDER_NODE", devnet.DEFAULT_NODE).rstrip("/")
     container = os.environ.get("RHOBUILDER_CONTAINER", devnet.DEFAULT_CONTAINER)
@@ -1534,6 +1693,7 @@ def _probe_devnet(args: argparse.Namespace) -> Check:
             f"{node} is unreachable: {node_status.get('error', 'unknown error')}",
             value.get("nextCommand")
             or "Start or recover the local devnet; the dashboard will show not_run until it is healthy",
+            ("sysdev", "end-to-end"),
         )
     if not node_status.get("healthy"):
         return Check(
@@ -1542,11 +1702,14 @@ def _probe_devnet(args: argparse.Namespace) -> Check:
             f"{node} is {node_status.get('degraded', 'unknown')}; deploys are not healthy",
             value.get("nextCommand")
             or "Restart the devnet or wait for the resource latch to clear",
+            ("sysdev", "end-to-end"),
         )
     detail = f"{node} normal at block {node_status.get('latestBlockNumber', '?')}"
     if not value.get("container", {}).get("exists"):
         detail += "; the local container is missing (remote node?)"
-    return Check("devnet", "ok", detail, value.get("nextCommand"))
+    return Check(
+        "devnet", "ok", detail, value.get("nextCommand"), ("sysdev", "end-to-end")
+    )
 
 
 def _probe_registry(args: argparse.Namespace) -> Check:
@@ -1698,14 +1861,107 @@ def run_checks(args: argparse.Namespace, config: dict[str, Any]) -> list[Check]:
             "Source builds are unavailable; use the packaged binary",
         )
     )
+    checks.append(_probe_python(args))
+    checks.append(_probe_lean(args, config))
+    checks.append(_probe_lake(args))
+    checks.append(_probe_docker(args))
     checks.append(_probe_devnet(args))
-    checks.append(_probe_tool("lake", "setup", "Install Lean/lake for formal checks"))
+    checks.append(_probe_rholo())
     checks.append(_probe_tool("mdbook", "warn", "Install mdBook to build the docs"))
+    checks.append(_probe_docs())
     mcp = _probe_mcp(args, config)
     if mcp is not None:
         checks.append(mcp)
     checks.append(_probe_key(args, config, home))
     return checks
+
+
+def _mode_rows(config: dict[str, Any]) -> dict[str, Any]:
+    modes = config.get("modes", {})
+    if not isinstance(modes, dict):
+        return {}
+    rows: dict[str, Any] = {}
+    for slug, meta in modes.items():
+        if not isinstance(meta, dict):
+            continue
+        instructions = ""
+        relative = meta.get("instructions")
+        if relative:
+            path = ROOT / "agents" / "deepseek" / str(relative)
+            if path.is_file():
+                instructions = path.read_text(encoding="utf-8")
+        rows[str(slug)] = {
+            "label": str(meta.get("label", slug)),
+            "summary": str(meta.get("summary", "")),
+            "order": int(meta.get("order", 0)),
+            "family": str(meta.get("family", "solo")),
+            "skillProfile": str(meta.get("skill_profile", "core")),
+            "template": str(meta.get("template", "full")),
+            "demo": bool(meta.get("demo", False)),
+            "requires": [str(name) for name in meta.get("requires", [])],
+            "recommends": [str(name) for name in meta.get("recommends", [])],
+            "instructions": instructions,
+        }
+    return dict(sorted(rows.items(), key=lambda item: item[1]["order"]))
+
+
+def _mode_states(
+    config: dict[str, Any], checks: list[Check]
+) -> dict[str, dict[str, Any]]:
+    by_name = {check.name: check for check in checks}
+    states: dict[str, dict[str, Any]] = {}
+    for slug, meta in _mode_rows(config).items():
+        missing = [
+            name
+            for name in meta["requires"]
+            if name not in by_name or by_name[name].status in ("fail", "setup")
+        ]
+        hints: list[str] = []
+        for name in missing:
+            hint = by_name[name].hint if name in by_name else None
+            if hint and hint not in hints:
+                hints.append(hint)
+        states[slug] = {
+            "label": meta["label"],
+            "summary": meta["summary"],
+            "available": not missing,
+            "missing": missing,
+            "requires": meta["requires"],
+            "recommends": meta["recommends"],
+            "family": meta["family"],
+            "skillProfile": meta["skillProfile"],
+            "template": meta["template"],
+            "demo": meta["demo"],
+            "hint": " | ".join(hints),
+        }
+    return states
+
+
+def _mode_notice(
+    states: dict[str, dict[str, Any]], selected: str | None = None
+) -> str:
+    if selected and selected in states and not states[selected]["available"]:
+        state = states[selected]
+        missing = ", ".join(state["missing"])
+        hint = f" {state['hint']}" if state["hint"] else ""
+        return f"{state['label']} is locked: missing {missing}.{hint}".strip()
+    locked = [
+        f"{state['label']} ({', '.join(state['missing'])})"
+        for state in states.values()
+        if not state["available"]
+    ]
+    if not locked:
+        return ""
+    return "Locked modes: " + "; ".join(locked)
+
+
+def _default_work_mode(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> str:
+    return str(
+        getattr(args, "work_mode", None)
+        or config.get("studio", {}).get("default_work_mode", "end-to-end")
+    )
 
 
 def _launch_argv(
@@ -1720,6 +1976,44 @@ def _launch_argv(
     if task:
         argv.append(task)
     return argv
+
+
+def _ensure_docs(args: argparse.Namespace) -> None:
+    if getattr(args, "no_docs_build", False):
+        return
+    if getattr(args, "mode", "web") != "web" or getattr(args, "no_ui", False):
+        return
+    index = ROOT / "docs" / "book" / "index.html"
+    sources = [ROOT / "book.toml", *(ROOT / "docs" / "src").rglob("*")]
+    try:
+        newest = max(path.stat().st_mtime for path in sources if path.is_file())
+    except (OSError, ValueError):
+        newest = 0
+    if index.is_file() and index.stat().st_mtime >= newest:
+        return
+    mdbook = which("mdbook")
+    if mdbook is None:
+        print(
+            "launch_dsh: docs/book is missing or stale and mdbook is not installed; "
+            "the Docs button will show a build hint (run `make docs`)",
+            file=sys.stderr,
+        )
+        return
+    try:
+        proc = subprocess.run(
+            [str(mdbook), "build"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"launch_dsh: docs build did not run: {exc}", file=sys.stderr)
+        return
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[-300:]
+        print(f"launch_dsh: docs build failed; the Docs fallback stays active: {detail}", file=sys.stderr)
 
 
 def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
@@ -1761,6 +2055,7 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
         print(f"launch_dsh: {warning}", file=sys.stderr)
     if workspace.changed:
         print(f"launch_dsh: {workspace.detail}")
+    _ensure_docs(args)
 
     try:
         overlay = build_overlay(args, config, rhobuilder)
@@ -1821,10 +2116,16 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--reasoning-effort", choices=["off", "low", "high", "max"], default=None)
     p.add_argument(
         "--skills",
-        choices=["core", "formal", "review", "full", "curated", "none"],
+        choices=["core", "formal", "review", "full", "vibe", "sysdev", "curated", "none"],
         default=None,
     )
     p.add_argument("--preset", choices=["team", "pair", "solo"], default=None)
+    p.add_argument(
+        "--work-mode",
+        choices=list(WORK_MODES),
+        default=None,
+        help="default session mode (the studio remembers the last one)",
+    )
     p.add_argument("--headless", action="store_true", help="one-shot automation lane")
     p.add_argument("--web", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--study", default=None, help=argparse.SUPPRESS)
@@ -1836,6 +2137,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--with-mcp", action="store_true", help="mount MCP in a headless run")
     p.add_argument("--no-mcp", action="store_true", help="do not mount MCP in the studio")
     p.add_argument("--no-ui", action="store_true", help="do not mount the rhobuilder web UI")
+    p.add_argument(
+        "--no-docs-build",
+        action="store_true",
+        help="do not build the mdBook manual at web launch",
+    )
     p.add_argument("--port", type=int, default=None, help="web UI port (default: DSH 3080)")
     p.add_argument("--no-open", action="store_true", help="do not open the web UI in a browser")
     p.add_argument("--check", action="store_true", help="run read-only checks")
@@ -1874,8 +2180,11 @@ def main(argv: list[str] | None = None) -> int:
         args.mode = "web"
     config = load_config()
     if args.skills is None:
+        default_mode = _default_work_mode(args, config)
+        mode_meta = config.get("modes", {}).get(default_mode, {})
         args.skills = str(
-            config.get("studio", {}).get("default_skill_profile", "core")
+            mode_meta.get("skill_profile")
+            or config.get("studio", {}).get("default_skill_profile", "core")
         )
     if args.mode == "headless":
         slug = args.provider or str(config["harness"]["default_provider"])
@@ -1912,9 +2221,29 @@ def main(argv: list[str] | None = None) -> int:
         args.dsh_home_source = "default"
     if args.check:
         checks = run_checks(args, config)
+        states = _mode_states(config, checks)
+        selected_mode = getattr(args, "work_mode", None) or "vibe"
+        if selected_mode not in states:
+            selected_mode = "vibe"
+        selected = states.get(selected_mode, {})
+        required = set(selected.get("requires", []))
+        if args.mode == "headless":
+            required.add("api-key")
         failed = [check for check in checks if check.status == "fail"]
-        setup = [check for check in checks if check.status == "setup"]
-        ok = not failed and not setup
+        blocking = [
+            check for check in checks if check.status == "setup" and check.name in required
+        ]
+        mode_unavailable = bool(selected) and not selected.get("available", True)
+        ok = not failed and not blocking and not mode_unavailable
+        if failed:
+            status = "failed"
+        elif mode_unavailable:
+            status = "mode_unavailable"
+        elif blocking:
+            status = "setup_required"
+        else:
+            status = "ok"
+        mode_notice = _mode_notice(states, selected_mode)
         legacy_homes = other_key_homes(args, config, home)
         if args.json:
             print(
@@ -1922,8 +2251,14 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "schema": CHECK_SCHEMA,
                         "ok": ok,
-                        "status": "ok" if ok else ("failed" if failed else "setup_required"),
-                        "setupRequired": [check.name for check in setup],
+                        "status": status,
+                        "selectedMode": selected_mode,
+                        "defaultMode": config.get("studio", {}).get(
+                            "default_work_mode", "end-to-end"
+                        ),
+                        "modeNotice": mode_notice,
+                        "modes": states,
+                        "setupRequired": [check.name for check in blocking],
                         "dshHome": display_path(home),
                         "dshHomeSource": args.dsh_home_source,
                         "credentialStore": display_path(home / ".credentials.yaml"),
@@ -1939,6 +2274,11 @@ def main(argv: list[str] | None = None) -> int:
                                 "status": c.status,
                                 "detail": c.detail,
                                 **({"hint": c.hint} if c.hint else {}),
+                                **(
+                                    {"requiredFor": list(c.required_for)}
+                                    if c.required_for
+                                    else {}
+                                ),
                             }
                             for c in checks
                         ],
@@ -1950,9 +2290,24 @@ def main(argv: list[str] | None = None) -> int:
             for check in checks:
                 suffix = f" ({check.hint})" if check.hint else ""
                 print(f"{check.status:5} {check.name:10} {check.detail}{suffix}")
+            for slug, state in states.items():
+                flag = "available" if state["available"] else "locked  "
+                missing = (
+                    f" missing: {', '.join(state['missing'])}"
+                    if state["missing"]
+                    else ""
+                )
+                print(f"mode  {slug:10} {flag}{missing}")
+            if mode_notice:
+                print(f"dsh-check: {mode_notice}")
             print(
                 "dsh-check: "
-                + ("ok" if ok else ("setup required" if setup and not failed else "failed"))
+                + {
+                    "ok": "ok",
+                    "failed": "failed",
+                    "mode_unavailable": "mode unavailable",
+                    "setup_required": "setup required",
+                }[status]
             )
         if home_note:
             print(f"launch_dsh: {home_note}", file=sys.stderr)
@@ -1961,7 +2316,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"launch_dsh: {hint}", file=sys.stderr)
         if failed:
             return 1
-        if setup:
+        if mode_unavailable or blocking:
             return 2
         return 0
     if args.print_config or args.dry_run:

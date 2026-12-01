@@ -7,10 +7,11 @@ import argparse
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCHEMA = "rhobuilder.docs-check/v2"
+SCHEMA = "rhobuilder.docs-check/v3"
 LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -83,7 +84,7 @@ def _relative(root: Path, path: Path) -> str:
         return str(path)
 
 
-def check(root: Path = ROOT) -> dict[str, object]:
+def check(root: Path = ROOT, book: bool = False) -> dict[str, object]:
     docs = root / "docs" / "src"
     summary = docs / "SUMMARY.md"
     readme = root / "README.md"
@@ -136,13 +137,45 @@ def check(root: Path = ROOT) -> dict[str, object]:
         and "## Status" in canonical.read_text(encoding="utf-8")
     )
 
+    manual = docs / "manual.md"
+    modes_doc = docs / "modes.md"
+    labels: list[str] = []
+    try:
+        config = tomllib.loads(
+            (root / "agents" / "deepseek" / "harness.toml").read_text(encoding="utf-8")
+        )
+        labels = [
+            str(meta.get("label", slug))
+            for slug, meta in config.get("modes", {}).items()
+            if isinstance(meta, dict)
+        ]
+    except (OSError, tomllib.TOMLDecodeError):
+        labels = []
+    modes_text = modes_doc.read_text(encoding="utf-8") if modes_doc.is_file() else ""
+    mode_guide = (not labels) or (
+        manual.is_file()
+        and modes_doc.is_file()
+        and all(label in modes_text for label in labels)
+        and "--work-mode" in modes_text
+        and "DEMO CODE" in modes_text
+        and "https://elan.lean-lang.org/elan-init.sh" in modes_text
+    )
+    book_paths = [
+        root / "docs" / "book" / "index.html",
+        root / "docs" / "book" / "manual.html",
+        root / "docs" / "book" / "modes.html",
+    ]
+    book_ok = (not book) or all(path.is_file() for path in book_paths)
+
     return {
         "schema": SCHEMA,
         "ok": not missing_listed
         and not unlisted
         and not broken
         and not readme_unlisted
-        and canonical_ok,
+        and canonical_ok
+        and mode_guide
+        and book_ok,
         "listed": len(listed),
         "documents": len(all_docs),
         "missing_listed": missing_listed,
@@ -156,14 +189,26 @@ def check(root: Path = ROOT) -> dict[str, object]:
             "files": status_files,
             "required": _relative(root, canonical),
         },
+        "mode_guide": {
+            "ok": mode_guide,
+            "labels": labels,
+            "manual": _relative(root, manual),
+            "modes": _relative(root, modes_doc),
+        },
+        "book": {
+            "ok": book_ok,
+            "checked": book,
+            "files": [_relative(root, path) for path in book_paths],
+        },
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--book", action="store_true", help="also require docs/book output")
     args = parser.parse_args()
-    report = check()
+    report = check(book=args.book)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -177,6 +222,10 @@ def main() -> int:
                 print(f"  {key}: {item}")
         if not report.get("canonical_status", {}).get("ok", False):
             print(f"  canonical_status: {report.get('canonical_status')}")
+        if not report.get("mode_guide", {}).get("ok", False):
+            print(f"  mode_guide: {report.get('mode_guide')}")
+        if not report.get("book", {}).get("ok", False):
+            print(f"  book: {report.get('book')}")
         if "error" in report:
             print(f"  error: {report['error']}")
     return 0 if report.get("ok") else 1

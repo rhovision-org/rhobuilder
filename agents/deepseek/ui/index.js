@@ -94,6 +94,132 @@ function studioSkillsRoot(config) {
   return join(studioBase(config), '.dsh', 'skills')
 }
 
+function studioPreferencesPath(config) {
+  return join(studioBase(config), '.dsh', 'studio', 'preferences.json')
+}
+
+function readPreferences(config) {
+  const value = readJson(studioPreferencesPath(config), {})
+  const lastMode = typeof value?.lastMode === 'string' ? value.lastMode : ''
+  const known = config?.modes && typeof config.modes === 'object' ? config.modes : {}
+  return { lastMode: Object.hasOwn(known, lastMode) ? lastMode : '' }
+}
+
+function writePreferences(config, mode) {
+  const known = config?.modes && typeof config.modes === 'object' ? config.modes : {}
+  if (!Object.hasOwn(known, mode)) return false
+  const path = studioPreferencesPath(config)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    `${JSON.stringify({ schema: 'rhobuilder.studio-preferences/v1', lastMode: mode }, null, 2)}\n`,
+    'utf8',
+  )
+  return true
+}
+
+function publicModes(config) {
+  const rows = config?.modes && typeof config.modes === 'object' ? config.modes : {}
+  const out = {}
+  for (const [slug, meta] of Object.entries(rows)) {
+    if (!meta || typeof meta !== 'object') continue
+    const { instructions: _instructions, ...rest } = meta
+    out[slug] = rest
+  }
+  return out
+}
+
+function mergeModes(config, report) {
+  const base = publicModes(config)
+  if (Object.keys(base).length === 0) return {}
+  const live = report?.modes && typeof report.modes === 'object' ? report.modes : {}
+  for (const [slug, state] of Object.entries(live)) {
+    base[slug] = { ...(base[slug] || {}), ...state }
+  }
+  return base
+}
+
+function resolveWorkMode(config, requested, modes) {
+  const known = modes && typeof modes === 'object' ? modes : publicModes(config)
+  const slug = String(requested || '').trim() || 'vibe'
+  if (Object.keys(known).length === 0) {
+    return {
+      ok: true,
+      mode: slug,
+      requestedMode: slug,
+      downgraded: false,
+      missing: [],
+      hint: '',
+      meta: {},
+    }
+  }
+  const meta = known[slug]
+  if (!meta) {
+    return {
+      ok: false,
+      code: 400,
+      error: `unknown work mode: ${slug}`,
+      requestedMode: slug,
+      missing: [],
+      hint: '',
+    }
+  }
+  if (meta.available !== false) {
+    return {
+      ok: true,
+      mode: slug,
+      requestedMode: slug,
+      downgraded: false,
+      missing: [],
+      hint: '',
+      meta,
+    }
+  }
+  if (slug === 'end-to-end' && known.vibe?.available !== false) {
+    return {
+      ok: true,
+      mode: 'vibe',
+      requestedMode: slug,
+      downgraded: true,
+      missing: Array.isArray(meta.missing) ? meta.missing : [],
+      hint: String(meta.hint || ''),
+      modeNotice: `End-to-end is unavailable; this session starts as Vibe. Generated code will carry the DEMO CODE banner.`,
+      meta: known.vibe,
+    }
+  }
+  return {
+    ok: false,
+    code: 409,
+    error: `${meta.label || slug} is locked`,
+    requestedMode: slug,
+    missing: Array.isArray(meta.missing) ? meta.missing : [],
+    hint: String(meta.hint || ''),
+    modeNotice: `${meta.label || slug} is locked: missing ${(meta.missing || []).join(', ')}.`,
+  }
+}
+
+function modeSkillText(mode, text) {
+  const label = mode || 'unknown'
+  return [
+    '---',
+    'name: rhobuilder-mode',
+    `description: This session runs in ${label} mode; follow its demo, verification and deploy rules.`,
+    '---',
+    '',
+    `# Mode: ${label}`,
+    '',
+    String(text || '').trim(),
+    '',
+  ].join('\n')
+}
+
+function writeModeSkill(root, mode, text) {
+  if (!root || !text) return
+  const directory = join(root, 'rhobuilder-mode')
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'SKILL.md'), modeSkillText(mode, text), 'utf8')
+}
+
 function studioService(ctx, name) {
   try {
     if (ctx && typeof ctx.get === 'function') return ctx.get(name)
@@ -108,6 +234,8 @@ function studioCapabilities(ctx, config) {
     agentPresets: Boolean(studioService(ctx, 'agentPresets')?.register),
     sessions: Boolean(studioService(ctx, 'sessions')?.binding),
     skills: true,
+    modes: true,
+    docs: true,
     mcp: Boolean(config?.mcp),
   }
 }
@@ -120,7 +248,9 @@ function studioCatalog(ctx, config) {
     skills: Array.isArray(config?.skills) ? config.skills : [],
     skillProfiles: config?.skillProfiles || {},
     families: config?.families || {},
+    modes: publicModes(config),
     defaults: config?.defaults || {},
+    lastMode: readPreferences(config).lastMode,
     dshHome: config?.dshHome || '',
     credentialStore: config?.credentialStore || '',
     storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
@@ -217,7 +347,7 @@ async function materializeSkills(token, names, config) {
   return exportSkillsInto(root, names, config)
 }
 
-function cloneSessionPresets(config, family, token, skillRoot) {
+function cloneSessionPresets(config, family, token, skillRoot, modeText = '') {
   const meta = config?.families?.[family]
   if (!meta || !Array.isArray(meta.presets) || meta.presets.length === 0) {
     throw Object.assign(new Error(`unknown agent family: ${family}`), { status: 400 })
@@ -231,6 +361,9 @@ function cloneSessionPresets(config, family, token, skillRoot) {
     const newId = idMap.get(oldId)
     const plugins = JSON.parse(JSON.stringify(row.config.plugins ?? []))
     for (const plugin of plugins) {
+      if (plugin.id === 'persona' && plugin.config && modeText) {
+        plugin.config.suffix = [plugin.config.suffix, modeText].filter(Boolean).join('\n\n')
+      }
       if (plugin.id === 'skill-filesystem' && plugin.config) {
         plugin.config.customSkillDirs = [skillRoot]
         plugin.config.includeDefaultRoots = false
@@ -256,9 +389,15 @@ function cloneSessionPresets(config, family, token, skillRoot) {
   }
 }
 
-async function registerSessionPresets(ctx, config, family, token, skillRoot) {
+async function registerSessionPresets(ctx, config, family, token, skillRoot, modeText = '') {
   const registry = studioService(ctx, 'agentPresets')
-  const { definitions, rootId, baseRootId } = cloneSessionPresets(config, family, token, skillRoot)
+  const { definitions, rootId, baseRootId } = cloneSessionPresets(
+    config,
+    family,
+    token,
+    skillRoot,
+    modeText,
+  )
   if (!registry || typeof registry.register !== 'function') {
     // The launcher mounted the base family preset; use it with the shared skill root.
     return { fallback: true, agentPreset: baseRootId, definitions, disposers: [] }
@@ -329,7 +468,8 @@ async function readJsonBody(req, res, sendJson) {
   }
 }
 
-async function readiness(force = false) {
+async function readiness(force = false, config = null) {
+  if (config?.readiness && typeof config.readiness === 'object') return config.readiness
   if (!force && Date.now() - readinessCache.at < 20_000) return readinessCache.value
   const script = join(ROOT, 'tools', 'launch_dsh.py')
   let value
@@ -932,12 +1072,47 @@ async function apiHandler(req, res, ctx, config) {
       const body = await readJsonBody(req, res, sendJson)
       if (!body) return
       const token = String(body.token || '')
-      const family = String(body.family || '')
-      const names = Array.isArray(body.skills) ? body.skills : []
       if (!STUDIO_TOKEN.test(token)) {
         sendJson(res, 400, { ok: false, error: 'invalid studio token' })
         return
       }
+      const report = await readiness(false, config)
+      const modes = mergeModes(config, report)
+      const requestedMode = String(body.mode || '').trim()
+      const decision = resolveWorkMode(
+        config,
+        requestedMode || config?.defaults?.mode || 'vibe',
+        modes,
+      )
+      if (!decision.ok) {
+        sendJson(res, decision.code || 409, {
+          schema: 'rhobuilder.studio-preset/v1',
+          ok: false,
+          error: decision.error,
+          mode: decision.mode || '',
+          requestedMode: decision.requestedMode || '',
+          missing: decision.missing || [],
+          hint: decision.hint || '',
+          modeNotice: decision.modeNotice || '',
+          modes,
+        })
+        return
+      }
+      const mode = decision.mode
+      const modeMeta = modes[mode] || {}
+      const profile = String(modeMeta.skillProfile || 'core')
+      const floor = Array.isArray(config?.skillProfiles?.[profile])
+        ? config.skillProfiles[profile]
+        : []
+      let family = String(body.family || '') || String(modeMeta.family || 'solo')
+      let names = Array.isArray(body.skills) ? body.skills : []
+      if (decision.downgraded) {
+        family = String(modeMeta.family || 'solo')
+        names = [...floor]
+      } else if (names.length === 0) {
+        names = [...floor]
+      }
+      names = [...new Set([...floor, ...names])]
       if (sessionPresets.has(token)) await cleanupSessionPreset(token)
       let materialized
       try {
@@ -946,9 +1121,17 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
         return
       }
+      const modeText = String(config?.modes?.[mode]?.instructions || '')
       let registered
       try {
-        registered = await registerSessionPresets(ctx, config, family, token, materialized.root)
+        registered = await registerSessionPresets(
+          ctx,
+          config,
+          family,
+          token,
+          materialized.root,
+          modeText,
+        )
       } catch (error) {
         rmSync(materialized.root, { recursive: true, force: true })
         sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
@@ -969,22 +1152,36 @@ async function apiHandler(req, res, ctx, config) {
           return
         }
       }
+      writeModeSkill(materialized.root, mode, modeText)
       sessionPresets.set(token, {
         ...registered,
         token,
         family,
+        mode,
+        requestedMode: decision.requestedMode || mode,
+        downgraded: decision.downgraded === true,
+        modeText,
+        requiredSkills: floor,
         skillRoot: materialized.root,
         skills: materialized.skills,
       })
+      writePreferences(config, decision.requestedMode || mode)
       sendJson(res, 200, {
         schema: 'rhobuilder.studio-preset/v1',
         ok: true,
         token,
+        mode,
+        requestedMode: decision.requestedMode || mode,
+        downgraded: decision.downgraded === true,
         family,
         agentPreset: registered.agentPreset,
         fallback: registered.fallback,
         skillRoot: relative(studioBase(config), materialized.root).split(sep).join('/'),
         skills: materialized.skills,
+        missing: decision.missing || [],
+        hint: decision.hint || '',
+        modeNotice: decision.modeNotice || '',
+        modeInstruction: registered.fallback ? 'skill-only' : 'preset-and-skill',
         writes: true,
       })
       return
@@ -998,7 +1195,12 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 404, { ok: false, error: 'unknown studio token' })
         return
       }
-      const names = Array.isArray(body.skills) ? body.skills : []
+      const names = [
+        ...new Set([
+          ...(Array.isArray(entry.requiredSkills) ? entry.requiredSkills : []),
+          ...(Array.isArray(body.skills) ? body.skills : []),
+        ]),
+      ]
       let materialized
       try {
         materialized = await exportSkillsInto(entry.skillRoot, names, config)
@@ -1006,6 +1208,7 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
         return
       }
+      writeModeSkill(entry.skillRoot, entry.mode, entry.modeText)
       entry.skills = materialized.skills
       sendJson(res, 200, {
         schema: 'rhobuilder.studio-skills/v1',
@@ -1036,7 +1239,11 @@ async function apiHandler(req, res, ctx, config) {
       return
     }
     if (path === '/readiness') {
-      sendJson(res, 200, await readiness(target.searchParams.get('refresh') === '1'))
+      sendJson(
+        res,
+        200,
+        await readiness(target.searchParams.get('refresh') === '1', config),
+      )
       return
     }
     if (path === '/registry') {
@@ -1072,6 +1279,7 @@ async function apiHandler(req, res, ctx, config) {
     if (path === '/scaffold-plan') {
       const design = target.searchParams.get('design') || ''
       const template = target.searchParams.get('template') || 'headless'
+      const demo = target.searchParams.get('demo') === '1'
       if (!/^[a-z0-9-]+\.json$/.test(design) || !['full', 'headless'].includes(template)) {
         sendJson(res, 400, { ok: false, error: 'design must be a fixture name and template full|headless' })
         return
@@ -1082,6 +1290,7 @@ async function apiHandler(req, res, ctx, config) {
           target: join(ROOT, '.rhobuilder-plan-preview'),
           design: join(ROOT, 'fixtures', 'designs', design),
           template,
+          demo,
           confirm: false,
         },
         bridgeConfig(config),
@@ -1092,6 +1301,7 @@ async function apiHandler(req, res, ctx, config) {
         ok: true,
         design,
         template,
+        demo,
         count: files,
         files: plan.plan?.files ?? [],
         writes: false,
@@ -1137,6 +1347,130 @@ function staticAsset(name, contentType) {
   }
 }
 
+const DOCS_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json; charset=utf-8',
+}
+
+function docsPage(title, body) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:60px auto;padding:0 20px"><h1>${title}</h1>${body}</body></html>`
+}
+
+function sendDocs(res, req, status, body, type = 'text/html; charset=utf-8', cache = 'no-cache') {
+  const headers = {
+    'content-type': type,
+    'cache-control': cache,
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(body),
+  }
+  res.writeHead(status, headers)
+  if (req.method === 'HEAD') {
+    res.end()
+  } else {
+    res.end(body)
+  }
+}
+
+function docsHandler(req, res, ctx, config) {
+  const admission = ctx.connection.admit(req)
+  if ('rejection' in admission) {
+    const page = docsPage(
+      'Reopen the manual from the studio',
+      '<p>This page is behind the studio browser token. Open it from the rhobuilder Docs button or the launch URL.</p>',
+    )
+    sendDocs(res, req, admission.rejection, page)
+    return
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain' })
+    res.end('use GET or HEAD')
+    return
+  }
+  let target
+  try {
+    target = new URL(req.url ?? '/docs', 'http://127.0.0.1')
+  } catch {
+    sendDocs(res, req, 400, docsPage('Bad request', '<p>The docs path is invalid.</p>'))
+    return
+  }
+  if (target.pathname === '/docs') {
+    res.writeHead(302, { location: '/docs/', 'cache-control': 'no-cache' })
+    res.end()
+    return
+  }
+  let relativePath
+  try {
+    relativePath = decodeURIComponent(target.pathname.slice('/docs'.length))
+  } catch {
+    sendDocs(res, req, 400, docsPage('Bad request', '<p>The docs path is not valid URL encoding.</p>'))
+    return
+  }
+  const cleaned = relativePath.replace(/^\/+/, '')
+  if (
+    cleaned.includes('\0') ||
+    cleaned.includes('\\') ||
+    cleaned.split('/').some((part) => part === '..') ||
+    isAbsolute(cleaned)
+  ) {
+    sendDocs(res, req, 403, docsPage('Forbidden', '<p>That path is outside the manual.</p>'))
+    return
+  }
+  const root = resolve(config?.docsRoot || join(ROOT, 'docs', 'book'))
+  const indexPath = join(root, 'index.html')
+  if (!existsSync(indexPath)) {
+    sendDocs(
+      res,
+      req,
+      503,
+      docsPage(
+        'The manual is not built',
+        '<p>Run <code>make docs</code> (requires mdBook) or use the release tarball, which ships the built manual. The studio and CLI work without docs.</p>',
+      ),
+    )
+    return
+  }
+  const requested = cleaned || 'index.html'
+  let candidate = resolve(root, requested)
+  let real
+  let info
+  try {
+    real = realpathSync(candidate)
+    info = statSync(real)
+    if (info.isDirectory()) {
+      candidate = join(candidate, 'index.html')
+      real = realpathSync(candidate)
+      info = statSync(real)
+    }
+  } catch {
+    sendDocs(res, req, 404, docsPage('Not found', '<p>That page is not in the manual.</p>'))
+    return
+  }
+  const realRoot = realpathSync(root)
+  if (real !== realRoot && !real.startsWith(realRoot + sep)) {
+    sendDocs(res, req, 403, docsPage('Forbidden', '<p>That path is outside the manual.</p>'))
+    return
+  }
+  let body
+  try {
+    body = readFileSync(real)
+  } catch {
+    sendDocs(res, req, 404, docsPage('Not found', '<p>That page could not be read.</p>'))
+    return
+  }
+  const type = DOCS_TYPES[real.slice(real.lastIndexOf('.')).toLowerCase()] || 'application/octet-stream'
+  const cache = real.endsWith('.html') ? 'no-cache' : 'public, max-age=3600'
+  sendDocs(res, req, 200, body, type, cache)
+}
+
 export function apply(ctx, config = {}) {
   if (typeof ctx.on === 'function') {
     ctx.on('api-session/removed', (sessionId) => {
@@ -1156,6 +1490,13 @@ export function apply(ctx, config = {}) {
     kind: 'exact',
     path: '/rhobuilder-ui/rhobuilder-favicon.svg',
     resource: staticAsset('rhobuilder-favicon.svg', 'image/svg+xml'),
+  })
+  web.register({
+    kind: 'prefix',
+    path: '/docs',
+    handler: (req, res) => {
+      docsHandler(req, res, ctx, config)
+    },
   })
   web.register({
     kind: 'prefix',

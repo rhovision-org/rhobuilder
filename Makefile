@@ -64,7 +64,7 @@ docs:
 	$(MDBOOK) build
 
 docs-check: docs
-	$(PY) tools/check_docs.py
+	$(PY) tools/check_docs.py --book
 
 dsh-check:
 	$(PY) tools/launch_dsh.py --check
@@ -102,7 +102,7 @@ vendor-install-check:
 gates-check:
 	$(PY) tools/gate_sync.py --check
 
-package-check:
+package-check: docs
 	$(PY) tools/package_release.py --check
 
 scaffold-e2e:

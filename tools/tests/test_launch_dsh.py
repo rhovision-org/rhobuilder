@@ -53,6 +53,8 @@ def args_for(**overrides):
         "node": None,
         "no_npx": True,
         "skills": "core",
+        "work_mode": None,
+        "no_docs_build": False,
         "root": launch_dsh.ROOT,
     }
     values.update(overrides)
@@ -475,8 +477,21 @@ class HomeTests(unittest.TestCase):
 
     def test_check_json_reports_the_home_and_ref_names(self) -> None:
         self._store_key(self.user_home)
+        core = [
+            "node",
+            "dsh",
+            "rhobuilder",
+            "plugin",
+            "ui",
+            "skills",
+            "python",
+            "registry",
+            "templates",
+        ]
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
-            launch_dsh, "run_checks", return_value=[]
+            launch_dsh,
+            "run_checks",
+            return_value=[launch_dsh.Check(name, "ok", "test") for name in core],
         ), mock.patch.object(launch_dsh, "load_config", return_value=self.config):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
@@ -487,6 +502,125 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(payload["dshHomeSource"], "default")
         self.assertEqual(payload["storedKeyRefs"], ["DEEPSEEK_API_KEY"])
         self.assertNotIn("sk-", output.getvalue())
+
+
+class ModeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = launch_dsh.load_config()
+
+    def core_checks(self) -> list[launch_dsh.Check]:
+        names = [
+            "node",
+            "dsh",
+            "rhobuilder",
+            "plugin",
+            "ui",
+            "skills",
+            "python",
+            "registry",
+            "templates",
+        ]
+        return [launch_dsh.Check(name, "ok", "test") for name in names]
+
+    def full_stack_checks(self) -> list[launch_dsh.Check]:
+        return [
+            *self.core_checks(),
+            launch_dsh.Check("lean", "setup", "lean not found", "install Lean"),
+            launch_dsh.Check("lake", "setup", "lake not found", "install lake"),
+            launch_dsh.Check("docker", "setup", "docker not found", "install Docker"),
+            launch_dsh.Check("devnet", "setup", "devnet is down", "start the devnet"),
+        ]
+
+    def test_every_mode_requirement_is_a_real_check_name(self) -> None:
+        known = {check.name for check in self.full_stack_checks()}
+        for slug, meta in self.config["modes"].items():
+            for name in meta.get("requires", []):
+                self.assertIn(name, known, f"{slug} requires unknown check {name}")
+
+    def test_vibe_is_available_without_lean_or_docker(self) -> None:
+        states = launch_dsh._mode_states(self.config, self.full_stack_checks())
+        self.assertTrue(states["vibe"]["available"])
+        self.assertEqual(states["vibe"]["missing"], [])
+        self.assertFalse(states["sysdev"]["available"])
+        self.assertEqual(
+            set(states["sysdev"]["missing"]), {"lean", "lake", "docker", "devnet"}
+        )
+        self.assertFalse(states["end-to-end"]["available"])
+
+    def test_check_json_reports_modes_and_vibe_exits_zero(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(
+            launch_dsh, "run_checks", return_value=self.full_stack_checks()
+        ), mock.patch.object(launch_dsh, "load_config", return_value=self.config):
+            with contextlib.redirect_stdout(output), mock.patch.dict(
+                os.environ, {}, clear=True
+            ):
+                code = launch_dsh.main(
+                    ["--check", "--json", "--dsh-home", "/tmp/rhobuilder-mode-home"]
+                )
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["selectedMode"], "vibe")
+        self.assertEqual(payload["defaultMode"], "end-to-end")
+        self.assertTrue(payload["modes"]["vibe"]["available"])
+        self.assertIn("sysdev", payload["modes"])
+        self.assertIn("end-to-end", payload["modes"])
+        self.assertEqual(payload["setupRequired"], [])
+
+    def test_check_sysdev_exits_two_and_names_the_full_stack(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(
+            launch_dsh, "run_checks", return_value=self.full_stack_checks()
+        ), mock.patch.object(launch_dsh, "load_config", return_value=self.config):
+            with contextlib.redirect_stdout(output), mock.patch.dict(
+                os.environ, {}, clear=True
+            ):
+                code = launch_dsh.main(
+                    [
+                        "--check",
+                        "--json",
+                        "--work-mode",
+                        "sysdev",
+                        "--dsh-home",
+                        "/tmp/rhobuilder-mode-home",
+                    ]
+                )
+        self.assertEqual(code, 2)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["status"], "mode_unavailable")
+        self.assertEqual(
+            set(payload["setupRequired"]), {"lean", "lake", "docker", "devnet"}
+        )
+        self.assertIn("Rholo SysDev is locked", payload["modeNotice"])
+
+    def test_ui_row_passes_modes_default_mode_and_docs_root(self) -> None:
+        args = args_for(mode="web", work_mode="vibe")
+        cli = launch_dsh.Command(["/usr/bin/rhobuilder"], "binary")
+        row = launch_dsh._ui_row(args, cli, self.config)
+        self.assertEqual(row["config"]["defaults"]["mode"], "vibe")
+        self.assertEqual(row["config"]["modes"]["vibe"]["label"], "Vibe coding")
+        self.assertIn("DEMO CODE", row["config"]["modes"]["vibe"]["instructions"])
+        self.assertTrue(row["config"]["docsRoot"].endswith("docs/book"))
+
+    def test_lean_probe_accepts_the_pinned_version(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            lean = fake_script(
+                Path(temporary),
+                "lean",
+                'echo "Lean (version 4.12.0, x86_64-unknown-linux-gnu)"',
+            )
+            with mock.patch.object(launch_dsh, "which", return_value=lean):
+                check = launch_dsh._probe_lean(args_for(), self.config)
+        self.assertEqual(check.status, "ok")
+        self.assertEqual(check.required_for, ("sysdev", "end-to-end"))
+
+    def test_docker_probe_reports_a_stopped_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            docker = fake_script(Path(temporary), "docker", "exit 1")
+            with mock.patch.object(launch_dsh, "which", return_value=docker):
+                check = launch_dsh._probe_docker(args_for())
+        self.assertEqual(check.status, "setup")
+        self.assertIn("Docker", check.hint or "")
 
 
 class WorkspaceTests(unittest.TestCase):

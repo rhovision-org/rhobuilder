@@ -7,23 +7,27 @@ RHOBUILDER_NETWORK ?= devnet
 RHOBUILDER_REGISTRY ?=
 KEYS ?= .ops/$(RHOBUILDER_NETWORK)/keys.json
 
-.PHONY: help check spec-check gates-check docs docs-check parse-check formal-check unit-all \
+.PHONY: help check spec-check gates-check demo-check docs docs-check parse-check formal-check unit-all \
 	client-check devnet-up keys install ci clean
 
 help:
-	@echo "check        spec structure, term budgets, JSON and docs"
+	@echo "check        spec structure, term budgets, JSON, docs and demo labels"
+	@echo "demo-check   require the DEMO CODE banner on a demo project"
 	@echo "parse-check  node parser; needs RHOLO_DIR (exit 2 otherwise)"
 	@echo "formal-check Lean model; needs lake (exit 2 otherwise)"
 	@echo "unit-all     behavioural suites; needs RHOBUILDER_DEVNET=1 (exit 2 otherwise)"
 	@echo "client-check web typecheck/test/build when web/ exists"
 
-check: gates-check spec-check docs-check
+check: gates-check spec-check docs-check demo-check
 
 gates-check:
 	$(PY) tools/check_gates.py
 
 spec-check:
 	$(PY) tools/spec_check.py
+
+demo-check:
+	$(PY) tools/check_demo.py --project .
 
 docs:
 	$(MDBOOK) build

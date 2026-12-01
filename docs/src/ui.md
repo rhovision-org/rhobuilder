@@ -15,7 +15,9 @@ There is no `web`/`headless` choice and no required mode flag. The launcher pins
 checkout as the DSH workspace, exports the active skill pack, and starts the web profile.
 It uses `--dsh-home`, else `DSH_HOME`, else the stable user-level `~/.dsh`, so the key
 survives upgrades and checkout changes. `--port` avoids a collision, `--no-open` is useful
-on a remote machine, and `--workspace` opens another registered workspace.
+on a remote machine, and `--workspace` opens another registered workspace. `--work-mode
+vibe|sysdev|end-to-end` changes the default mode for the launch; the Studio selector is
+the normal route.
 
 Automation uses `--check --json`, `--print-config`, `--dry-run` and
 `--headless --provider <slug> --model <id> "…"`. These are documented as escape hatches,
@@ -24,22 +26,27 @@ not as the normal start path.
 ## What the user sees
 
 - **Studio panel** in the sidebar:
+  - **Mode** — Vibe coding, Rholo SysDev or End-to-end. The card shows Available/Locked,
+    the missing tools, the launcher hint, **Re-check** and a Docs link. Required skills
+    for the mode are enabled and cannot be removed. A mode change after the first turn
+    uses Rebranch; the last mode is remembered per workspace.
   - **Session** — model, reasoning effort and permission for the active session. Model and
     permission change in place; the next turn uses them.
   - **Agent family** — `team` (planner → contracts/proof/delivery leads → per-skill
     specialists → reviewer), `pair` (architect + reviewer) or `solo`. Start a session here.
     After the first turn, changing the family opens **Rebranch**: an editable continuity
     brief and a new session in the same workspace; the old session remains.
-  - **Skills** — the full catalog with the `core`, `formal`, `review` and `full` packs.
-    The active set is exported to a session-scoped root; a toggle applies from the next
-    turn. `rhobuilder-build` is always included.
+  - **Skills** — the full catalog with the `core`, `formal`, `review`, `vibe`, `sysdev`
+    and `full` packs. The active set is exported to a session-scoped root; a toggle applies
+    from the next turn. `rhobuilder-build` and `rhobuilder-mode` are always included.
   - **Providers** — the preloaded provider list with a **Key stored / No key** badge,
     **Connect or replace key**, a billing/usage link and the launcher credential-store path.
     The key is entered in the setup dialog or `Settings → Models`, never returned by the
     studio API.
 - **Rhobuilder dashboard**:
   - **Readiness** — a local report with **Re-check**, **Show checks**, per-row **Show fix**
-    and **Copy**, and **Set up provider** for the key/provider rows.
+    and **Copy**, a mode-availability line and `modeNotice`, and **Set up provider** for
+    the key/provider rows. Checks not required by the selected mode are marked optional.
   - **Networks** — devnet local, testnet gated, mainnet refused.
   - **Primitive graph** — 16 primitives, 5 cross-app edges and owner counts.
   - **Design composer** — build a `rhobuilder.design/v1` draft, validate it in memory, then
@@ -56,8 +63,11 @@ not as the normal start path.
   - **Truthful status** — P5 measured, P6 gated, generic arms `owed`.
   - **CLI handoff** — copyable devnet lifecycle, keygen/fund/install/deploy/baseline
     commands.
+- **Docs** button in the Dashboard, Studio and Rhobuilder settings headers. It opens the
+  mdBook manual at `/docs` in a new tab. The route is behind the same browser token; if
+  the book is not built, the page says `make docs`.
 - Plain labels: `Ready`, `Setup required`, `Not running`, `Draft`, `Scaffold`, `Owed`,
-  `Not run`, `Gated`, `Refused`, `Not checked`.
+  `Not run`, `Gated`, `Refused`, `Not checked`, `Available`, `Locked`, `Optional`.
 
 ## Providers
 
