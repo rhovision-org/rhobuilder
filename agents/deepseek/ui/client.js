@@ -810,6 +810,7 @@ const BUTTON = {
 // model providers and the composer gate
 
 const LEGAL_API_KEY = /^[\x21-\x7E]+$/
+const KEY_REQUIRED_ERROR = 'Enter the provider API key:'
 const EMPTY_MODEL_STATE = { status: 'idle', routable: null, groups: [] }
 const CHECKING_REASON = 'Checking model providers…'
 const NO_KEY_REASON =
@@ -1061,6 +1062,8 @@ function SetupDialog({
         'label',
         { style: LABEL },
         'API key',
+        error === KEY_REQUIRED_ERROR &&
+          h('span', { style: { display: 'block', color: ERROR, fontSize: 12, marginTop: 2 } }, error),
         h('input', {
           style: FIELD,
           type: 'password',
@@ -1119,7 +1122,9 @@ function SetupDialog({
             ),
           ),
         ),
-      error && h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
+      error &&
+        error !== KEY_REQUIRED_ERROR &&
+        h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
       h(
         'button',
         {
@@ -2660,7 +2665,7 @@ window.__ModuleLoader__.load({
             const endpoint = customEndpoint || !provider.baseURL ? url.trim() : provider.baseURL
             const keyConfigured = configuredRefs.includes(provider.ref)
             if (!keyConfigured && key.length === 0) {
-              setError('Enter the provider API key.')
+              setError(KEY_REQUIRED_ERROR)
               return
             }
             if (key.length > 0 && !LEGAL_API_KEY.test(key)) {
