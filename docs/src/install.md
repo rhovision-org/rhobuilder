@@ -8,7 +8,7 @@ checkout.
 
 | Need | Version / notes |
 |---|---|
-| Node | 22.x for DSH 0.2.2-rc.5. DSH 0.2.3-alpha.2 needs Node 24.22.3 or later. |
+| Node | 24.9.0+ for DSH 0.2.2-rc.5 (the package declares `engines.node >=24.9.0`). DSH 0.2.3-alpha.2 declares `^24.22.3 || >=26.13.1`. Older Node may start DSH but is unsupported. |
 | Rust | 1.95.0; the repository pins it in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and release packager. |
 | Docker | Only for local devnet execution and onboarding. |
@@ -22,7 +22,9 @@ checkout.
 python3 tools/launch_dsh.py --check --json
 ```
 
-Read `setupRequired` and each `hint`. A `setup` item is not a pass. `--check` is
+Read `setupRequired` and each `hint`. A `setup` item is not a pass. A Node below the DSH
+package's `engines.node` floor is reported as `node: setup`; the launcher warns but may
+still start an older Node, which is unsupported. `--check` is
 read-only; it does not start the devnet or change the workspace.
 
 Typical results:

@@ -4,7 +4,7 @@
 [harness]
 tested_dsh = "0.2.2-rc.5"
 dsh_version = "0.2.2-rc.5"
-tested_node = "22.19"
+tested_node = "24.9.0"
 default_provider = "deepseek"
 default_model = "deepseek-flash"
 max_tasks = 64

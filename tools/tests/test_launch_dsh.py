@@ -332,6 +332,43 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(custom["billingURL"], "")
 
 
+class NodeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temp.name)
+        self.config = launch_dsh.load_config()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def _node(self, version: str) -> Path:
+        return fake_script(self.directory, f"node-{version}", f"echo v{version}")
+
+    def test_node_below_the_dsh_engine_floor_is_setup(self) -> None:
+        check = launch_dsh._probe_node(
+            args_for(node=str(self._node("22.22.2"))), self.config
+        )
+        self.assertEqual(check.status, "setup")
+        self.assertIn("24.9.0", check.detail)
+        self.assertIn("Install Node 24.9.0+", check.hint or "")
+
+    def test_node_at_or_above_the_engine_floor_is_ok(self) -> None:
+        check = launch_dsh._probe_node(
+            args_for(node=str(self._node("24.9.0"))), self.config
+        )
+        self.assertEqual(check.status, "ok")
+        check = launch_dsh._probe_node(
+            args_for(node=str(self._node("25.1.0"))), self.config
+        )
+        self.assertEqual(check.status, "ok")
+
+    def test_missing_node_is_a_failure(self) -> None:
+        check = launch_dsh._probe_node(
+            args_for(node=str(self.directory / "missing-node")), self.config
+        )
+        self.assertEqual(check.status, "fail")
+
+
 class SkillExportTests(unittest.TestCase):
     def test_export_prunes_only_rhobuilder_owned_skills(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

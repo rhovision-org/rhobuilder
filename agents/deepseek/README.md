@@ -50,9 +50,12 @@ Web overwrites `agent-preset-registry`; headless inserts it.
 
 ## Versions and permissions
 
-Tested on DSH `0.2.2-rc.5` with Node 22. `0.2.3-alpha.2` needs Node 24.22.3+. The launcher
-sets `DSH_PERMISSION_MODE=workspace-write` and one authoritative `DSH_HOME` (`--dsh-home` >
-`DSH_HOME` > `~/.dsh`), and never uses `danger-full-access` or `sdk-minimal`.
+Tested on DSH `0.2.2-rc.5`, whose package declares `engines.node >=24.9.0`; use Node 24.9+.
+`0.2.3-alpha.2` declares `^24.22.3` or `>=26.13.1`. The launcher reports a Node below the
+engine floor as `setup` and warns at launch, but does not hard-stop an older Node that can
+still start DSH. It sets `DSH_PERMISSION_MODE=workspace-write` and one authoritative
+`DSH_HOME` (`--dsh-home` > `DSH_HOME` > `~/.dsh`), and never uses `danger-full-access` or
+`sdk-minimal`.
 
 ## MCP
 

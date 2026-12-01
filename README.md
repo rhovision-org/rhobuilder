@@ -78,7 +78,7 @@ README intentionally does not duplicate it.
 
 | Need | Version / notes |
 |---|---|
-| Node | 22.x for DSH 0.2.2-rc.5. DSH 0.2.3-alpha.2 needs Node 24.22.3 or later. |
+| Node | 24.9.0+ for DSH 0.2.2-rc.5 (the package declares `engines.node >=24.9.0`). DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older Node may start DSH but is unsupported. |
 | Rust | 1.95.0; pinned in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and packager. |
 | Docker | Only for local devnet execution and onboarding. |

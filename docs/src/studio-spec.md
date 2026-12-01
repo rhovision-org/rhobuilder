@@ -383,13 +383,17 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC17 | A `QUOTA` failure shows provider billing and a replace-key action; `ACCOUNT_QUOTA` still uses DSH. | Client test + manual step 11. |
 | AC18 | Readiness rows are actionable and Re-check bypasses the host cache. | Client/host tests + manual step 12. |
 | AC19 | The home precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`; a legacy key is reported, never copied. | Launcher test. |
+| AC20 | A Node below the DSH `engines.node` floor is `setup` and launches with a warning, not a silent pass. | Launcher test. |
 
 ## Compatibility and evolution
 
 The studio targets DSH `0.2.2-rc.5`, pinned in `agents/deepseek/harness.toml`. It MUST
-probe the runtime before using `agentPresets.register`, `sessions.create` or
-`remote.skills.list`, and MUST fall back to the launcher-mounted family presets when a
-capability is unavailable. A fallback MUST be visible in the Studio status, not silent.
+report a Node below the DSH package's `engines.node` floor (`>=24.9.0` for 0.2.2-rc.5) as
+a `setup` item with an upgrade hint, and MUST warn at launch; older Node may start DSH but
+is unsupported. It MUST probe the runtime before using `agentPresets.register`,
+`sessions.create` or `remote.skills.list`, and MUST fall back to the launcher-mounted
+family presets when a capability is unavailable. A fallback MUST be visible in the Studio
+status, not silent.
 
 Provider and family data are configuration, not code. Adding a provider or a family MUST
 require only a `harness.toml` edit plus its prompt or model data. Adding a skill MUST

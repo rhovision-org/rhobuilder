@@ -1377,13 +1377,19 @@ def _probe_node(args: argparse.Namespace, config: dict[str, Any]) -> Check:
         return Check("node", "fail", str(exc))
     version = proc.stdout.strip().lstrip("v")
     floor = str(config["harness"]["tested_node"])
+    dsh_version = str(config["harness"].get("dsh_version", "DSH"))
     try:
         found = tuple(int(part) for part in version.split(".")[:2])
         need = tuple(int(part) for part in floor.split(".")[:2])
     except ValueError:
         return Check("node", "warn", version or "unknown")
     if found < need:
-        return Check("node", "fail", f"{version} is below the tested floor {floor}")
+        return Check(
+            "node",
+            "setup",
+            f"{version} is below the DSH {dsh_version} engine floor {floor}",
+            f"Install Node {floor}+ (DSH declares engines.node); older Node may start DSH but is unsupported",
+        )
     return Check("node", "ok", version)
 
 
@@ -1725,6 +1731,15 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     if rhobuilder is None:
         print("launch_dsh: no rhobuilder CLI and no cargo", file=sys.stderr)
         return 1
+    node_check = _probe_node(args, config)
+    if node_check.status == "fail":
+        print(f"launch_dsh: {node_check.detail}", file=sys.stderr)
+        return 1
+    if node_check.status == "setup":
+        print(
+            f"launch_dsh: {node_check.detail}; {node_check.hint}",
+            file=sys.stderr,
+        )
 
     home = home_path(args)
     target = workspace_path(args)

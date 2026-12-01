@@ -23,7 +23,7 @@ check did not execute.
 | `setupRequired` contains `lake` | Lean is not installed. | Install Lean/lake; formal checks report `not_run` without it. |
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
 | `npx` warning | DSH will be fetched on first launch. | Needs network; install DSH locally to avoid the fetch. |
-| Node/DSH version mismatch | DSH 0.2.3-alpha.2 needs Node 24.22.3+; 0.2.2-rc.5 uses Node 22. | Use the matching Node, or pin DSH 0.2.2-rc.5. |
+| Node/DSH engine mismatch | DSH 0.2.2-rc.5 declares Node `>=24.9.0`; DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older guides said Node 22 for 0.2.2-rc.5, which is wrong. | Install Node 24.9+ (for 0.2.2-rc.5) or the 0.2.3 range. The launcher and `--check` report the engine floor; older Node may start DSH but is unsupported. |
 
 ## Devnet
 
