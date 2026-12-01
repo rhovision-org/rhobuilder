@@ -39,23 +39,35 @@ sibling suite set (all 33 r-share suites) is not re-run here.
 
 ```sh
 python3 tools/devnet.py status --json
-python3 tools/devnet.py start --json
+python3 tools/devnet.py start --json              # a stopped but intact container
+python3 tools/devnet.py up --json                 # dry run: show the recreate commands
+python3 tools/devnet.py up --execute --consent local-devnet  # broken/missing container
 python3 tools/devnet.py wait --json
 python3 tools/devnet.py onboard --json            # dry run
 python3 tools/devnet.py onboard --json --execute  # devnet only
 make devnet-status                               # the same read-only status
 ```
 
-`status` is read-only. `start` only starts the existing `RHOBUILDER_CONTAINER` (default
-`devnet-bootstrap`) and waits for `degraded == "normal"` and `acceptsDeploys`; it never runs
-`docker run/create/rm`, `volume rm`, compose, reset or restart. `onboard` is a dry run
-unless `--execute` is passed; execution is devnet-only and runs keygen, funding, the
-baseline install and deep verify in order, stopping on the first failure. The tool resolves
-the CLI from `--rhobuilder`, `RHOBUILDER_BIN`, `bin/rhobuilder`, then
-`target/release/rhobuilder`.
+`status` is read-only and inspects the container, the node and the `/genesis` bind mount.
+`start` only starts the existing `RHOBUILDER_CONTAINER` (default `devnet-bootstrap`) and
+waits for `degraded == "normal"` and `acceptsDeploys`; it never runs `docker
+run/create/rm`, `volume rm`, compose or reset.
 
-If the container is missing, create it from your RNodeRust checkout; this tool will not
-create or reset it. See [Troubleshooting](troubleshooting.md).
+`up` is for a missing container or a broken `/genesis` mount (for example, a deleted
+`/tmp` source leaves an empty read-only directory). It resolves an RNodeRust checkout from
+`--checkout`, `RHOBUILDER_RNODE_RUST`, `../RNodeRust`, then `~/RNodeRust`, then runs
+`tools/devnet.sh down` and `tools/devnet.sh up`. `down` removes devnet containers but keeps
+their volumes; `up` recreates them. `--fresh` discards the data volumes and is never used
+automatically. It never deploys, signs, funds or onboards. Execution requires the explicit
+`--consent local-devnet` token.
+
+`onboard` is a dry run unless `--execute` is passed; execution is devnet-only and runs
+keygen, funding, the baseline install and deep verify in order, stopping on the first
+failure. The tool resolves the CLI from `--rhobuilder`, `RHOBUILDER_BIN`, `bin/rhobuilder`,
+then `target/release/rhobuilder`.
+
+SysDev and End-to-end can run the same bring-up during a session; a missing devnet never
+locks the mode. See [Troubleshooting](troubleshooting.md).
 
 ## Manual commands
 

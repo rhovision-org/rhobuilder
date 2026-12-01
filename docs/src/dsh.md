@@ -54,6 +54,13 @@ The plugin imports nothing from `@deepseek-ai/*`; it mounts by absolute path wit
 `node_modules`. Its `spawn` is trusted host code, so the surface is narrow and never exposes
 a signed deploy.
 
+The browser half (`agents/deepseek/ui/client.js`) uses three additive sidebar seats:
+`sidebar.panellist.actions` for the More-menu rows, `sidebar.footer.action` for the
+readiness button and `sidebar.session.action` for the wide-sidebar mode chip. It
+deliberately does not claim `sidebar.toggle.badge` or `settings.launcher.notifications`:
+both are single-occupant seats, so registering would shadow DSH's update/connection badge
+and account notifications. See [Studio tour](ui.md#sidebar-shortcuts).
+
 ## Skills and presets
 
 `skills.toml` is the catalog and the pack source. Packs (`core`, `formal`, `review`,
@@ -66,11 +73,11 @@ inline in each `SKILL.md`; DSH does not auto-read `references/`.
 ## Work modes
 
 `[modes.*]` in `harness.toml` declares Vibe coding, Rholo SysDev and End-to-end. The
-launcher passes the mode metadata and readiness to the UI; `POST /studio/preset` validates
-the request server-side. SysDev is refused with `409` when Lean/lake, Docker or the devnet
-is missing, and never silently downgraded. End-to-end without the stack starts Vibe and
-returns `requestedMode`, `mode`, `downgraded`, `missing` and `hint`. The mode instruction
-is appended to every persona in the session preset and written as
+launcher passes the mode metadata and readiness to the UI; `POST /studio/preset` accepts
+every known mode server-side. Missing Lean/lake, Docker or devnet is a warning: End-to-end
+and SysDev start normally, return `degraded`, `warnings`, `missing` and `hint`, and keep
+dependent checks `not_run`. Nothing is refused or downgraded for a runtime tool. The mode
+instruction is appended to every persona in the session preset and written as
 `rhobuilder-mode/SKILL.md`; the fallback shared-catalog path can guarantee only the skill.
 The last requested mode is stored in `<workspace>/.dsh/studio/preferences.json`.
 

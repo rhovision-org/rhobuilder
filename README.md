@@ -52,16 +52,17 @@ Read [Core concepts](docs/src/concepts.md) for the mental model and
 The studio asks which kind of work you are doing. Mode is a per-session choice, not a
 launcher lock-in.
 
-| Mode | Use it for | Requires | Demo labels |
+| Mode | Use it for | Warnings when absent | Demo labels |
 |---|---|---|---|
 | **Vibe coding** | A front-end or prototype demo with demo Rholang | Node, Python and the rhobuilder runtime | Yes — every code file says `DEMO CODE`; deploy is refused |
-| **Rholo SysDev** | Formal verification and design soundness | Vibe tools + Lean 4, lake, Docker and a healthy devnet | No |
-| **End-to-end** | The existing all-bases flow | The same full stack as SysDev | No |
+| **Rholo SysDev** | Formal verification and design soundness | Lean 4, lake, Docker and a healthy devnet | No |
+| **End-to-end** | The existing all-bases flow | Lean 4, lake, Docker and a healthy devnet | No |
 
-A missing prerequisite is loud and names the install command; SysDev stays locked until
-the full stack is present. End-to-end without the stack visibly falls back to Vibe and
-labels the output as demo. The mode is remembered per workspace; see
-[Modes](docs/src/modes.md) for the unlock commands and the SysDev checklist.
+All three modes are always selectable. A missing tool is loud and names the install or
+bring-up command; its dependent checks report `not_run`, and End-to-end/SysDev can bring
+the local devnet up during the session. Nothing is silently downgraded to Vibe. The
+sidebar, Studio mode cards and readiness all show the same selected mode; see
+[Modes](docs/src/modes.md) for the bring-up commands and the SysDev checklist.
 
 ## What is real today
 
@@ -102,7 +103,7 @@ README intentionally does not duplicate it.
 | Rust | 1.95.0; pinned in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and packager. |
 | Docker | Required for Rholo SysDev and End-to-end; not for Vibe. |
-| Lean / `lake` | Required for Rholo SysDev and End-to-end; a missing tool locks those modes, not Vibe. |
+| Lean / `lake` | Used by Rholo SysDev and End-to-end; a missing tool produces warnings and `not_run` checks, not a mode lock. |
 | mdBook | Only to rebuild the manual; release tarballs ship the built book at `/docs`. |
 | git + network | The first source build fetches the pinned `rcash-sdk` dependency. |
 
@@ -118,13 +119,13 @@ cd rhobuilder
 python3 tools/launch_dsh.py --check --json
 ```
 
-`setupRequired` is honest. The default check verdict is Vibe: a machine without Lean,
-Docker or a devnet can still launch a demo, and the response lists SysDev/End-to-end as
-locked with their missing tools. `--check --work-mode sysdev` (or `end-to-end`) exits 2
-and prints the full-stack unlock commands. A missing provider key is a `warn` for the
-studio (the setup dialog will ask) and `setup` only for a headless run. Install hints are
-in the response and in [Troubleshooting](docs/src/troubleshooting.md). A `setup` item is
-not a pass.
+`setupRequired` is honest. The default check selects End-to-end; a machine without Lean,
+Docker or a devnet still reports `ok` with `degraded:true`, per-mode `warnings`, and a
+`not_run` effect for the checks that cannot run. Only a broken core runtime (Node, DSH,
+rhobuilder, plugin, UI, skills, registry, templates, Python) leaves `setupRequired` and
+exits 2. A missing provider key is a `warn` for the studio (the setup dialog will ask) and
+`setup` only for a headless run. Install and devnet bring-up hints are in the response and
+in [Troubleshooting](docs/src/troubleshooting.md). A `setup` item is not a pass.
 
 ```sh
 cargo build -p rhobuilder-cli
@@ -149,8 +150,10 @@ python3 tools/launch_dsh.py
 Open the printed token URL. On first start the studio asks for a provider and API key with
 the endpoint prefilled. The **Studio** panel selects the mode, model, permission, agent
 family and skill pack per session and during the session; **Rhobuilder** has readiness,
-networks, primitives, examples and the design composer. The **Docs** button opens the
-manual at `/docs` in a new tab. Replace a key later from **Studio → Providers**; a
+networks, primitives, examples and the design composer. A sidebar footer button and More
+menu rows surface readiness, mode, networks and docs without leaving the conversation, and
+a wide-sidebar chip above New Session shows the effective mode. The **Docs** button opens
+the manual at `/docs` in a new tab. Replace a key later from **Studio → Providers**; a
 `Request quota exhausted` notice is the provider account limit, not a rhobuilder limit.
 Keys and sessions live in `~/.dsh` by default (`--dsh-home`/`DSH_HOME` override), so they
 survive upgrades. The normative contract is [Studio contract](docs/src/studio-spec.md).
@@ -279,7 +282,7 @@ See [Security model](docs/src/security.md) and [SECURITY.md](SECURITY.md).
 | Build loop | [Workflow](docs/src/workflow.md), [Design](docs/src/design.md), [Scaffold](docs/src/scaffold.md), [Formal](docs/src/formal.md), [Registry](docs/src/registry.md), [Testing](docs/src/testing.md) |
 | Operate | [DSH](docs/src/dsh.md), [Devnet](docs/src/devnet.md), [Testnet](docs/src/baseline.md), [MCP](docs/src/mcp.md), [Command reference](docs/src/command-reference.md), [Troubleshooting](docs/src/troubleshooting.md), [FAQ](docs/src/faq.md) |
 | Understand | [Architecture](docs/src/architecture.md), [Security](docs/src/security.md), [Gates](docs/src/gates.md), [Evidence](docs/src/evidence.md) |
-| Appendix | [Contributing](docs/src/contributing.md), [Fitness review](docs/src/review/non-technical-fitness.md) |
+| Appendix | [Contributing](docs/src/contributing.md), [Fitness review](docs/src/review/non-technical-fitness.md), [UX red-team review](docs/src/review/ux-red-team.md) |
 
 Build the book with `make docs-check` or `mdbook build`.
 

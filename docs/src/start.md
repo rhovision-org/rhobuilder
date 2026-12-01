@@ -78,13 +78,16 @@ The safe local lifecycle is CLI-only:
 ```sh
 python3 tools/devnet.py status --json
 python3 tools/devnet.py start --json
+python3 tools/devnet.py up --execute --consent local-devnet  # recreate a broken/missing devnet
 python3 tools/devnet.py onboard --json          # dry run
 python3 tools/devnet.py onboard --json --execute  # devnet only
 ```
 
 `start` only starts the existing `devnet-bootstrap`; it never creates, resets or removes a
-container or volume. `onboard` reuses keygen, funding, the baseline install and deep verify
-under explicit `--execute`. See [Local devnet](devnet.md).
+container or volume. `up` recreates a broken or missing devnet from an RNodeRust checkout
+after explicit consent, removes stopped devnet containers and keeps their volumes; it never
+deploys, signs or onboards. `onboard` reuses keygen, funding, the baseline install and deep
+verify under explicit `--execute`. See [Local devnet](devnet.md).
 
 Signing, funding, deploy execute, testnet baseline run and deep verify are deliberately
 CLI-only. Use the copyable commands in the dashboard. Mainnet is refused; testnet needs a

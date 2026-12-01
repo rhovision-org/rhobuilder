@@ -179,7 +179,7 @@ values) and `legacyKeyHome` when a key lives only in an older checkout-local sto
 `checks[]` entries include `hint` where a remedy exists and `requiredFor` for mode-only
 checks. `modes` reports each work mode’s `available`, `missing`, `requires`, `recommends`,
 `family`, `skillProfile` and `hint`; `selectedMode` defaults to Vibe and `modeNotice`
-summarises locked modes.
+summarises per-mode warnings.
 
 `--check --work-mode vibe|sysdev|end-to-end` evaluates that mode. SysDev/End-to-end require
 Lean 4/lake, Docker and a healthy devnet, and exit 2 while anything is missing. The

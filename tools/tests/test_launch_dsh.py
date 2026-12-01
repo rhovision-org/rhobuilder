@@ -169,12 +169,12 @@ class OverlayTests(unittest.TestCase):
         down = {
             "node": {"reachable": False, "healthy": False, "error": "down"},
             "container": {"exists": True},
-            "nextCommand": "python3 tools/devnet.py start --container devnet-bootstrap",
+            "nextCommand": "python3 tools/devnet.py --container devnet-bootstrap start",
         }
         with mock.patch.object(launch_dsh.devnet, "status", return_value=down):
             check = launch_dsh._probe_devnet(args_for())
         self.assertEqual(check.status, "setup")
-        self.assertIn("devnet.py start", check.hint or "")
+        self.assertIn("devnet.py --container devnet-bootstrap start", check.hint or "")
 
     def test_api_key_is_setup_required_when_unset(self) -> None:
         with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}):
@@ -537,17 +537,22 @@ class ModeTests(unittest.TestCase):
             for name in meta.get("requires", []):
                 self.assertIn(name, known, f"{slug} requires unknown check {name}")
 
-    def test_vibe_is_available_without_lean_or_docker(self) -> None:
+    def test_every_mode_is_selectable_and_runtime_gaps_are_warnings(self) -> None:
         states = launch_dsh._mode_states(self.config, self.full_stack_checks())
         self.assertTrue(states["vibe"]["available"])
         self.assertEqual(states["vibe"]["missing"], [])
-        self.assertFalse(states["sysdev"]["available"])
+        self.assertTrue(states["sysdev"]["selectable"])
+        self.assertTrue(states["sysdev"]["available"])
+        self.assertTrue(states["sysdev"]["degraded"])
         self.assertEqual(
             set(states["sysdev"]["missing"]), {"lean", "lake", "docker", "devnet"}
         )
-        self.assertFalse(states["end-to-end"]["available"])
+        self.assertTrue(states["end-to-end"]["selectable"])
+        self.assertTrue(states["end-to-end"]["degraded"])
+        effects = {warning["name"]: warning["effect"] for warning in states["sysdev"]["warnings"]}
+        self.assertEqual(effects["devnet"], "not_run")
 
-    def test_check_json_reports_modes_and_vibe_exits_zero(self) -> None:
+    def test_check_json_defaults_to_end_to_end_with_warnings(self) -> None:
         output = io.StringIO()
         with mock.patch.object(
             launch_dsh, "run_checks", return_value=self.full_stack_checks()
@@ -560,14 +565,16 @@ class ModeTests(unittest.TestCase):
                 )
         self.assertEqual(code, 0)
         payload = json.loads(output.getvalue())
-        self.assertEqual(payload["selectedMode"], "vibe")
+        self.assertEqual(payload["selectedMode"], "end-to-end")
         self.assertEqual(payload["defaultMode"], "end-to-end")
-        self.assertTrue(payload["modes"]["vibe"]["available"])
-        self.assertIn("sysdev", payload["modes"])
-        self.assertIn("end-to-end", payload["modes"])
+        self.assertEqual(payload["status"], "ok")
+        self.assertTrue(payload["degraded"])
         self.assertEqual(payload["setupRequired"], [])
+        self.assertNotIn("mode_unavailable", payload)
+        self.assertTrue(payload["modes"]["sysdev"]["selectable"])
+        self.assertFalse(payload["modes"]["sysdev"]["ready"])
 
-    def test_check_sysdev_exits_two_and_names_the_full_stack(self) -> None:
+    def test_check_sysdev_exits_zero_and_names_the_warnings(self) -> None:
         output = io.StringIO()
         with mock.patch.object(
             launch_dsh, "run_checks", return_value=self.full_stack_checks()
@@ -585,13 +592,37 @@ class ModeTests(unittest.TestCase):
                         "/tmp/rhobuilder-mode-home",
                     ]
                 )
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["setupRequired"], [])
+        self.assertEqual(payload["selectedMode"], "sysdev")
+        self.assertTrue(payload["degraded"])
+        self.assertIn("Rholo SysDev selected", payload["modeNotice"])
+        self.assertNotIn("locked", payload["modeNotice"].lower())
+        names = {warning["name"] for warning in payload["modeWarnings"]}
+        self.assertIn("devnet", names)
+
+    def test_a_core_runtime_gap_still_blocks_launch(self) -> None:
+        checks = [
+            launch_dsh.Check("node", "setup", "node too old", "install Node"),
+            *self.core_checks()[1:],
+        ]
+        states = launch_dsh._mode_states(self.config, checks)
+        self.assertTrue(states["vibe"]["selectable"])
+        self.assertEqual(states["vibe"]["warnings"][0]["effect"], "blocked")
+        output = io.StringIO()
+        with mock.patch.object(launch_dsh, "run_checks", return_value=checks), mock.patch.object(
+            launch_dsh, "load_config", return_value=self.config
+        ):
+            with contextlib.redirect_stdout(output), mock.patch.dict(os.environ, {}, clear=True):
+                code = launch_dsh.main(
+                    ["--check", "--json", "--work-mode", "vibe", "--dsh-home", "/tmp/rhobuilder-mode-home"]
+                )
         self.assertEqual(code, 2)
         payload = json.loads(output.getvalue())
-        self.assertEqual(payload["status"], "mode_unavailable")
-        self.assertEqual(
-            set(payload["setupRequired"]), {"lean", "lake", "docker", "devnet"}
-        )
-        self.assertIn("Rholo SysDev is locked", payload["modeNotice"])
+        self.assertEqual(payload["status"], "setup_required")
+        self.assertEqual(payload["setupRequired"], ["node"])
 
     def test_ui_row_passes_modes_default_mode_and_docs_root(self) -> None:
         args = args_for(mode="web", work_mode="vibe")

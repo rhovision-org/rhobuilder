@@ -512,6 +512,7 @@ def key_warning(
     args: argparse.Namespace, config: dict[str, Any], home: Path | None = None
 ) -> str | None:
     """The one warning a launch owes when no route can serve a request."""
+    headless = getattr(args, "mode", "web") == "headless"
     if getattr(args, "base_url", None):
         key_env = args.api_key_env or "RHOBUILDER_DSH_API_KEY"
         meta = None
@@ -523,6 +524,11 @@ def key_warning(
         if not isinstance(meta, dict):
             if available_providers(config, home):
                 return None
+            if headless:
+                return (
+                    "no provider API key is set; pass --provider and export its key or "
+                    "pass --api-key-env for a headless run"
+                )
             return (
                 "no provider API key is set; the studio will ask for a provider and key on "
                 "start (the endpoint is filled in automatically)"
@@ -530,6 +536,11 @@ def key_warning(
         key_env = args.api_key_env or str(meta["api_key_env"])
     if key_present(key_env, home) if home is not None else bool(os.environ.get(key_env)):
         return None
+    if headless:
+        return (
+            f"{key_env} is not set; export it or pass --api-key-env. "
+            "A headless run cannot open the setup dialog."
+        )
     return (
         f"{key_env} is not set; the studio will ask for a provider and key on start, or "
         "use Studio -> Providers to connect or replace it"
@@ -1905,6 +1916,13 @@ def _mode_rows(config: dict[str, Any]) -> dict[str, Any]:
     return dict(sorted(rows.items(), key=lambda item: item[1]["order"]))
 
 
+# Runtime and operator tools that change what a mode can *do*, not whether it can be
+# selected. Missing entries surface as warnings and their dependent checks report not_run.
+WARN_ONLY_CHECKS = frozenset(
+    {"lean", "lake", "docker", "devnet", "rholo", "mdbook", "docs", "cargo"}
+)
+
+
 def _mode_states(
     config: dict[str, Any], checks: list[Check]
 ) -> dict[str, dict[str, Any]]:
@@ -1917,15 +1935,31 @@ def _mode_states(
             if name not in by_name or by_name[name].status in ("fail", "setup")
         ]
         hints: list[str] = []
+        warnings: list[dict[str, Any]] = []
         for name in missing:
-            hint = by_name[name].hint if name in by_name else None
-            if hint and hint not in hints:
-                hints.append(hint)
+            check = by_name.get(name)
+            if check and check.hint and check.hint not in hints:
+                hints.append(check.hint)
+            warnings.append(
+                {
+                    "name": name,
+                    "status": check.status if check else "setup",
+                    "detail": check.detail if check else "the check did not run",
+                    "hint": (check.hint or "") if check else "",
+                    "effect": "not_run" if name in WARN_ONLY_CHECKS else "blocked",
+                }
+            )
+        ready = not missing
         states[slug] = {
             "label": meta["label"],
             "summary": meta["summary"],
-            "available": not missing,
+            # Modes are always selectable. `available` remains a compatibility alias.
+            "selectable": True,
+            "available": True,
+            "ready": ready,
+            "degraded": not ready,
             "missing": missing,
+            "warnings": warnings,
             "requires": meta["requires"],
             "recommends": meta["recommends"],
             "family": meta["family"],
@@ -1940,19 +1974,16 @@ def _mode_states(
 def _mode_notice(
     states: dict[str, dict[str, Any]], selected: str | None = None
 ) -> str:
-    if selected and selected in states and not states[selected]["available"]:
-        state = states[selected]
-        missing = ", ".join(state["missing"])
-        hint = f" {state['hint']}" if state["hint"] else ""
-        return f"{state['label']} is locked: missing {missing}.{hint}".strip()
-    locked = [
-        f"{state['label']} ({', '.join(state['missing'])})"
-        for state in states.values()
-        if not state["available"]
-    ]
-    if not locked:
+    if not selected or selected not in states:
         return ""
-    return "Locked modes: " + "; ".join(locked)
+    state = states[selected]
+    names = [str(warning["name"]) for warning in state.get("warnings", [])]
+    if not names:
+        return f"{state['label']} selected."
+    return (
+        f"{state['label']} selected. Warnings: {', '.join(names)}. "
+        "Checks that cannot run will report not_run."
+    )
 
 
 def _default_work_mode(
@@ -2222,23 +2253,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         checks = run_checks(args, config)
         states = _mode_states(config, checks)
-        selected_mode = getattr(args, "work_mode", None) or "vibe"
+        selected_mode = _default_work_mode(args, config)
         if selected_mode not in states:
-            selected_mode = "vibe"
+            selected_mode = next(iter(states), "vibe")
         selected = states.get(selected_mode, {})
         required = set(selected.get("requires", []))
         if args.mode == "headless":
             required.add("api-key")
         failed = [check for check in checks if check.status == "fail"]
+        # Only core runtime gaps block the launcher; Lean/Docker/devnet are warnings.
         blocking = [
-            check for check in checks if check.status == "setup" and check.name in required
+            check
+            for check in checks
+            if check.status == "setup"
+            and check.name in required
+            and check.name not in WARN_ONLY_CHECKS
         ]
-        mode_unavailable = bool(selected) and not selected.get("available", True)
-        ok = not failed and not blocking and not mode_unavailable
+        ok = not failed and not blocking
         if failed:
             status = "failed"
-        elif mode_unavailable:
-            status = "mode_unavailable"
         elif blocking:
             status = "setup_required"
         else:
@@ -2253,9 +2286,12 @@ def main(argv: list[str] | None = None) -> int:
                         "ok": ok,
                         "status": status,
                         "selectedMode": selected_mode,
+                        "requestedMode": selected_mode,
                         "defaultMode": config.get("studio", {}).get(
                             "default_work_mode", "end-to-end"
                         ),
+                        "degraded": bool(selected.get("degraded")),
+                        "modeWarnings": selected.get("warnings", []),
                         "modeNotice": mode_notice,
                         "modes": states,
                         "setupRequired": [check.name for check in blocking],
@@ -2291,13 +2327,11 @@ def main(argv: list[str] | None = None) -> int:
                 suffix = f" ({check.hint})" if check.hint else ""
                 print(f"{check.status:5} {check.name:10} {check.detail}{suffix}")
             for slug, state in states.items():
-                flag = "available" if state["available"] else "locked  "
-                missing = (
-                    f" missing: {', '.join(state['missing'])}"
-                    if state["missing"]
-                    else ""
+                warning_names = ", ".join(
+                    str(warning["name"]) for warning in state.get("warnings", [])
                 )
-                print(f"mode  {slug:10} {flag}{missing}")
+                suffix = f" warnings: {warning_names}" if warning_names else ""
+                print(f"mode  {slug:10} selectable{suffix}")
             if mode_notice:
                 print(f"dsh-check: {mode_notice}")
             print(
@@ -2305,7 +2339,6 @@ def main(argv: list[str] | None = None) -> int:
                 + {
                     "ok": "ok",
                     "failed": "failed",
-                    "mode_unavailable": "mode unavailable",
                     "setup_required": "setup required",
                 }[status]
             )
@@ -2316,7 +2349,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"launch_dsh: {hint}", file=sys.stderr)
         if failed:
             return 1
-        if mode_unavailable or blocking:
+        if blocking:
             return 2
         return 0
     if args.print_config or args.dry_run:

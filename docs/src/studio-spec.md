@@ -290,27 +290,40 @@ the family and reports the active preset.
 
 The studio MUST expose three per-session work modes:
 
-| Mode | Family default | Skill floor | Requirements | Demo |
+| Mode | Family default | Skill floor | Warnings when absent | Demo |
 |---|---|---|---|---|
 | `vibe` | `solo` | `vibe` | core runtime only | yes |
-| `sysdev` | `pair` | `sysdev` | core + Lean 4/lake + Docker/devnet | no |
-| `end-to-end` | `team` | `core` | same full stack as sysdev | no |
+| `sysdev` | `pair` | `sysdev` | Lean 4/lake, Docker/devnet | no |
+| `end-to-end` | `team` | `core` | Lean 4/lake, Docker/devnet | no |
 
 - `default_work_mode` is `end-to-end`; the studio MUST remember the last requested mode in
-  `<workspace>/.dsh/studio/preferences.json` (mode only, no secret) and MUST fall back to
-  Vibe with a visible notice if that mode’s prerequisites disappear.
+  `<workspace>/.dsh/studio/preferences.json` (mode only, no secret) and MUST select it
+  exactly, with warnings. It MUST NOT silently fall back to Vibe.
+- All three modes MUST be selectable at all times. Missing Lean/lake/Docker/devnet are
+  warnings; their checks report `not_run`. Only a broken core runtime (Node, DSH,
+  rhobuilder, plugin, UI, skills, registry, templates, Python) can make the launcher leave
+  `setup_required`.
 - Mode-required skills are a floor. The UI disables their removal and the host re-adds
   them server-side.
-- `POST /studio/preset` MUST validate the requested mode against the live readiness
-  `modes` map. An unavailable SysDev MUST be refused with `409`, `missing`, `hint` and no
-  skill/preset writes. An unavailable End-to-end MUST start Vibe and return
-  `{mode, requestedMode, downgraded, missing, hint, modeNotice}`.
+- `POST /studio/preset` MUST accept any known mode and return
+  `{mode, requestedMode, selectable, degraded, warnings, missing, hint, modeNotice}`.
+  Unknown modes return `400`. It MUST NOT return `409` for a missing runtime tool and MUST
+  NOT downgrade End-to-end to Vibe.
 - The mode instruction MUST be appended to every persona in the session preset and written
   as `rhobuilder-mode/SKILL.md`. The shared-catalog fallback may guarantee only the skill;
   it MUST report that limitation.
+- The Studio MUST present the three modes as the primary top-of-panel choice with one
+  Start/Rebranch action; agent family and the skill checklist live under **Advanced**.
+  Family/profile divergences from the mode defaults MUST be visible and resettable.
 - A mode change after the first turn MUST use the Rebranch flow; it is not a hot swap.
+- SysDev/End-to-end MUST be able to bring the devnet up mid-session via
+  `devnet.py up --execute --consent local-devnet` (or the consent-gated studio action),
+  which recreates stopped containers while preserving volumes and never deploys/signs.
 - The CLI-facing flag is `--work-mode`; the launcher’s existing `mode` remains the
   web/headless lane.
+
+The UX findings and dispositions behind these rules are recorded in
+[UX red-team review](review/ux-red-team.md).
 
 ## Security boundaries
 
@@ -390,9 +403,10 @@ Studio routes, all under `/rhobuilder/api/studio`:
 | GET | `/catalog` | `rhobuilder.studio-catalog/v1` — providers, skills, packs, families, modes, defaults, lastMode, capabilities |
 | GET | `/providers` | `rhobuilder.studio-providers/v1` — declarations only |
 | GET | `/status` | `rhobuilder.studio-status/v1` — capability probe |
-| POST | `/preset` | `rhobuilder.studio-preset/v1` — `{token, mode, requestedMode, downgraded, missing, hint, agentPreset, skillRoot, capabilities}`; `409` when SysDev is locked |
+| POST | `/preset` | `rhobuilder.studio-preset/v1` — `{token, mode, requestedMode, selectable, degraded, warnings, missing, hint, agentPreset, skillRoot}`; known modes always start; unknown modes `400` |
 | POST | `/skills` | `rhobuilder.studio-skills/v1` — `{token, skills, applies: "next-turn"}` |
 | POST | `/bind` | `rhobuilder.studio-bind/v1` — `{token, sessionId}` |
+| POST | `/devnet` | `{action: "up", confirm: true}` — consent-gated `devnet.py up`; fixed argv, no client flags/paths, preserves volumes |
 | DELETE | `/preset?token=…` | `rhobuilder.studio-preset/v1` — cleanup result |
 
 Tokens MUST match `^[a-z0-9][a-z0-9-]{0,63}$`.
@@ -436,15 +450,26 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC18 | Readiness rows are actionable and Re-check bypasses the host cache. | Client/host tests + manual step 12. |
 | AC19 | The home precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`; a legacy key is reported, never copied. | Launcher test. |
 | AC20 | A Node below the DSH `engines.node` floor is `setup` and launches with a warning, not a silent pass. | Launcher test. |
-| AC21 | Mode availability is visible; Vibe is available without Lean/Docker and `--check` exits 0. | Launcher/client tests. |
-| AC22 | `--check --work-mode sysdev` names Lean/lake/Docker/devnet and exits 2 with unlock hints; the UI shows a locked badge. | Launcher/client tests. |
-| AC23 | `/studio/preset` refuses SysDev when unavailable with `409` and never writes skills/presets. | Host test. |
-| AC24 | End-to-end without prerequisites starts Vibe and returns `{mode, requestedMode, downgraded, missing, hint}`; the UI shows the notice. | Host/client tests. |
+| AC21 | All modes are selectable; Vibe, SysDev and End-to-end start without Lean/Docker/devnet and `--check` exits 0 with warnings. | Launcher/client tests. |
+| AC22 | `--check --work-mode sysdev` names Lean/lake/Docker/devnet as warnings and exits 0; the UI shows warnings, never a lock. | Launcher/client tests. |
+| AC23 | `/studio/preset` accepts SysDev with warnings and writes the selected mode and skill root; only unknown modes return `400`. | Host test. |
+| AC24 | End-to-end with prerequisites missing stays End-to-end and returns `{mode, requestedMode, degraded, warnings, missing, hint}`; no Vibe downgrade. | Host/client tests. |
 | AC25 | Mode instructions are injected into every persona and `rhobuilder-mode/SKILL.md`; Vibe text carries the exact banner. | Host/launcher tests. |
 | AC26 | Vibe scaffolds set `demo:true`, banner every supported code file, `demo-check` fails unlabelled files, and deploy refuses with `DemoProject`/5. | Rust/CLI/scaffold tests. |
 | AC27 | `/docs` redirects, serves index/assets, supports HEAD, blocks traversal/symlink escapes and shows a fallback when unbuilt. | Host test. |
 | AC28 | Docs build at launch when mdBook is available, ship in the tarball, and open in a new tab from the UI. | Package/launcher/client tests. |
-| AC29 | The last requested mode is remembered; an unavailable remembered mode visibly falls back to Vibe. | Host/client tests. |
+| AC29 | The last requested mode is remembered and selected exactly, with warnings; no silent Vibe fallback. | Host/client tests. |
+| AC30 | The footer status button, More-menu rows and wide-only New Session chip register additively; the brand, panel rows and Settings section are unchanged. | Client test. |
+| AC31 | `sidebar.toggle.badge` and `settings.launcher.notifications` are not claimed; DSH's update/connection badge and account notifications are not shadowed. | Client test. |
+| AC32 | Loading or an errored readiness/catalog/summary fetch never renders `Ready`; the token hint is in the detail and stale values are not presented as current. | Client test. |
+| AC33 | More-menu rows use `role="menuitem"`; Docs opens in a new tab with `noopener noreferrer`. | Client test. |
+| AC34 | New sidebar surfaces use only `--dsw-alias-*` theme tokens and remain usable in the 56px collapsed rail. | Client test + manual check. |
+| AC35 | The studio shows one selected mode across the sidebar, Studio mode cards and readiness; prerequisites are warnings, never “optional” against a hidden mode. | Client test. |
+| AC36 | A stopped, missing or broken devnet is recoverable from the UI/agent path; `devnet.py up` detects the empty/read-only `/genesis` mount, recreates containers, preserves volumes and never passes `--fresh` automatically. | Devnet/host tests. |
+| AC37 | A mode change after the first turn offers Rebranch, not a blank session; the primary Start/Rebranch action lives in the mode card. | Client test + manual check. |
+| AC38 | A saved design offers “Plan scaffold (no writes)” against the saved path and refuses escaping paths. | Host/client tests. |
+| AC39 | The skill-pack term is consistent in the UI, docs and API alias; always-included procedures appear in the skill count. | Client test + docs check. |
+| AC40 | The UX red-team report is published, linked from the README and studio spec, and its fixes map to code/tests. | Docs check. |
 
 ## Compatibility and evolution
 

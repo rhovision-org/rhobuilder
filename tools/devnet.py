@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Safe local-devnet lifecycle and gated onboarding.
 
-This tool only inspects an existing container, starts it, waits for health and (with
-``--execute``) runs the existing rhobuilder onboarding commands. It never creates,
-removes, resets or restarts a container or volume, and it never prints key material.
+This tool inspects a devnet, starts an existing container, waits for health and (with
+``--execute``) runs the existing rhobuilder onboarding commands. ``up`` can recreate a
+broken devnet from an RNodeRust checkout after explicit consent; it never removes
+volumes unless the operator passes ``--fresh``, and it never prints key material.
 """
 
 from __future__ import annotations
@@ -104,6 +105,47 @@ def container_status(
     }
 
 
+def genesis_status(
+    container: str,
+    docker: str = "docker",
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> dict[str, Any]:
+    """Read the /genesis bind mount. A deleted tmp source leaves an empty read-only dir."""
+    try:
+        result = run(
+            [
+                docker,
+                "inspect",
+                container,
+                "--format",
+                '{{range .Mounts}}{{if eq .Destination "/genesis"}}{{.Source}}|{{.RW}}{{end}}{{end}}',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {"destination": "/genesis", "exists": False, "empty": True, "readonly": True}
+    if result.returncode != 0 or not (result.stdout or "").strip():
+        return {"destination": "/genesis", "exists": False, "empty": True, "readonly": True}
+    source, _, rw = (result.stdout or "").strip().partition("|")
+    path = Path(source)
+    exists = path.is_dir()
+    empty = True
+    if exists:
+        try:
+            empty = not any(path.iterdir())
+        except OSError:
+            empty = True
+    return {
+        "destination": "/genesis",
+        "source": source,
+        "exists": exists,
+        "empty": empty,
+        "readonly": rw.strip() == "false",
+    }
+
+
 def status(
     container: str = DEFAULT_CONTAINER,
     node: str = DEFAULT_NODE,
@@ -114,28 +156,51 @@ def status(
     node_status = probe(node)
     container_info = container_status(container, docker=docker, run=run)
     healthy = bool(node_status.get("healthy"))
+    genesis = (
+        genesis_status(container, docker=docker, run=run)
+        if container_info.get("exists")
+        else {"destination": "/genesis", "exists": False, "empty": True, "readonly": True}
+    )
+    needs_bootstrap = bool(
+        not container_info.get("exists")
+        or genesis.get("empty")
+        or not genesis.get("exists")
+    )
+    prefix = container.removesuffix("-bootstrap") or "devnet"
+    up_command = (
+        f"python3 tools/devnet.py up --execute --consent local-devnet"
+        if prefix == "devnet"
+        else f"python3 tools/devnet.py --container {container} up --execute --consent local-devnet"
+    )
     if not container_info.get("docker"):
         next_command = "install Docker, or set RHOBUILDER_NODE to a remote devnet"
-    elif not container_info.get("exists"):
-        next_command = (
-            "create the devnet container from your RNodeRust checkout; "
-            "this tool will not create or reset it"
-        )
+    elif needs_bootstrap:
+        next_command = up_command
     elif not container_info.get("running"):
-        next_command = f"python3 tools/devnet.py start --container {container}"
+        # Global options must precede the subcommand or argparse rejects the hint.
+        next_command = f"python3 tools/devnet.py --container {container} start"
     elif not healthy:
-        next_command = f"python3 tools/devnet.py wait --node {node}"
+        next_command = f"python3 tools/devnet.py --node {node} wait"
     else:
         next_command = "python3 tools/devnet.py onboard --json"
     return {
         "schema": "rhobuilder.devnet-status/v1",
         "ok": healthy,
         "container": container_info,
+        "genesis": genesis,
         "node": node_status,
         "healthy": healthy,
-        "canStart": bool(container_info.get("exists") and not container_info.get("running")),
+        "needsBootstrap": needs_bootstrap,
+        "canStart": bool(
+            container_info.get("exists")
+            and not container_info.get("running")
+            and not needs_bootstrap
+        ),
         "nextCommand": next_command,
-        "note": "start only starts the existing container; it never creates, resets or removes a volume",
+        "note": (
+            "start only starts the existing container; up recreates a broken devnet from "
+            "RNodeRust after consent and keeps volumes unless --fresh is passed"
+        ),
     }
 
 
@@ -170,6 +235,7 @@ def start(
             "dryRun": True,
             "command": [docker, "start", container],
             "status": current,
+            "hint": current.get("nextCommand"),
             "note": "dry run; nothing changed",
         }
     if not current["container"].get("docker"):
@@ -183,7 +249,16 @@ def start(
         return {
             "schema": "rhobuilder.devnet-start/v1",
             "ok": False,
-            "error": "the devnet container does not exist; create it from your RNodeRust checkout",
+            "error": "the devnet container does not exist",
+            "hint": current.get("nextCommand"),
+            "status": current,
+        }
+    if current.get("needsBootstrap"):
+        return {
+            "schema": "rhobuilder.devnet-start/v1",
+            "ok": False,
+            "error": "the devnet container needs a fresh bootstrap",
+            "hint": current.get("nextCommand"),
             "status": current,
         }
     if current["container"].get("running") and current.get("healthy"):
@@ -215,6 +290,108 @@ def start(
         "schema": "rhobuilder.devnet-start/v1",
         "ok": bool(node_status.get("healthy")),
         "state": "started" if node_status.get("healthy") else "unhealthy",
+        "node": node_status,
+    }
+
+
+def resolve_checkout(explicit: str | None = None) -> Path | None:
+    """Find an RNodeRust checkout with tools/devnet.sh; never modify it."""
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    if os.environ.get("RHOBUILDER_RNODE_RUST"):
+        candidates.append(Path(os.environ["RHOBUILDER_RNODE_RUST"]).expanduser())
+    candidates.extend([ROOT.parent / "RNodeRust", Path.home() / "RNodeRust"])
+    for candidate in candidates:
+        if (candidate / "tools" / "devnet.sh").is_file():
+            return candidate.resolve()
+    return None
+
+
+def up(
+    container: str = DEFAULT_CONTAINER,
+    node: str = DEFAULT_NODE,
+    docker: str = "docker",
+    checkout: str | None = None,
+    execute: bool = False,
+    consent: str = "",
+    fresh: bool = False,
+    timeout: float = 240.0,
+    probe: Callable[[str], dict[str, Any]] = probe_node,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> dict[str, Any]:
+    """Recreate a broken devnet from RNodeRust after explicit consent; volumes survive."""
+    current = status(container, node, docker=docker, probe=probe, run=run)
+    root = resolve_checkout(checkout)
+    prefix = container.removesuffix("-bootstrap") or "devnet"
+    script = str(root / "tools" / "devnet.sh") if root else ""
+    down = [script, "down"] if script else []
+    bring_up = [script, "up", *(["--fresh"] if fresh else [])] if script else []
+    result: dict[str, Any] = {
+        "schema": "rhobuilder.devnet-up/v1",
+        "ok": True,
+        "dryRun": not execute,
+        "checkout": str(root) if root else "",
+        "commands": [command for command in (down, bring_up) if command],
+        "fresh": fresh,
+        "status": current,
+        "note": (
+            "down removes devnet containers but keeps volumes; up recreates them. "
+            "Nothing is deployed, signed or onboarded."
+        ),
+    }
+    if not execute:
+        return result
+    if consent != "local-devnet":
+        return {
+            **result,
+            "ok": False,
+            "error": "devnet up requires --consent local-devnet",
+        }
+    if not current["container"].get("docker"):
+        return {**result, "ok": False, "error": "docker is not installed"}
+    if root is None:
+        return {
+            **result,
+            "ok": False,
+            "error": "no RNodeRust checkout with tools/devnet.sh was found",
+            "hint": "Clone RNodeRust, or pass --checkout /path/to/RNodeRust",
+        }
+    if current.get("healthy") and not fresh:
+        return {**result, "ok": True, "state": "already_running"}
+    env = dict(os.environ)
+    env["DEVNET_PREFIX"] = prefix
+    # A stopped-but-repairable container only needs start; a broken one is recreated.
+    if current.get("canStart") and not fresh:
+        started = start(
+            container,
+            node,
+            docker=docker,
+            timeout=timeout,
+            probe=probe,
+            run=run,
+        )
+        if started.get("ok"):
+            return {**result, "ok": True, "state": "started", "node": started.get("node")}
+    for command in (down, bring_up):
+        if not command:
+            continue
+        try:
+            step = run(command, cwd=str(root), env=env, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {**result, "ok": False, "error": str(exc)}
+        if step.returncode != 0:
+            return {
+                **result,
+                "ok": False,
+                "error": (step.stderr or step.stdout or "").strip()[-500:],
+                "command": command,
+            }
+    node_status = wait_for_health(node, timeout, probe=probe)
+    return {
+        **result,
+        "ok": bool(node_status.get("healthy")),
+        "state": "up" if node_status.get("healthy") else "unhealthy",
         "node": node_status,
     }
 
@@ -309,7 +486,8 @@ def onboard(
         return {
             "schema": "rhobuilder.devnet-onboard/v1",
             "ok": False,
-            "error": "the local devnet container is missing; create it from your RNodeRust checkout",
+            "error": "the local devnet container is missing",
+            "hint": current.get("nextCommand"),
             "status": current,
         }
     if start_node and not current.get("healthy"):
@@ -400,6 +578,19 @@ def main(argv: list[str] | None = None) -> int:
     wait_parser.add_argument("--timeout", type=float, default=120.0)
     wait_parser.set_defaults(action="wait")
 
+    up_parser = sub.add_parser(
+        "up",
+        aliases=["bootstrap"],
+        help="recreate a broken devnet from RNodeRust after explicit consent",
+    )
+    add_json(up_parser)
+    up_parser.add_argument("--execute", action="store_true")
+    up_parser.add_argument("--consent", default="")
+    up_parser.add_argument("--fresh", action="store_true")
+    up_parser.add_argument("--checkout", default=None)
+    up_parser.add_argument("--timeout", type=float, default=240.0)
+    up_parser.set_defaults(action="up")
+
     onboard_parser = sub.add_parser("onboard", help="dry-run or execute devnet onboarding")
     add_json(onboard_parser)
     onboard_parser.add_argument("--execute", action="store_true")
@@ -426,6 +617,18 @@ def main(argv: list[str] | None = None) -> int:
     elif args.action == "wait":
         value = wait_for_health(args.node, args.timeout)
         code = 0 if value.get("healthy") else 4
+    elif args.action == "up":
+        value = up(
+            args.container,
+            args.node,
+            docker=args.docker,
+            checkout=args.checkout,
+            execute=args.execute,
+            consent=args.consent,
+            fresh=args.fresh,
+            timeout=args.timeout,
+        )
+        code = 0 if value.get("ok") else 2
     else:
         value = onboard(
             args.container,

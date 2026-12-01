@@ -19,9 +19,9 @@ check did not execute.
 | `setupRequired` contains `api-key` | A headless run has no key for the selected provider. | Export the provider key or pass `--api-key-env`; headless cannot open the setup dialog. |
 | `warn` for `providers` | The provider table is declared but no key is configured yet. | Connect a provider in the studio; the endpoints are preloaded. |
 | A key that worked before now shows **No key** | The launch is using a different DSH home, often an ambient `DSH_HOME` or a legacy checkout-local `.dsh-home`. | Read `dshHome`/`credentialStore`/`legacyKeyHome` in `--check --json`; re-enter the key in **Studio → Providers**, or relaunch with `--dsh-home <old-home>`. Precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`. |
-| `setupRequired` contains `devnet` | Docker/container/node is missing, stopped or unhealthy. | `python3 tools/devnet.py status --json`; then `start`/`wait` or recover the container manually. |
-| `setupRequired` contains `lake`/`lean` | Lean is not installed (or is below 4.12). | Install Lean 4.12 + lake with elan; SysDev/End-to-end stay locked without it. |
-| `setupRequired` contains `docker` | Docker is missing or its daemon is stopped. | Install Docker Engine, start the daemon, and confirm `docker info` succeeds. |
+| `warnings` names `devnet` | The container or node is stopped, unhealthy or has an empty `/genesis` mount. | `python3 tools/devnet.py status --json`; then `start`/`wait`, or `up --execute --consent local-devnet` for a broken container. The mode stays selectable. |
+| `warnings` names `lake`/`lean` | Lean is not installed (or is below 4.12). | Install Lean 4.12 + lake with elan; SysDev/End-to-end remain selectable and formal checks report `not_run`. |
+| `warnings` names `docker` | Docker is missing or its daemon is stopped. | Install Docker Engine, start the daemon, and confirm `docker info` succeeds. SysDev/End-to-end remain selectable; devnet checks stay `not_run`. |
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
 | `npx` warning | DSH will be fetched on first launch. | Needs network; install DSH locally to avoid the fetch. |
 | Node/DSH engine mismatch | DSH 0.2.2-rc.5 declares Node `>=24.9.0`; DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older guides said Node 22 for 0.2.2-rc.5, which is wrong. | Install Node 24.9+ (for 0.2.2-rc.5) or the 0.2.3 range. The launcher and `--check` report the engine floor; older Node may start DSH but is unsupported. |
@@ -32,7 +32,7 @@ check did not execute.
 |---|---|---|
 | Node unreachable | Container stopped or endpoint wrong. | `devnet.py start`, or set `RHOBUILDER_NODE` to the remote node. |
 | `degraded: critical` | Resource latch/throttle. | `devnet.py wait`; the tool never restarts automatically. Recover the container deliberately. |
-| Container missing | It was never created, or the name differs. | Create it from your RNodeRust checkout; `devnet.py` will not create or reset it. |
+| Container missing or `up` needed | It was never created, or its `/genesis` bind mount is empty (for example a deleted `/tmp` source). | `python3 tools/devnet.py up --execute --consent local-devnet` recreates it from an RNodeRust checkout, keeps volumes, and never deploys or signs. |
 | `onboard --execute` refuses | Container missing or node not healthy. | Fix the node; onboarding is devnet-only and stops on the first failure. |
 | HTTP 429 from testnet | Public read budget. | Wait/retry; a 429 is `not_run`, never a pass. |
 
@@ -51,9 +51,9 @@ check did not execute.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| **Rholo SysDev is locked** | The full stack is missing. SysDev requires Lean 4.12 + lake, Docker and a healthy devnet, in addition to the Vibe runtime. | Read `modes.sysdev.missing` or the Mode card. Install Lean/lake with elan, start Docker, then `python3 tools/devnet.py start`. Re-check. |
-| **End-to-end started as Vibe** | An End-to-end prerequisite is missing. This is a visible downgrade, not a claim that the full flow ran. | Install the missing tools from `missing`/`hint`; the last requested mode is remembered and returns when the stack is ready. |
-| Remembered mode fell back to Vibe | The prerequisites for the remembered SysDev/End-to-end mode disappeared. | Re-check the machine and reinstall the named tool; the notice is loud, not silent. |
+| **Rholo SysDev has warnings** | Lean/lake, Docker or the devnet is missing. SysDev is still selectable; its dependent checks stay `not_run`. | Read `modes.sysdev.warnings` or the mode card. Install Lean/lake with elan, start Docker, then `python3 tools/devnet.py up --execute --consent local-devnet` if the container is broken. Re-check. |
+| **End-to-end or SysDev started with warnings** | A runtime tool or the devnet is missing. The mode starts; devnet/formal checks stay `not_run`. | Install the tool or run `python3 tools/devnet.py up --execute --consent local-devnet`; Re-check. Nothing is downgraded to Vibe. |
+| Remembered mode shows warnings | The prerequisites for the remembered mode disappeared. | The mode stays selected; fix the named tool and Re-check. |
 | `demo-check` fails | A code file in a demo project is missing the `DEMO CODE` banner. | Add the banner to every code file, or remove `"demo": true` only after SysDev/End-to-end verification. |
 | `deploy plan` exits 5 with `DemoProject` | The project is still marked demo. | Complete SysDev/End-to-end verification, remove `"demo": true` (and the banner), then plan again. |
 | `/docs` shows “The manual is not built” | `docs/book/index.html` is missing and mdBook was unavailable at launch. | Run `make docs` (requires mdBook) or use a release tarball, which ships the built book. |

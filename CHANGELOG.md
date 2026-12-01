@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix the UX red-team findings: all three work modes are always selectable; a missing
+  devnet/Lean/Docker is a warning and `not_run`, not a lock; the Studio is modes-first with
+  Start/Rebranch in the mode card and family/skills under Advanced. Add `devnet.py up`
+  (consent-gated RNodeRust bring-up that preserves volumes) and the “Set up devnet” action,
+  saved-design scaffold planning, copyable CLI handoff and the
+  [UX red-team review](docs/src/review/ux-red-team.md).
 - Add Vibe coding, Rholo SysDev and End-to-end work modes with live prerequisite gating,
   loud missing-tool hints, per-workspace last-mode memory, and a visible End-to-end →
   Vibe downgrade. SysDev requires Lean 4/lake, Docker and a healthy devnet; Vibe needs only
@@ -12,6 +18,11 @@
 - Serve the mdBook user manual and mode guide from the studio at `/docs`, with a Docs
   button, a fenced static route, a launcher build when mdBook is available, and prebuilt
   `docs/book` in the release tarball.
+- Add additive sidebar surfaces: a footer readiness button, More-menu rows for readiness,
+  session controls, networks and docs, and a wide-sidebar work-mode chip above New Session.
+  The studio shares one readiness/catalog/summary fetch and never shows `Ready` while
+  loading or failed. DSH's single-occupant expand badge and account-notification area are
+  deliberately not replaced.
 - Integrate the studio: one launch with provider onboarding, an always-available provider
   key dialog, session console, skill packs, planner → leads → specialists hierarchy and
   rebranch, with the full skill catalog mounted.

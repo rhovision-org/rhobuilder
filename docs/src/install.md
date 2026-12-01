@@ -26,13 +26,13 @@ lake, Docker and a healthy devnet.
 python3 tools/launch_dsh.py --check --json
 ```
 
-Read `setupRequired`, `modes` and each `hint`. A `setup` item is not a pass. The default
-verdict is Vibe, so missing Lean/Docker/devnet does not block a demo launch; the `modes`
-object lists them as locked for SysDev/End-to-end. `--check --work-mode sysdev` (or
-`end-to-end`) evaluates that mode and exits 2 with the full-stack unlock commands. A Node
-below the DSH package's `engines.node` floor is reported as `node: setup`; the launcher
-warns but may still start an older Node, which is unsupported. `--check` is read-only; it
-does not start the devnet or change the workspace.
+Read `setupRequired`, `degraded`, `modeWarnings` and each `hint`. A `setup` item is not a
+pass. The default mode is End-to-end; missing Lean/Docker/devnet is a warning, so the mode
+stays selectable, `--check` exits 0 and dependent checks report `not_run`. Only a broken
+core runtime (Node, DSH, rhobuilder, plugin, UI, skills, registry, templates, Python)
+leaves `setupRequired` and exits 2. A Node below the DSH package's `engines.node` floor is
+reported as `node: setup`; the launcher warns but may still start an older Node, which is
+unsupported. `--check` is read-only; it does not start the devnet or change the workspace.
 
 Typical results:
 

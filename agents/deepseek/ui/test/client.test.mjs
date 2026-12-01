@@ -22,10 +22,10 @@ const React = {
   },
 }
 
-function load() {
+function load(extra = {}) {
   let module
   const window = { __ModuleLoader__: { load: (loaded) => (module = loaded) } }
-  vm.runInNewContext(SOURCE, { window, console, URL })
+  vm.runInNewContext(SOURCE, { window, console, URL, ...extra })
   assert.equal(module.id, 'rhobuilder-dsh-ui')
   const slots = new Map()
   const entries = []
@@ -91,6 +91,62 @@ function anchors(node, found = []) {
   return found
 }
 
+function countNodes(node, predicate) {
+  if (Array.isArray(node)) return node.reduce((total, child) => total + countNodes(child, predicate), 0)
+  if (!node || typeof node !== 'object') return 0
+  return (
+    (predicate(node) ? 1 : 0) +
+    (node.children ?? []).reduce((total, child) => total + countNodes(child, predicate), 0)
+  )
+}
+
+const slice = (value, { loading = false, error = null } = {}) => ({ value, loading, error })
+const READY_SLICE = slice({
+  ok: true,
+  status: 'ok',
+  checks: [{ name: 'node', status: 'ok' }],
+  setupRequired: [],
+  modes: {},
+})
+const SETUP_SLICE = slice({
+  ok: false,
+  status: 'setup_required',
+  checks: [
+    { name: 'node', status: 'ok' },
+    { name: 'lean', status: 'setup' },
+  ],
+  setupRequired: ['lean', 'docker'],
+  modes: {},
+})
+const CATALOG_SLICE = slice({
+  defaults: { mode: 'vibe' },
+  lastMode: 'sysdev',
+  modes: {
+    vibe: { label: 'Vibe coding', available: true },
+    sysdev: { label: 'Rholo SysDev', available: true },
+  },
+})
+const LOCKED_CATALOG_SLICE = slice({
+  defaults: { mode: 'vibe' },
+  lastMode: 'sysdev',
+  modes: {
+    vibe: { label: 'Vibe coding', available: true },
+    sysdev: {
+      label: 'Rholo SysDev',
+      available: false,
+      missing: ['lean', 'lake'],
+      hint: 'Install Lean 4.12 and lake',
+    },
+  },
+})
+const SUMMARY_SLICE = slice({
+  networks: {
+    devnet: { status: 'local', deploy: 'local' },
+    testnet: { status: 'gated', deploy: 'gated' },
+    mainnet: { status: 'refused', deploy: 'refused' },
+  },
+})
+
 test('registers the rhobuilder surface', () => {
   const slots = load()
   assert.deepEqual([...slots.keys()], [
@@ -105,6 +161,9 @@ test('registers the rhobuilder surface', () => {
     'sidebar.panellist',
     'main',
     'settings.section',
+    'sidebar.panellist.actions',
+    'sidebar.footer.action',
+    'sidebar.session.action',
   ])
   assert.equal(slots.get('main').meta.key, 'rhobuilder')
   assert.equal(slots.get('sidebar.panellist').meta.label, 'Rhobuilder')
@@ -114,6 +173,14 @@ test('registers the rhobuilder surface', () => {
   // A negative priority shadows DSH's own title (priority 0) instead of clashing with it.
   assert.ok(slots.get('settings.header').meta.priority < 0)
   assert.equal(slots.get('settings.header').component({}), 'DeepSeek Settings')
+  assert.equal(slots.get('sidebar.panellist.actions').meta.id, 'rhobuilder-more')
+  assert.equal(slots.get('sidebar.panellist.actions').meta.order, 100)
+  assert.equal(slots.get('sidebar.footer.action').meta.id, 'rhobuilder-status')
+  assert.equal(slots.get('sidebar.footer.action').meta.order, 100)
+  assert.equal(slots.get('sidebar.session.action').meta.id, 'rhobuilder-mode')
+  assert.ok(!('priority' in slots.get('sidebar.panellist.actions').meta))
+  assert.ok(!('priority' in slots.get('sidebar.footer.action').meta))
+  assert.ok(!('priority' in slots.get('sidebar.session.action').meta))
   const panels = slots.entries.filter((entry) => entry.meta.name === 'sidebar.panellist')
   const mains = slots.entries.filter((entry) => entry.meta.name === 'main')
   assert.deepEqual(panels.map((entry) => entry.meta.id).sort(), ['rhobuilder', 'rhobuilder-studio'])
@@ -186,12 +253,12 @@ test('the studio panel exposes session, family, skills and provider controls', (
   const tree = expand(StudioPanel({ ctx: {}, sessionId: '' }))
   const words = text(tree)
   assert.match(words, /Session controls/)
-  assert.match(words, /Agent family/)
-  assert.match(words, /Skills/)
+  assert.match(words, /Choose how you work/)
+  assert.match(words, /Advanced — agent family and skill pack/)
+  assert.match(words, /Skill pack/)
   assert.match(words, /Providers/)
   assert.match(words, /Connect or replace key/)
   assert.match(words, /Start session/)
-  assert.match(words, /Rebranch/)
   assert.match(words, /Open dashboard/)
 })
 
@@ -385,28 +452,30 @@ test('the design report view surfaces conflicts and owed arms', () => {
   assert.deepEqual(view.owed, ['panel'])
 })
 
-test('mode helpers merge live availability and fall back visibly', () => {
+test('mode helpers keep the requested mode selectable when it is degraded', () => {
   const { mergeModes, effectiveDefaultMode } = load().internals
   const merged = mergeModes(
     { vibe: { label: 'Vibe coding' }, sysdev: { label: 'Rholo SysDev' } },
-    { vibe: { available: true }, sysdev: { available: false, missing: ['lean'] } },
+    { vibe: { available: true }, sysdev: { available: true, degraded: true, missing: ['lean'] } },
   )
   assert.equal(merged.vibe.available, true)
   assert.deepEqual(merged.sysdev.missing, ['lean'])
-  assert.equal(effectiveDefaultMode('sysdev', merged), 'vibe')
+  assert.equal(effectiveDefaultMode('sysdev', merged), 'sysdev')
   assert.equal(effectiveDefaultMode('vibe', merged), 'vibe')
   assert.equal(effectiveDefaultMode('end-to-end', merged), 'vibe')
 })
 
-test('the mode card locks SysDev and links to the manual', () => {
+test('the mode card presents every mode as selectable and links to the guide', () => {
   const { ModePanel } = load().internals
   const tree = expand(
     ModePanel({
       modes: {
-        vibe: { label: 'Vibe coding', available: true },
+        vibe: { label: 'Vibe coding', available: true, order: 10, ready: true },
         sysdev: {
           label: 'Rholo SysDev',
-          available: false,
+          available: true,
+          order: 20,
+          degraded: true,
           missing: ['lean', 'lake'],
           hint: 'Install Lean 4.12 and lake',
         },
@@ -414,18 +483,53 @@ test('the mode card locks SysDev and links to the manual', () => {
       mode: 'sysdev',
       onChange: () => {},
       onRecheck: () => {},
+      onStart: () => {},
     }),
   )
   const words = text(tree)
-  assert.match(words, /Rholo SysDev is locked/)
-  assert.match(words, /lean, lake/)
+  assert.match(words, /Choose how you work/)
+  assert.match(words, /Rholo SysDev is selectable with warnings/)
+  assert.match(words, /Warnings: lean, lake/)
   assert.match(words, /Install Lean 4\.12 and lake/)
+  assert.match(words, /Copy command/)
+  assert.match(words, /Start session/)
   assert.match(words, /Re-check/)
-  const docs = anchors(tree).find((node) => node.props.href === '/docs')
-  assert.ok(docs)
-  assert.equal(docs.props.target, '_blank')
-  assert.match(docs.props.rel, /noopener/)
-  assert.match(docs.props.rel, /noreferrer/)
+  assert.doesNotMatch(words, /locked/i)
+  const guide = anchors(tree).find((node) => node.props.href === '/docs/modes.html')
+  assert.ok(guide)
+  assert.equal(guide.props.target, '_blank')
+  assert.match(guide.props.rel, /noopener/)
+  assert.match(guide.props.rel, /noreferrer/)
+})
+
+test('the mode card names a stopped devnet and offers setup and copyable fixes', () => {
+  const { ModePanel } = load().internals
+  const tree = expand(
+    ModePanel({
+      modes: {
+        vibe: { label: 'Vibe coding', available: true, order: 10, ready: true },
+        'end-to-end': {
+          label: 'End-to-end',
+          available: true,
+          order: 30,
+          degraded: true,
+          missing: ['devnet'],
+          hint: 'python3 tools/devnet.py up --execute --consent local-devnet',
+        },
+      },
+      mode: 'end-to-end',
+      onChange: () => {},
+      onRecheck: () => {},
+      onStart: () => {},
+      onSetupDevnet: () => {},
+    }),
+  )
+  const words = text(tree)
+  assert.match(words, /The local devnet is not running/)
+  assert.match(words, /devnet\.py up --execute --consent local-devnet/)
+  assert.doesNotMatch(words, /locked/i)
+  assert.ok(buttons(tree).find((button) => text(button) === 'Copy command'))
+  assert.ok(buttons(tree).find((button) => text(button).includes('Set up devnet')))
 })
 
 test('dashboard, studio and settings expose the docs button', () => {
@@ -462,4 +566,242 @@ test('the evidence view translates the p5 record', () => {
   assert.equal(view.apps.length, 2)
   assert.equal(view.suites[0].name, 'root')
   assert.equal(view.notes[0], 'zero duplicate deploys')
+})
+
+test('readiness status is truthful while loading and after a failure', () => {
+  const { readinessStatus } = load().internals
+  assert.deepEqual(JSON.parse(JSON.stringify(readinessStatus(READY_SLICE))), {
+    state: 'ready',
+    tone: 'ok',
+    label: 'Ready',
+    detail: 'Readiness checks pass.',
+  })
+  const loading = readinessStatus(slice({ ok: true, checks: [{}] }, { loading: true }))
+  assert.equal(loading.label, 'Checking...')
+  assert.equal(loading.tone, 'neutral')
+  const failed = readinessStatus(slice({ ok: true, checks: [{}] }, { error: 'HTTP 401; open the harness with its token link' }))
+  assert.equal(failed.label, 'Unknown')
+  assert.equal(failed.tone, 'neutral')
+  assert.match(failed.detail, /token link/)
+  const setup = readinessStatus(SETUP_SLICE)
+  assert.equal(setup.label, 'Setup required')
+  assert.equal(setup.tone, 'warn')
+  assert.match(setup.detail, /lean, docker/)
+  assert.equal(readinessStatus(slice({ ok: false, status: 'mode_unavailable' })).label, 'Warnings')
+  assert.equal(readinessStatus(slice({ ok: false, status: 'failed' })).tone, 'fail')
+  assert.equal(readinessStatus(slice({ ok: false, status: 'not_run', checks: [] })).label, 'Not checked')
+})
+
+test('work mode status merges live availability and prefers the last mode', () => {
+  const { workModeStatus } = load().internals
+  const available = workModeStatus(CATALOG_SLICE, READY_SLICE)
+  assert.equal(available.slug, 'sysdev')
+  assert.equal(available.label, 'Rholo SysDev')
+  assert.equal(available.degraded, false)
+  const degraded = workModeStatus(LOCKED_CATALOG_SLICE, READY_SLICE)
+  assert.equal(degraded.degraded, true)
+  assert.equal(degraded.label, 'Rholo SysDev')
+  assert.deepEqual(degraded.missing, ['lean', 'lake'])
+  assert.match(degraded.detail, /Install Lean 4\.12/)
+  assert.equal(workModeStatus(CATALOG_SLICE, slice({}, { loading: true })).label, 'Checking...')
+  assert.equal(workModeStatus(CATALOG_SLICE, slice({}, { error: 'offline' })).label, 'Unknown')
+  assert.equal(workModeStatus(slice({ modes: {} }), READY_SLICE).label, 'Unknown')
+  const fallback = workModeStatus(slice({
+    lastMode: 'sysdev',
+    modes: { vibe: { label: 'Vibe coding', available: true } },
+  }), READY_SLICE)
+  assert.equal(fallback.slug, 'vibe')
+  assert.equal(fallback.degraded, false)
+})
+
+test('network status summarises the three profiles', () => {
+  const { networkStatus } = load().internals
+  const ready = networkStatus(SUMMARY_SLICE)
+  assert.equal(ready.short, 'devnet local · testnet gated')
+  assert.match(ready.detail, /mainnet: refused/)
+  assert.equal(networkStatus(slice({}, { loading: true })).short, 'Checking...')
+  assert.equal(networkStatus(slice({}, { error: 'offline' })).short, 'Unknown')
+  assert.equal(networkStatus(slice({ networks: {} })).short, 'devnet unknown · testnet unknown')
+})
+
+test('the More-menu rows carry status, targets and the docs shortcut', () => {
+  const { sidebarMenuRows } = load().internals
+  const rows = sidebarMenuRows({ readiness: SETUP_SLICE, catalog: CATALOG_SLICE, summary: SUMMARY_SLICE })
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.map((row) => row.key))), ['readiness', 'session', 'networks', 'docs'])
+  assert.equal(rows[0].suffix, 'Setup required')
+  assert.equal(rows[0].target, 'rhobuilder')
+  assert.equal(rows[1].suffix, 'Rholo SysDev')
+  assert.equal(rows[1].target, 'rhobuilder-studio')
+  assert.equal(rows[2].suffix, 'devnet local · testnet gated')
+  assert.equal(rows[3].href, '/docs/ui.html#sidebar-shortcuts')
+  const loaded = sidebarMenuRows({
+    readiness: READY_SLICE,
+    catalog: CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+  })
+  assert.equal(loaded[0].suffix, 'Ready')
+})
+
+test('the footer action shows a dot and label and opens the dashboard', () => {
+  const { SidebarFooterAction } = load().internals
+  const opened = []
+  let refreshed = 0
+  const readiness = { ...READY_SLICE, refresh: () => { refreshed += 1 } }
+  const tree = SidebarFooterAction({
+    wide: true,
+    ctx: { layout: { selectPanel: (id) => opened.push(id) } },
+    readiness,
+    catalog: CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+  })
+  assert.match(text(tree), /Ready/)
+  const [button] = buttons(tree)
+  assert.match(button.props['aria-label'], /Readiness: Ready/)
+  assert.match(button.props['aria-label'], /Mode: Rholo SysDev/)
+  assert.match(button.props['aria-label'], /Networks: devnet local/)
+  button.props.onClick()
+  assert.equal(refreshed, 1)
+  assert.deepEqual(opened, ['rhobuilder'])
+  const degraded = SidebarFooterAction({
+    wide: true,
+    ctx: {},
+    readiness: READY_SLICE,
+    catalog: LOCKED_CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+  })
+  assert.match(text(degraded), /Ready with warnings/)
+  const rail = SidebarFooterAction({
+    wide: false,
+    ctx: {},
+    readiness: SETUP_SLICE,
+    catalog: CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+  })
+  assert.equal(text(rail).trim(), '')
+  const [railButton] = buttons(rail)
+  assert.match(railButton.props['aria-label'], /Setup required/)
+})
+
+test('the More-menu rows dismiss, navigate and open docs in a new tab', () => {
+  const { SidebarPanellistActions } = load().internals
+  const opened = []
+  const fallback = []
+  let dismissed = 0
+  const rows = SidebarPanellistActions({
+    readiness: SETUP_SLICE,
+    catalog: CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+    onDismiss: () => { dismissed += 1 },
+    onOpen: (id) => opened.push(id),
+    ctx: { layout: { selectPanel: (id) => fallback.push(id) } },
+  })
+  assert.equal(rows.length, 4)
+  const rowButtons = buttons(rows)
+  assert.equal(rowButtons.length, 3)
+  assert.ok(rowButtons.every((button) => button.props.role === 'menuitem'))
+  rowButtons[0].props.onClick()
+  rowButtons[1].props.onClick()
+  rowButtons[2].props.onClick()
+  assert.equal(dismissed, 3)
+  assert.deepEqual(opened, ['rhobuilder', 'rhobuilder-studio', 'rhobuilder'])
+  assert.deepEqual(fallback, [])
+  const docs = anchors(rows).find((node) => node.props.href === '/docs/ui.html#sidebar-shortcuts')
+  assert.ok(docs)
+  assert.equal(docs.props.role, 'menuitem')
+  assert.equal(docs.props.target, '_blank')
+  assert.match(docs.props.rel, /noopener/)
+  assert.match(docs.props.rel, /noreferrer/)
+  docs.props.onClick()
+  assert.equal(dismissed, 4)
+  const withoutOwner = SidebarPanellistActions({
+    readiness: READY_SLICE,
+    catalog: CATALOG_SLICE,
+    summary: SUMMARY_SLICE,
+    ctx: { layout: { selectPanel: (id) => fallback.push(id) } },
+  })
+  buttons(withoutOwner)[0].props.onClick()
+  assert.deepEqual(fallback, ['rhobuilder'])
+})
+
+test('the New Session control renders its child once in wide mode only', () => {
+  const { SidebarSessionAction } = load().internals
+  const child = { type: 'span', props: { id: 'new-session' }, children: ['New session'] }
+  const opened = []
+  const wide = SidebarSessionAction({
+    wide: true,
+    ctx: { layout: { selectPanel: (id) => opened.push(id) } },
+    children: child,
+    readiness: READY_SLICE,
+    catalog: CATALOG_SLICE,
+  })
+  assert.equal(countNodes(wide, (node) => node?.props?.id === 'new-session'), 1)
+  assert.match(text(wide), /Work mode: Rholo SysDev/)
+  const [chip] = buttons(wide)
+  chip.props.onClick()
+  assert.deepEqual(opened, ['rhobuilder-studio'])
+  const double = SidebarSessionAction({
+    wide: true,
+    ctx: {},
+    children: wide,
+    readiness: READY_SLICE,
+    catalog: CATALOG_SLICE,
+  })
+  assert.equal(countNodes(double, (node) => node?.props?.id === 'new-session'), 1)
+  const degraded = SidebarSessionAction({
+    wide: true,
+    ctx: {},
+    children: child,
+    readiness: READY_SLICE,
+    catalog: LOCKED_CATALOG_SLICE,
+  })
+  assert.match(text(degraded), /Rholo SysDev · warnings/)
+  assert.doesNotMatch(text(degraded), /locked/i)
+  const rail = SidebarSessionAction({
+    wide: false,
+    ctx: {},
+    children: child,
+    readiness: READY_SLICE,
+    catalog: CATALOG_SLICE,
+  })
+  assert.equal(rail, child)
+})
+
+test('the shared sidebar store coalesces one refresh into three fetches', async () => {
+  const calls = []
+  const payloads = {
+    '/rhobuilder/api/readiness': READY_SLICE.value,
+    '/rhobuilder/api/studio/catalog': CATALOG_SLICE.value,
+    '/rhobuilder/api/summary': SUMMARY_SLICE.value,
+  }
+  const slots = load({
+    fetch: async (url) => {
+      calls.push(url)
+      return { ok: true, json: async () => payloads[url] }
+    },
+  })
+  const { sidebarRefresh, sidebarSnapshot } = slots.internals
+  assert.equal(calls.length, 0)
+  const first = sidebarRefresh()
+  const second = sidebarRefresh()
+  assert.equal(first, second)
+  await first
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.sort(), Object.keys(payloads).sort())
+  const snapshot = sidebarSnapshot()
+  assert.equal(snapshot.readiness.loading, false)
+  assert.equal(snapshot.catalog.value.lastMode, 'sysdev')
+  assert.equal(snapshot.summary.value.networks.devnet.status, 'local')
+})
+
+test('the shared sidebar store reports a token-fenced failure without Ready', async () => {
+  const slots = load({
+    fetch: async () => ({ ok: false, status: 401, json: async () => null }),
+  })
+  const internals = slots.internals
+  await internals.sidebarRefresh()
+  const snapshot = internals.sidebarSnapshot()
+  assert.match(snapshot.readiness.error, /401/)
+  const status = internals.readinessStatus(snapshot.readiness)
+  assert.equal(status.label, 'Unknown')
+  assert.match(status.detail, /token link/)
 })

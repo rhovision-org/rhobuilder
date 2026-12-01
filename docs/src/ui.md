@@ -26,32 +26,36 @@ not as the normal start path.
 ## What the user sees
 
 - **Studio panel** in the sidebar:
-  - **Mode** — Vibe coding, Rholo SysDev or End-to-end. The card shows Available/Locked,
-    the missing tools, the launcher hint, **Re-check** and a Docs link. Required skills
-    for the mode are enabled and cannot be removed. A mode change after the first turn
-    uses Rebranch; the last mode is remembered per workspace.
-  - **Session** — model, reasoning effort and permission for the active session. Model and
-    permission change in place; the next turn uses them.
-  - **Agent family** — `team` (planner → contracts/proof/delivery leads → per-skill
-    specialists → reviewer), `pair` (architect + reviewer) or `solo`. Start a session here.
-    After the first turn, changing the family opens **Rebranch**: an editable continuity
-    brief and a new session in the same workspace; the old session remains.
-  - **Skills** — the full catalog with the `core`, `formal`, `review`, `vibe`, `sysdev`
-    and `full` packs. The active set is exported to a session-scoped root; a toggle applies
-    from the next turn. `rhobuilder-build` and `rhobuilder-mode` are always included.
+  - **Choose how you work** — three mode cards at the top: Vibe coding, Rholo SysDev or
+    End-to-end. All three are selectable; missing Lean/Docker/devnet is a warning and the
+    dependent checks report `not_run`. The card carries the primary **Start session**
+    action, or **Rebranch** after the first turn, plus **Re-check**, a copyable fix and
+    **Set up devnet** when the devnet is down. The last mode is remembered per workspace.
+  - **Session** — model, reasoning effort, permission and workspace for the active session.
+    Model and permission apply to the next turn. The selected model/permission are carried
+    into a new session.
+  - **Advanced — agent family and skill pack** — `team` (planner → contracts/proof/delivery
+    leads → per-skill specialists → reviewer), `pair` (architect + reviewer) or `solo`, and
+    the full skill catalog with the `core`, `formal`, `review`, `vibe`, `sysdev` and `full`
+    packs. Changing either is an explicit customisation; the panel shows when it differs
+    from the mode defaults and offers **Reset to mode defaults**. A toggle applies from the
+    next turn. `rhobuilder-build` and `rhobuilder-mode` are always included.
   - **Providers** — the preloaded provider list with a **Key stored / No key** badge,
     **Connect or replace key**, a billing/usage link and the launcher credential-store path.
-    The key is entered in the setup dialog or `Settings → Models`, never returned by the
+    The key is entered in the setup dialog or **Studio → Providers**, never returned by the
     studio API.
 - **Rhobuilder dashboard**:
   - **Readiness** — a local report with **Re-check**, **Show checks**, per-row **Show fix**
-    and **Copy**, a mode-availability line and `modeNotice`, and **Set up provider** for
-    the key/provider rows. Checks not required by the selected mode are marked optional.
+    and **Copy**, a mode warning line and `modeNotice`, and **Set up provider** for the
+    key/provider rows. Checks not used by the selected mode are marked **not used**, never
+    “optional” against a hidden mode.
   - **Networks** — devnet local, testnet gated, mainnet refused.
   - **Primitive graph** — 16 primitives, 5 cross-app edges and owner counts.
   - **Design composer** — build a `rhobuilder.design/v1` draft, validate it in memory, then
     save it as `design.json` for continuity. Blank project: `designs/<slug>.json`; existing
-    project: its root, with overwrite confirmation.
+    project: its root, with overwrite confirmation. A saved design offers **Plan scaffold
+    (no writes)** against that saved path, so the design→scaffold loop no longer needs a
+    terminal round-trip.
   - **Examples** — bookable-service, payments-ledger, duplicate-escrow. “Plan scaffold
     (no writes)” returns the file count; applying is a separate, explicitly confirmed chat
     action.
@@ -66,8 +70,18 @@ not as the normal start path.
 - **Docs** button in the Dashboard, Studio and Rhobuilder settings headers. It opens the
   mdBook manual at `/docs` in a new tab. The route is behind the same browser token; if
   the book is not built, the page says `make docs`.
+- **Sidebar status and shortcuts** (additive DSH seats; stock chrome is not replaced):
+  - a footer button above Settings shows the readiness dot and label (`Ready`,
+    `Setup required`, `Checks failed`, `Unknown`); its tooltip adds the effective work
+    mode and network summary, and clicking it opens the Rhobuilder dashboard;
+  - the top four-dot More menu gains rows for **Rhobuilder readiness**, **Session
+    controls** (with the mode suffix), **Networks** and **Docs & shortcuts**;
+  - in the wide sidebar a compact work-mode chip sits above the New Session button; the
+    collapsed rail is unchanged.
+  These surfaces share one cached readiness/catalog/summary fetch. Loading and errors show
+  `Checking...`/`Unknown`, never `Ready`. See [Sidebar shortcuts](#sidebar-shortcuts).
 - Plain labels: `Ready`, `Setup required`, `Not running`, `Draft`, `Scaffold`, `Owed`,
-  `Not run`, `Gated`, `Refused`, `Not checked`, `Available`, `Locked`, `Optional`.
+  `Not run`, `Gated`, `Refused`, `Not checked`, `Warnings`, `Selectable`, `not used`.
 
 ## Providers
 
@@ -78,7 +92,7 @@ the studio selects the provider's declared default model.
 
 The same dialog is always available from **Studio → Providers**, the readiness card and
 **Settings → Rhobuilder settings**. This is the route to replace an expired key or switch
-providers after first run; stock **Settings → Models** remains a fallback. The dialog shows
+providers after first run. The dialog shows
 **Key stored** or **No key**, never the key or a masked preview.
 
 `Request quota exhausted` is a provider-account limit, not a rhobuilder limit. The studio
@@ -100,6 +114,32 @@ feedback form is DSH's. `Open configuration file` edits DSH's settings document
 (model/provider configuration); it is not the rhobuilder key store and cannot be moved
 without forking DSH. Use **Studio → Providers** for the rhobuilder key. Rhobuilder docs and
 the issue tracker are linked from **Settings → Rhobuilder settings**.
+
+Rhobuilder adds its own rows and buttons to supported DSH sidebar seats. It does not
+replace DSH's collapsed-sidebar expand badge or the account-notification area above the
+bottom-left More; both are single-occupant seats, and claiming them would hide DSH's
+update/connection state and account notices.
+
+## Sidebar shortcuts
+
+The sidebar keeps rhobuilder state visible outside the two main panels:
+
+| Surface | Shows | Click |
+|---|---|---|
+| Footer button (above Settings) | Readiness dot and label; tooltip adds work mode and networks | Opens **Rhobuilder** readiness |
+| More menu → Rhobuilder readiness | `Ready` / `Setup required` / `Checks failed` / `Unknown` | Opens **Rhobuilder** |
+| More menu → Session controls | Effective work mode, including `<mode> · warnings` | Opens **Studio** |
+| More menu → Networks | `devnet local · testnet gated` | Opens **Rhobuilder** |
+| More menu → Docs & shortcuts | — | Opens this page in a new tab |
+| New Session chip (wide sidebar) | Effective work mode or `<mode> · warnings` | Opens **Studio** |
+
+The footer button is a 36×36 dot in the collapsed rail. The New Session chip is omitted
+there, so the 38px New Session row is unchanged. All surfaces use the DSH theme tokens and
+follow the light/dark switch.
+
+The status is a hint, not a substitute for the dashboard. It refreshes when the footer or
+readiness row is used; the Dashboard's **Re-check** does not push a new value into the
+sidebar until the next sidebar refresh.
 
 ## Save containment
 

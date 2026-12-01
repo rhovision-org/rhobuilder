@@ -27,20 +27,20 @@ from **Studio → Providers** or **Settings → Rhobuilder settings**.
 
 ## 3. Choose a mode
 
-Open **Studio** from the left sidebar. The **Mode** card has three choices:
+Open **Studio** from the left sidebar. **Choose how you work** has three selectable cards:
 
 | Mode | Best for | What it labels |
 |---|---|---|
 | **Vibe coding** | A front-end or prototype demo | Every code file carries the `DEMO CODE` banner; the project cannot deploy. |
-| **Rholo SysDev** | Formal verification and design review | No demo banner; Lean/lake, Docker and a healthy devnet are required. |
-| **End-to-end** | The full build and test flow | Team roster, core skills, formal and devnet checks. |
+| **Rholo SysDev** | Formal verification and design review | No demo banner; Lean/lake, Docker and a healthy devnet are preferred, and missing tools make those checks `not_run`. |
+| **End-to-end** | The full build and test flow | Team roster, core skills, formal and devnet checks; it can bring the local devnet up mid-session. |
 
-A mode sets the default agent family and skills. A mode change after the first turn starts
-a continuity session through **Rebranch**. The studio remembers the last mode for the
-workspace; if its prerequisites disappear, it visibly falls back to Vibe.
+All three cards are always selectable. A mode sets the default agent family and skill pack;
+family and skills live under **Advanced**. A mode change after the first turn starts a
+continuity session through **Rebranch**. The studio remembers the last mode for the
+workspace and shows the same mode, with warnings, in the sidebar, Studio and readiness.
 
-See [Modes](modes.md) for the exact prerequisites, unlock commands and the SysDev design
-checklist.
+See [Modes](modes.md) for the bring-up commands and the SysDev design checklist.
 
 ## 4. Ask for the app
 

@@ -3289,7 +3289,15 @@ async fn chain_probe(json: bool, registry: &Path, network: &str) -> ExitCode {
 fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
     match kind {
         "Usage" | "OutsideWorkspace" => ("usage", Some("Check the command arguments and try again.")),
-        "IdentityMismatch" | "NetworkGated" | "ProfileError" | "NoEndpoint" => (
+        "ProfileError" => (
+            "profile_error",
+            Some("The network profile could not be read. Fix registry/networks and retry."),
+        ),
+        "NoEndpoint" => (
+            "no_endpoint",
+            Some("The network profile has no endpoint to probe. Add its endpoint before planning."),
+        ),
+        "IdentityMismatch" | "NetworkGated" => (
             "identity_mismatch",
             Some("The node is not the network this plan or profile expects. Re-probe before planning."),
         ),

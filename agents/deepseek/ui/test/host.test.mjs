@@ -304,7 +304,7 @@ test('studio catalog exposes public modes without instruction text', async () =>
   assert.equal(value.lastMode, '')
 })
 
-test('end-to-end without prerequisites visibly downgrades to Vibe and remembers the request', async () => {
+test('end-to-end stays selectable with warnings and remembers the request', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
   const { routes } = harness({
     admit: () => ({}),
@@ -334,9 +334,10 @@ test('end-to-end without prerequisites visibly downgrades to Vibe and remembers 
   })
   assert.equal(res.status, 200)
   const value = JSON.parse(res.body)
-  assert.equal(value.mode, 'vibe')
+  assert.equal(value.mode, 'end-to-end')
   assert.equal(value.requestedMode, 'end-to-end')
-  assert.equal(value.downgraded, true)
+  assert.equal(value.downgraded, false)
+  assert.equal(value.degraded, true)
   assert.deepEqual(value.missing, ['docker'])
   assert.equal(value.family, 'pair')
   const prefs = JSON.parse(
@@ -346,7 +347,7 @@ test('end-to-end without prerequisites visibly downgrades to Vibe and remembers 
   assert.ok(existsSync(join(workspace, '.dsh', 'skills', 'rhobuilder-mode', 'SKILL.md')))
 })
 
-test('SysDev is refused with its missing tools and writes nothing', async () => {
+test('SysDev starts with warnings instead of being refused', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
   const { routes } = harness({
     admit: () => ({}),
@@ -370,12 +371,51 @@ test('SysDev is refused with its missing tools and writes nothing', async () => 
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token: 't2', mode: 'sysdev', family: 'pair', skills: ['rhobuilder-rholang'] }),
   })
-  assert.equal(res.status, 409)
+  assert.equal(res.status, 200)
   const value = JSON.parse(res.body)
-  assert.equal(value.ok, false)
+  assert.equal(value.ok, true)
+  assert.equal(value.mode, 'sysdev')
+  assert.equal(value.degraded, true)
   assert.deepEqual(value.missing, ['lean', 'lake'])
+  const prefs = JSON.parse(
+    readFileSync(join(workspace, '.dsh', 'studio', 'preferences.json'), 'utf8'),
+  )
+  assert.equal(prefs.lastMode, 'sysdev')
+  assert.ok(existsSync(join(workspace, '.dsh', 'studio', 'sessions', 't2')))
+})
+
+test('unknown work modes are rejected before any session write', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+  const { routes } = harness({
+    admit: () => ({}),
+    workspace,
+    modes: modeConfig(),
+    readiness: { modes: { vibe: { available: true } } },
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+    skillProfiles: { core: ['rhobuilder-rholang'] },
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: 't3', mode: 'not-a-mode', family: 'pair' }),
+  })
+  assert.equal(res.status, 400)
   assert.equal(existsSync(join(workspace, '.dsh', 'studio', 'preferences.json')), false)
-  assert.equal(existsSync(join(workspace, '.dsh', 'studio', 'sessions', 't2')), false)
+})
+
+test('the devnet action refuses a request without explicit confirmation', async () => {
+  const { routes } = harness({ admit: () => ({}) })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/devnet', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'up' }),
+  })
+  assert.equal(res.status, 400)
+  const value = JSON.parse(res.body)
+  assert.match(value.error, /confirm/)
 })
 
 test('studio status reports capability probes', async () => {
@@ -742,3 +782,22 @@ test('a refused design is never written', async () => {
   assert.equal(existsSync(join(workspace, 'designs', 'duplicate-escrow.json')), false)
 })
 
+
+test('scaffold-plan accepts a contained saved design and refuses escapes', async () => {
+  const { api, workspace } = designApi()
+  mkdirSync(join(workspace, 'designs'), { recursive: true })
+  writeFileSync(join(workspace, 'designs', 'my-app.json'), JSON.stringify(BOOKING), 'utf8')
+  const accepted = await call(
+    api,
+    '/rhobuilder/api/scaffold-plan?designPath=designs/my-app.json&template=full',
+  )
+  assert.equal(accepted.status, 200)
+  const value = JSON.parse(accepted.body)
+  assert.equal(value.writes, false)
+  assert.equal(value.design, 'designs/my-app.json')
+  const escaped = await call(
+    api,
+    '/rhobuilder/api/scaffold-plan?designPath=../escape.json&template=full',
+  )
+  assert.equal(escaped.status, 400)
+})

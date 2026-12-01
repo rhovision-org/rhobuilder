@@ -49,8 +49,10 @@ The main risks are:
 - **Mainnet** is unavailable and every deploy path refuses it before HTTP.
 - **Testnet** needs explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding `network`, `networkId`, `genesis` and the plan digest.
-- **Devnet** onboarding is CLI-only and explicit (`devnet.py onboard --execute`); the tool
-  never creates, resets or removes the container or volume.
+- **Devnet** onboarding is CLI-only and explicit (`devnet.py onboard --execute`). `devnet.py
+  up --execute --consent local-devnet` may recreate a broken devnet from RNodeRust; it
+  removes stopped containers, preserves volumes, and never deploys, signs or funds.
+  `--fresh` (which discards volumes) is never automatic.
 - The executor adopts a resolvable root and never deploys a second copy of a primitive. A
   partial install stops; the write-ahead op cache is preserved.
 

@@ -72,7 +72,11 @@ class DevnetTests(unittest.TestCase):
         def run(args, **kwargs):
             return completed(args, 0, "exited|rnode:local||40403->40403 \n")
 
-        with mock.patch("shutil.which", return_value="/usr/bin/docker"):
+        with mock.patch("shutil.which", return_value="/usr/bin/docker"), mock.patch.object(
+            devnet,
+            "genesis_status",
+            return_value={"exists": True, "empty": False, "readonly": True, "source": "/tmp/g"},
+        ):
             value = devnet.status(
                 "devnet-bootstrap",
                 probe=lambda node: {"healthy": False, "reachable": True, "degraded": "throttled"},
@@ -80,7 +84,12 @@ class DevnetTests(unittest.TestCase):
             )
         self.assertFalse(value["healthy"])
         self.assertTrue(value["canStart"])
-        self.assertIn("devnet.py start", value["nextCommand"])
+        self.assertFalse(value["needsBootstrap"])
+        # The hint must remain runnable: globals come before the subcommand.
+        self.assertEqual(
+            value["nextCommand"],
+            "python3 tools/devnet.py --container devnet-bootstrap start",
+        )
 
     def test_start_refuses_a_missing_container(self) -> None:
         def run(args, **kwargs):
@@ -102,7 +111,11 @@ class DevnetTests(unittest.TestCase):
             calls.append(args)
             return completed(args, 0, "running|rnode:local|healthy|40403->40403 \n")
 
-        with mock.patch("shutil.which", return_value="/usr/bin/docker"):
+        with mock.patch("shutil.which", return_value="/usr/bin/docker"), mock.patch.object(
+            devnet,
+            "genesis_status",
+            return_value={"exists": True, "empty": False, "readonly": True, "source": "/tmp/g"},
+        ):
             value = devnet.start(
                 "devnet-bootstrap",
                 probe=lambda node: {"healthy": True, "reachable": True, "degraded": "normal"},
@@ -171,6 +184,71 @@ class DevnetTests(unittest.TestCase):
             return_value={"schema": "rhobuilder.devnet-status/v1", "ok": True, "healthy": True},
         ):
             self.assertEqual(devnet.main(["status", "--json"]), 0)
+
+    def test_up_is_a_dry_run_without_execute(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            script = root / "tools" / "devnet.sh"
+            script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            def run(args, **kwargs):
+                return completed(args, 1, stderr="no such container")
+
+            with mock.patch("shutil.which", return_value="/usr/bin/docker"):
+                value = devnet.up(checkout=str(root), execute=False, run=run)
+        self.assertTrue(value["dryRun"])
+        self.assertTrue(value["ok"])
+        self.assertEqual(len(value["commands"]), 2)
+        self.assertTrue(value["commands"][0][0].endswith("devnet.sh"))
+        self.assertNotIn("-v", value["commands"][0])
+        self.assertNotIn("--fresh", value["commands"][1])
+
+    def test_up_requires_explicit_consent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            (root / "tools" / "devnet.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            def run(args, **kwargs):
+                return completed(args, 1, stderr="no such container")
+
+            with mock.patch("shutil.which", return_value="/usr/bin/docker"):
+                value = devnet.up(checkout=str(root), execute=True, run=run)
+        self.assertFalse(value["ok"])
+        self.assertIn("--consent local-devnet", value["error"])
+
+    def test_up_recreates_a_broken_devnet_without_removing_volumes(self) -> None:
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args)
+            if str(args[0]).endswith("devnet.sh"):
+                return completed(args, 0, "")
+            return completed(args, 1, stderr="no such container")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            (root / "tools" / "devnet.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with mock.patch("shutil.which", return_value="/usr/bin/docker"), mock.patch.object(
+                devnet,
+                "wait_for_health",
+                return_value={"healthy": True, "reachable": True, "degraded": "normal"},
+            ):
+                value = devnet.up(
+                    checkout=str(root),
+                    execute=True,
+                    consent="local-devnet",
+                    run=run,
+                    probe=lambda node: {"healthy": False, "reachable": False},
+                )
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["state"], "up")
+        scripts = [args[1] for args in calls if str(args[0]).endswith("devnet.sh")]
+        self.assertEqual(scripts, ["down", "up"])
+        self.assertFalse(any("-v" in args for args in calls))
+        self.assertFalse(any("--fresh" in args for args in calls))
 
 
 if __name__ == "__main__":

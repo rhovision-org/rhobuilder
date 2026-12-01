@@ -164,37 +164,27 @@ function resolveWorkMode(config, requested, modes) {
       hint: '',
     }
   }
-  if (meta.available !== false) {
-    return {
-      ok: true,
-      mode: slug,
-      requestedMode: slug,
-      downgraded: false,
-      missing: [],
-      hint: '',
-      meta,
-    }
-  }
-  if (slug === 'end-to-end' && known.vibe?.available !== false) {
-    return {
-      ok: true,
-      mode: 'vibe',
-      requestedMode: slug,
-      downgraded: true,
-      missing: Array.isArray(meta.missing) ? meta.missing : [],
-      hint: String(meta.hint || ''),
-      modeNotice: `End-to-end is unavailable; this session starts as Vibe. Generated code will carry the DEMO CODE banner.`,
-      meta: known.vibe,
-    }
-  }
+  // Every configured mode is selectable. Missing runtime tools are warnings that make
+  // dependent checks report not_run; they never block or silently change the mode.
+  const warnings = Array.isArray(meta.warnings) ? meta.warnings : []
+  const missing = Array.isArray(meta.missing) ? meta.missing : []
   return {
-    ok: false,
-    code: 409,
-    error: `${meta.label || slug} is locked`,
+    ok: true,
+    mode: slug,
     requestedMode: slug,
-    missing: Array.isArray(meta.missing) ? meta.missing : [],
+    downgraded: false,
+    selectable: true,
+    degraded:
+      meta.degraded === true || meta.ready === false || warnings.length > 0 || missing.length > 0,
+    warnings,
+    missing,
     hint: String(meta.hint || ''),
-    modeNotice: `${meta.label || slug} is locked: missing ${(meta.missing || []).join(', ')}.`,
+    modeNotice:
+      meta.modeNotice ||
+      (missing.length > 0
+        ? `${meta.label || slug} selected with warnings: ${missing.join(', ')}.`
+        : ''),
+    meta,
   }
 }
 
@@ -247,6 +237,7 @@ function studioCatalog(ctx, config) {
     providers: Array.isArray(config?.providers) ? config.providers : [],
     skills: Array.isArray(config?.skills) ? config.skills : [],
     skillProfiles: config?.skillProfiles || {},
+    skillPacks: config?.skillProfiles || {},
     families: config?.families || {},
     modes: publicModes(config),
     defaults: config?.defaults || {},
@@ -942,6 +933,7 @@ async function apiHandler(req, res, ctx, config) {
     '/studio/preset',
     '/studio/skills',
     '/studio/bind',
+    '/studio/devnet',
   ])
   if (path === '/studio/preset' && method === 'DELETE') {
     const token = target.searchParams.get('token') || ''
@@ -1068,6 +1060,48 @@ async function apiHandler(req, res, ctx, config) {
       sendJson(res, 200, studioStatus(ctx, config))
       return
     }
+    if (path === '/studio/devnet') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      if (body.action !== 'up' || body.confirm !== true) {
+        sendJson(res, 400, {
+          ok: false,
+          error: "the devnet action requires {action: 'up', confirm: true}",
+        })
+        return
+      }
+      if (body.token !== undefined && !STUDIO_TOKEN.test(String(body.token))) {
+        sendJson(res, 400, { ok: false, error: 'invalid studio token' })
+        return
+      }
+      const python = process.env.RHOBUILDER_PYTHON || 'python3'
+      const script = join(ROOT, 'tools', 'devnet.py')
+      let envelope
+      try {
+        const { stdout } = await execFileAsync(
+          python,
+          [script, 'up', '--json', '--execute', '--consent', 'local-devnet'],
+          { cwd: ROOT, timeout: 300_000, maxBuffer: 2_000_000, env: process.env },
+        )
+        envelope = JSON.parse(stdout)
+      } catch (error) {
+        const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : ''
+        try {
+          envelope = stdout.startsWith('{') ? JSON.parse(stdout) : null
+        } catch {
+          envelope = null
+        }
+        if (!envelope) {
+          sendJson(res, 500, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+          return
+        }
+      }
+      sendJson(res, 200, envelope)
+      return
+    }
     if (path === '/studio/preset') {
       const body = await readJsonBody(req, res, sendJson)
       if (!body) return
@@ -1104,14 +1138,10 @@ async function apiHandler(req, res, ctx, config) {
       const floor = Array.isArray(config?.skillProfiles?.[profile])
         ? config.skillProfiles[profile]
         : []
-      let family = String(body.family || '') || String(modeMeta.family || 'solo')
-      let names = Array.isArray(body.skills) ? body.skills : []
-      if (decision.downgraded) {
-        family = String(modeMeta.family || 'solo')
-        names = [...floor]
-      } else if (names.length === 0) {
-        names = [...floor]
-      }
+      const requestedFamily = String(body.family || '')
+      const family = requestedFamily || String(modeMeta.family || 'solo')
+      const requestedSkills = Array.isArray(body.skills) ? body.skills : []
+      let names = requestedSkills.length > 0 ? requestedSkills : [...floor]
       names = [...new Set([...floor, ...names])]
       if (sessionPresets.has(token)) await cleanupSessionPreset(token)
       let materialized
@@ -1159,21 +1189,30 @@ async function apiHandler(req, res, ctx, config) {
         family,
         mode,
         requestedMode: decision.requestedMode || mode,
-        downgraded: decision.downgraded === true,
+        downgraded: false,
+        selectable: decision.selectable !== false,
+        degraded: decision.degraded === true,
+        warnings: decision.warnings || [],
+        missing: decision.missing || [],
         modeText,
         requiredSkills: floor,
         skillRoot: materialized.root,
         skills: materialized.skills,
       })
-      writePreferences(config, decision.requestedMode || mode)
+      writePreferences(config, mode)
       sendJson(res, 200, {
         schema: 'rhobuilder.studio-preset/v1',
         ok: true,
         token,
         mode,
         requestedMode: decision.requestedMode || mode,
-        downgraded: decision.downgraded === true,
+        downgraded: false,
+        selectable: decision.selectable !== false,
+        degraded: decision.degraded === true,
+        warnings: decision.warnings || [],
         family,
+        familySource: requestedFamily ? 'explicit' : 'mode',
+        profileSource: requestedSkills.length > 0 ? 'explicit' : 'mode',
         agentPreset: registered.agentPreset,
         fallback: registered.fallback,
         skillRoot: relative(studioBase(config), materialized.root).split(sep).join('/'),
@@ -1277,18 +1316,43 @@ async function apiHandler(req, res, ctx, config) {
       return
     }
     if (path === '/scaffold-plan') {
-      const design = target.searchParams.get('design') || ''
+      const fixture = target.searchParams.get('design') || ''
+      const saved = target.searchParams.get('designPath') || ''
       const template = target.searchParams.get('template') || 'headless'
       const demo = target.searchParams.get('demo') === '1'
-      if (!/^[a-z0-9-]+\.json$/.test(design) || !['full', 'headless'].includes(template)) {
-        sendJson(res, 400, { ok: false, error: 'design must be a fixture name and template full|headless' })
+      const workspace = workspaceRoot(config)
+      let design = fixture
+      let designFile
+      if (saved) {
+        const candidate = resolve(workspace, saved)
+        if (
+          !saved.endsWith('.json') ||
+          isAbsolute(saved) ||
+          saved.split(/[\\/]/).includes('..') ||
+          !within(workspace, candidate) ||
+          !existsSync(candidate)
+        ) {
+          sendJson(res, 400, { ok: false, error: 'designPath must be a contained saved design' })
+          return
+        }
+        design = saved
+        designFile = candidate
+      } else {
+        if (!/^[a-z0-9-]+\.json$/.test(fixture)) {
+          sendJson(res, 400, { ok: false, error: 'design must be a fixture name or designPath' })
+          return
+        }
+        designFile = join(ROOT, 'fixtures', 'designs', fixture)
+      }
+      if (!['full', 'headless'].includes(template)) {
+        sendJson(res, 400, { ok: false, error: 'template must be full|headless' })
         return
       }
       const plan = await runBridge(
         'scaffold',
         {
           target: join(ROOT, '.rhobuilder-plan-preview'),
-          design: join(ROOT, 'fixtures', 'designs', design),
+          design: designFile,
           template,
           demo,
           confirm: false,

@@ -16,6 +16,8 @@ const OK = 'var(--dsw-alias-state-success-primary, #0f766e)'
 const MUTED = 'var(--dsw-alias-label-secondary, #5b6472)'
 const BORDER = 'var(--dsw-alias-border-l1, #d8d5cc)'
 const SOFT = 'var(--dsw-alias-bg-layer-1, #ffffff)'
+const HOVER_BG = 'var(--dsw-alias-interactive-bg-hover, rgba(15,23,42,0.06))'
+const DOCS_SHORTCUTS_URL = '/docs/ui.html#sidebar-shortcuts'
 
 const CARD = {
   border: `1px solid ${BORDER}`,
@@ -425,6 +427,7 @@ function DesignComposer() {
   const [form, setForm] = React.useState(initial)
   const [report, setReport] = React.useState(null)
   const [save, setSave] = React.useState({ state: 'idle' })
+  const [plan, setPlan] = React.useState({ state: 'idle' })
   const update = (key, value) => {
     setForm({ ...form, [key]: value })
     setReport(null)
@@ -476,6 +479,22 @@ function DesignComposer() {
         setSave({ state: 'saved', path: value.path })
       })
       .catch((error) => setSave({ state: 'error', message: String(error?.message ?? error) }))
+  }
+  const planScaffold = () => {
+    if (save.state !== 'saved' || !save.path) return
+    setPlan({ state: 'loading' })
+    fetch(
+      `/rhobuilder/api/scaffold-plan?designPath=${encodeURIComponent(save.path)}&template=full`,
+      { credentials: 'same-origin' },
+    )
+      .then((response) => response.json().then((value) => ({ response, value })))
+      .then(({ response, value }) => {
+        if (!response.ok || value?.ok === false) {
+          throw new Error(value?.error ?? `HTTP ${response.status}`)
+        }
+        setPlan({ state: 'ready', value })
+      })
+      .catch((error) => setPlan({ state: 'error', message: String(error?.message ?? error) }))
   }
   const view = report ? designReportView(report) : null
   return h(
@@ -592,10 +611,27 @@ function DesignComposer() {
     save.state === 'saving' && h('p', { style: MUTED_TEXT }, 'Saving…'),
     save.state === 'saved' &&
       h(
-        'p',
-        { style: { ...MUTED_TEXT, marginTop: 8 } },
-        `Saved to ${save.path}. `,
-        h('button', { type: 'button', style: BUTTON, onClick: () => copyText(save.path) }, 'Copy path'),
+        'div',
+        { style: { marginTop: 8 } },
+        h(
+          'p',
+          { style: MUTED_TEXT },
+          `Saved to ${save.path}. `,
+          h('button', { type: 'button', style: BUTTON, onClick: () => copyText(save.path) }, 'Copy path'),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', { type: 'button', style: BUTTON, onClick: planScaffold }, 'Plan scaffold (no writes)'),
+          plan.state === 'loading' && h('span', { style: MUTED_TEXT }, 'Planning…'),
+        ),
+        plan.state === 'ready' &&
+          h(
+            'p',
+            { style: MUTED_TEXT },
+            `Plan: ${plan.value.count ?? 0} file(s), no writes. ${plan.value.note || ''}`,
+          ),
+        plan.state === 'error' && h('p', { style: { color: ERROR } }, `Scaffold plan failed: ${plan.message}`),
       ),
     save.state === 'exists' &&
       h(
@@ -612,12 +648,23 @@ function DesignComposer() {
   )
 }
 
-function Readiness({ readiness }) {
+function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
   const checks = Array.isArray(readiness.value?.checks) ? readiness.value.checks : []
   const setup = Array.isArray(readiness.value?.setupRequired) ? readiness.value.setupRequired : []
   const modes = readiness.value?.modes || {}
-  const selectedMode = readiness.value?.selectedMode || ''
+  const selectedMode = selectedModeProp || readiness.value?.selectedMode || ''
   const modeNotice = readiness.value?.modeNotice || ''
+  const selectedState = selectedMode ? modes[selectedMode] || {} : {}
+  const modeDegraded =
+    selectedState.degraded === true ||
+    selectedState.ready === false ||
+    (Array.isArray(selectedState.missing) && selectedState.missing.length > 0)
+  const asideTone = modeDegraded ? 'warn' : readiness.value?.ok ? 'ok' : 'warn'
+  const asideLabel = modeDegraded
+    ? 'Ready with warnings'
+    : readiness.value?.ok
+      ? 'Ready'
+      : 'Setup required'
   const needsProvider = checks.some(
     (check) =>
       (check.name === 'api-key' || check.name === 'providers') && check.status !== 'ok',
@@ -628,7 +675,7 @@ function Readiness({ readiness }) {
       title: 'Readiness',
       subtitle:
         'Local readiness report. Each item names a check; use Show fix for the remedy. Missing setup is never hidden as a pass.',
-      aside: h(Badge, { tone: readiness.value?.ok ? 'ok' : 'warn' }, readiness.value?.ok ? 'Ready' : 'Setup required'),
+      aside: h(Badge, { tone: asideTone }, asideLabel),
     },
     h(
       'div',
@@ -639,7 +686,14 @@ function Readiness({ readiness }) {
           type: 'button',
           style: BUTTON,
           disabled: readiness.loading === true,
-          onClick: () => readiness.refresh?.(),
+          onClick: () => {
+            readiness.refresh?.()
+            try {
+              sidebarRefresh()
+            } catch {
+              // The sidebar store may be unavailable in a partial build.
+            }
+          },
         },
         readiness.loading ? 'Checking…' : 'Re-check',
       ),
@@ -664,9 +718,9 @@ function Readiness({ readiness }) {
           .map(
             ([slug, state]) =>
               `${state.label || slug} ${
-                state.available === false
-                  ? `locked (${(state.missing || []).join(', ')})`
-                  : 'available'
+                state.degraded === true || state.ready === false || (state.missing || []).length > 0
+                  ? `selectable; warnings: ${(state.missing || []).join(', ') || 'runtime'}`
+                  : 'ready'
               }`,
           )
           .join(' · '),
@@ -727,12 +781,12 @@ function Readiness({ readiness }) {
                   h(
                     Badge,
                     { tone: optional ? 'neutral' : statusTone(check.status) },
-                    optional ? 'optional' : check.status,
+                    optional ? 'not used' : check.status,
                   ),
                   h(
                     'span',
                     { style: MUTED_TEXT },
-                    `${check.detail}${optional ? ' · not required for this mode' : ''}`,
+                    `${check.detail}${optional ? ' · not used in this mode' : ''}`,
                   ),
                 ),
                 check.hint &&
@@ -762,10 +816,12 @@ function NetworkCard({ name, profile }) {
     Card,
     {
       title: name === 'devnet' ? 'Devnet' : name === 'testnet' ? 'Public testnet' : 'Mainnet',
-      aside: h(Badge, { tone }, deploy),
+      aside: h(Badge, { tone }, name === 'devnet' && status === 'local' ? 'local' : deploy),
     },
     h('p', { style: { margin: 0 } }, status === 'local' ? 'Local, disposable' : status),
-    profile?.networkId && h('p', { style: MUTED_TEXT }, `networkId: ${profile.networkId}`),
+    name !== 'devnet' &&
+      profile?.networkId &&
+      h('p', { style: MUTED_TEXT }, `networkId: ${profile.networkId}`),
     profile?.shardId && h('p', { style: MUTED_TEXT }, `shard: ${profile.shardId}`),
     profile?.observed?.height && h('p', { style: MUTED_TEXT }, `observed height: ${profile.observed.height}`),
     Object.keys(profile?.roots ?? {}).length > 0 &&
@@ -826,9 +882,9 @@ const KEY_REQUIRED_ERROR = 'Enter the provider API key:'
 const EMPTY_MODEL_STATE = { status: 'idle', routable: null, groups: [] }
 const CHECKING_REASON = 'Checking model providers…'
 const NO_KEY_REASON =
-  'No model provider is configured. Connect one in the setup dialog or Settings → Models.'
+  'No model provider is configured. Use Studio → Providers → Connect or replace key.'
 const PICK_MODEL_REASON = 'Choose a model to start.'
-const CATALOG_ERROR_REASON = 'The model catalog could not load. Open Settings → Models.'
+const CATALOG_ERROR_REASON = 'The model catalog could not load. Open Studio → Providers and connect or replace the key.'
 
 let STUDIO_PROVIDERS = []
 let preferredProvider
@@ -1453,6 +1509,15 @@ function Preflight() {
   )
 }
 
+function CommandBlock({ text }) {
+  return h(
+    'div',
+    { style: { display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
+    h('pre', { style: { ...CODE, flex: '1 1 320px' } }, text),
+    h('button', { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: () => copyText(text) }, 'Copy'),
+  )
+}
+
 function CliHandoff() {
   return h(
     Card,
@@ -1460,48 +1525,44 @@ function CliHandoff() {
       title: 'CLI handoff',
       subtitle: 'Signed, funded and live actions stay in the terminal. The UI never holds a key.',
     },
-    h('p', { style: { margin: '8px 0 0' } }, 'Start the existing local devnet and check it:'),
-    h(
-      'pre',
-      { style: CODE },
-      'python3 tools/devnet.py status --json\n' +
-        'python3 tools/devnet.py start --json\n' +
-        'python3 tools/devnet.py onboard --json   # dry run; --execute is the approved step',
-    ),
+    h('p', { style: { margin: '8px 0 0' } }, 'Inspect, repair and check the local devnet:'),
+    h(CommandBlock, {
+      text:
+        'python3 tools/devnet.py status --json\n' +
+        'python3 tools/devnet.py up --execute --consent local-devnet   # recreates a broken devnet; keeps volumes\n' +
+        'python3 tools/devnet.py wait --json',
+    }),
     h('p', { style: { margin: '10px 0 0' } }, 'Create and fund a devnet ops key:'),
-    h(
-      'pre',
-      { style: CODE },
-      'rhobuilder --json baseline keygen --network devnet --out .ops/devnet/keys.json\n' +
+    h(CommandBlock, {
+      text:
+        'rhobuilder --json baseline keygen --network devnet --out .ops/devnet/keys.json\n' +
         'rhobuilder --json baseline fund --network devnet --keys .ops/devnet/keys.json --execute',
-    ),
+    }),
     h('p', { style: { margin: '10px 0 0' } }, 'Plan, then execute an app deploy (devnet):'),
-    h(
-      'pre',
-      { style: CODE },
-      'rhobuilder --json deploy plan --project <dir> --network devnet\n' +
+    h(CommandBlock, {
+      text:
+        'rhobuilder --json deploy plan --project <dir> --network devnet\n' +
         'rhobuilder --json deploy execute --project <dir> --network devnet --execute --keys .ops/devnet/keys.json',
-    ),
+    }),
     h('p', { style: { margin: '10px 0 0' } }, 'Testnet execution is gated:'),
-    h(
-      'pre',
-      { style: CODE },
-      'rhobuilder --json baseline run --network testnet --dry-run\n' +
+    h(CommandBlock, {
+      text:
+        'rhobuilder --json baseline run --network testnet --dry-run\n' +
         '# execute needs --allow-live, a funded key, and the identity+plan --confirm token',
-    ),
+    }),
   )
 }
 
-function DocsButton() {
+function DocsButton({ href = '/docs', label = 'Docs' } = {}) {
   return h(
     'a',
     {
-      href: '/docs',
+      href,
       target: '_blank',
       rel: 'noopener noreferrer',
       style: { ...BUTTON, textDecoration: 'none', display: 'inline-block' },
     },
-    'Docs',
+    label,
   )
 }
 
@@ -1515,53 +1576,646 @@ function mergeModes(staticModes, liveModes) {
 
 function effectiveDefaultMode(preferred, modes) {
   const rows = modes || {}
-  const slug = preferred && rows[preferred] ? preferred : Object.keys(rows)[0] || ''
-  if (!slug) return ''
-  if (rows[slug]?.available !== false) return slug
-  if (rows.vibe?.available !== false) return 'vibe'
-  return slug
+  // Modes are always selectable; keep the requested mode even when it is degraded.
+  return preferred && rows[preferred] ? preferred : Object.keys(rows)[0] || ''
 }
 
-function ModePanel({ modes, mode, onChange, onRecheck }) {
-  const entries = Object.entries(modes || {})
+// ---------------------------------------------------------------------------------------
+// sidebar surfaces: shared status data, pure helpers and the three additive slot components
+
+const SIDEBAR_PATHS = {
+  readiness: '/rhobuilder/api/readiness',
+  catalog: '/rhobuilder/api/studio/catalog',
+  summary: '/rhobuilder/api/summary',
+}
+const SIDEBAR_LISTENERS = new Set()
+const EMPTY_SIDEBAR_SLICE = (value) => ({ value, loading: true, error: null })
+
+let sidebarSlices = {
+  readiness: EMPTY_SIDEBAR_SLICE({ checks: [], modes: {}, setupRequired: [] }),
+  catalog: EMPTY_SIDEBAR_SLICE({ providers: [], skills: [], modes: {}, defaults: {}, lastMode: '' }),
+  summary: EMPTY_SIDEBAR_SLICE({ networks: {} }),
+}
+let sidebarSnapshotCache = null
+let sidebarRefreshPromise = null
+let sidebarStarted = false
+
+function publishSidebar() {
+  sidebarSnapshotCache = null
+  for (const listener of SIDEBAR_LISTENERS) {
+    try {
+      listener()
+    } catch {
+      // A detached subscriber must not break the remaining listeners.
+    }
+  }
+}
+
+function sidebarSnapshot() {
+  if (sidebarSnapshotCache === null) {
+    sidebarSnapshotCache = {
+      readiness: { ...sidebarSlices.readiness, refresh: sidebarRefresh },
+      catalog: { ...sidebarSlices.catalog, refresh: sidebarRefresh },
+      summary: { ...sidebarSlices.summary, refresh: sidebarRefresh },
+    }
+  }
+  return sidebarSnapshotCache
+}
+
+function sidebarSubscribe(notify) {
+  SIDEBAR_LISTENERS.add(notify)
+  return () => SIDEBAR_LISTENERS.delete(notify)
+}
+
+function sidebarRefresh() {
+  if (sidebarRefreshPromise !== null) return sidebarRefreshPromise
+  if (typeof fetch !== 'function') return Promise.resolve(sidebarSnapshot())
+  sidebarSlices = {
+    readiness: { ...sidebarSlices.readiness, loading: true, error: null },
+    catalog: { ...sidebarSlices.catalog, loading: true, error: null },
+    summary: { ...sidebarSlices.summary, loading: true, error: null },
+  }
+  publishSidebar()
+  sidebarRefreshPromise = Promise.all(
+    Object.entries(SIDEBAR_PATHS).map(([key, path]) =>
+      fetch(path, { credentials: 'same-origin' })
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}; open the harness with its token link`)
+          return response.json()
+        })
+        .then((value) => ({ key, value }))
+        .catch((exc) => ({ key, error: String(exc?.message ?? exc) })),
+    ),
+  ).then((results) => {
+    const next = { ...sidebarSlices }
+    for (const result of results) {
+      const previous = sidebarSlices[result.key]
+      next[result.key] = {
+        value: result.error ? previous.value : result.value,
+        loading: false,
+        error: result.error ?? null,
+      }
+    }
+    sidebarSlices = next
+    sidebarRefreshPromise = null
+    publishSidebar()
+    return sidebarSnapshot()
+  })
+  return sidebarRefreshPromise
+}
+
+function useSidebarData() {
+  React.useEffect(() => {
+    if (sidebarStarted) return
+    sidebarStarted = true
+    sidebarRefresh()
+  }, [])
+  return React.useSyncExternalStore(sidebarSubscribe, sidebarSnapshot)
+}
+
+function readinessStatus(readiness) {
+  if (readiness?.error) {
+    return {
+      state: 'error',
+      tone: 'neutral',
+      label: 'Unknown',
+      detail: `Readiness unavailable: ${readiness.error}`,
+    }
+  }
+  if (readiness?.loading) {
+    return { state: 'loading', tone: 'neutral', label: 'Checking...', detail: 'Readiness is loading.' }
+  }
+  const value = readiness?.value ?? {}
+  const setup = Array.isArray(value.setupRequired) ? value.setupRequired : []
+  const notice = value.modeNotice || ''
+  if (value.ok === true) {
+    return { state: 'ready', tone: 'ok', label: 'Ready', detail: 'Readiness checks pass.' }
+  }
+  if (value.status === 'mode_unavailable') {
+    return {
+      state: 'degraded',
+      tone: 'warn',
+      label: 'Warnings',
+      detail: notice || 'The selected work mode has runtime warnings.',
+    }
+  }
+  if (value.status === 'failed') {
+    return {
+      state: 'failed',
+      tone: 'fail',
+      label: 'Checks failed',
+      detail: notice || 'One or more readiness checks failed.',
+    }
+  }
+  if (setup.length > 0 || value.status === 'setup_required' || value.status === 'setup') {
+    return {
+      state: 'setup',
+      tone: 'warn',
+      label: 'Setup required',
+      detail: setup.length > 0 ? `Missing setup: ${setup.join(', ')}.` : notice || 'Some setup checks are not satisfied.',
+    }
+  }
+  if (value.status === 'not_run' || !Array.isArray(value.checks) || value.checks.length === 0) {
+    return { state: 'unknown', tone: 'neutral', label: 'Not checked', detail: 'Readiness has not been checked yet.' }
+  }
+  return {
+    state: 'setup',
+    tone: 'warn',
+    label: 'Setup required',
+    detail: notice || 'Some readiness checks are not resolved.',
+  }
+}
+
+function workModeStatus(catalog, readiness) {
+  const unknown = (detail) => ({
+    state: 'error',
+    tone: 'neutral',
+    slug: '',
+    label: 'Unknown',
+    selectable: true,
+    degraded: false,
+    missing: [],
+    warnings: [],
+    detail,
+  })
+  if (catalog?.error) return unknown(`Work mode unavailable: ${catalog.error}`)
+  if (readiness?.error) return unknown(`Work mode availability unavailable: ${readiness.error}`)
+  if (catalog?.loading || readiness?.loading) {
+    return {
+      state: 'loading',
+      tone: 'neutral',
+      slug: '',
+      label: 'Checking...',
+      selectable: true,
+      degraded: false,
+      missing: [],
+      warnings: [],
+      detail: 'Work mode is loading.',
+    }
+  }
+  const modes = mergeModes(catalog?.value?.modes, readiness?.value?.modes)
+  const requested =
+    catalog?.value?.lastMode || catalog?.value?.defaults?.mode || readiness?.value?.selectedMode || ''
+  // A mode is selectable even when its runtime is degraded. Use the requested mode as
+  // the single source of truth; only fall back when the requested slug is unknown.
+  const slug = requested && modes[requested] ? requested : effectiveDefaultMode(requested, modes)
+  if (!slug) {
+    return {
+      state: 'unknown',
+      tone: 'neutral',
+      slug: '',
+      label: 'Unknown',
+      selectable: true,
+      degraded: false,
+      missing: [],
+      warnings: [],
+      detail: 'No work mode metadata is available.',
+    }
+  }
+  const meta = modes[slug] || {}
+  const label = meta.label || slug
+  const missing = Array.isArray(meta.missing) ? meta.missing : []
+  const warnings = Array.isArray(meta.warnings) ? meta.warnings : []
+  const notice = readiness?.value?.modeNotice || meta.notice || ''
+  const degraded = meta.degraded === true || meta.ready === false || warnings.length > 0 || missing.length > 0
+  if (degraded) {
+    return {
+      state: 'degraded',
+      tone: 'warn',
+      slug,
+      label,
+      selectable: true,
+      degraded: true,
+      missing,
+      warnings,
+      detail:
+        [notice, missing.length > 0 ? `Warnings: ${missing.join(', ')}; dependent checks will report not_run.` : '', meta.hint || '']
+          .filter(Boolean)
+          .join(' ') || `${label} is selectable with warnings.`,
+    }
+  }
+  return {
+    state: 'available',
+    tone: 'ok',
+    slug,
+    label,
+    selectable: true,
+    degraded: false,
+    missing: [],
+    warnings: [],
+    detail: notice || `${label} is ready.`,
+  }
+}
+
+function networkStatus(summary) {
+  if (summary?.error) {
+    return { state: 'error', tone: 'neutral', short: 'Unknown', detail: `Networks unavailable: ${summary.error}` }
+  }
+  if (summary?.loading) {
+    return { state: 'loading', tone: 'neutral', short: 'Checking...', detail: 'Network status is loading.' }
+  }
+  const networks = summary?.value?.networks || {}
+  const names = ['devnet', 'testnet', 'mainnet']
+  const label = (name, profile) => {
+    if (!profile) return 'unknown'
+    return name === 'devnet'
+      ? profile.status || profile.deploy || 'unknown'
+      : profile.deploy || profile.status || 'unknown'
+  }
+  const detail = names
+    .map((name) => `${name}: ${label(name, networks[name])}`)
+    .join(' · ')
+  const short = names
+    .slice(0, 2)
+    .map((name) => `${name} ${label(name, networks[name])}`)
+    .join(' · ')
+  return { state: 'ok', tone: 'neutral', short, detail }
+}
+
+function sidebarMenuRows({ readiness, catalog, summary }) {
+  const read = readinessStatus(readiness)
+  const mode = workModeStatus(catalog, readiness)
+  const network = networkStatus(summary)
+  return [
+    {
+      key: 'readiness',
+      label: 'Rhobuilder readiness',
+      suffix: read.label,
+      tone: read.tone,
+      title: `${read.label}. ${read.detail}`,
+      target: 'rhobuilder',
+    },
+    {
+      key: 'session',
+      label: 'Session controls',
+      suffix: mode.label,
+      tone: mode.tone,
+      title: `Work mode: ${mode.label}. ${mode.detail}`,
+      target: 'rhobuilder-studio',
+    },
+    {
+      key: 'networks',
+      label: 'Networks',
+      suffix: network.short,
+      tone: network.tone,
+      title: network.detail,
+      target: 'rhobuilder',
+    },
+    {
+      key: 'docs',
+      label: 'Docs & shortcuts',
+      suffix: 'New tab',
+      tone: 'neutral',
+      title: 'Open the rhobuilder manual and sidebar shortcuts.',
+      href: DOCS_SHORTCUTS_URL,
+    },
+  ]
+}
+
+function sidebarFooterAria({ readiness, catalog, summary }) {
+  const read = readinessStatus(readiness)
+  const mode = workModeStatus(catalog, readiness)
+  const network = networkStatus(summary)
+  const detail = [read.detail, mode.detail, network.detail].filter(Boolean).join(' ')
+  return `Readiness: ${read.label} · Mode: ${mode.label} · Networks: ${network.short}.${detail ? ` ${detail}` : ''}`
+}
+
+function sidebarDotColour(tone) {
+  return { ok: OK, warn: WARN, fail: ERROR, neutral: MUTED }[tone] || MUTED
+}
+
+function hoverBackground(enter, event) {
+  if (event?.currentTarget?.style) {
+    event.currentTarget.style.background = enter ? HOVER_BG : 'transparent'
+  }
+}
+
+const SIDEBAR_ROW = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: '7px 8px',
+  border: 'none',
+  borderRadius: 8,
+  background: 'transparent',
+  color: INK,
+  cursor: 'pointer',
+  font: '13px/1.35 system-ui, sans-serif',
+  textAlign: 'left',
+}
+
+const SIDEBAR_SUFFIX = (tone) => ({
+  marginLeft: 'auto',
+  flex: '0 0 auto',
+  color: sidebarDotColour(tone),
+  font: '12px/1.3 system-ui, sans-serif',
+  whiteSpace: 'nowrap',
+})
+
+function SidebarFooterAction(props) {
+  const data = useSidebarData()
+  const readiness = props.readiness || data.readiness
+  const catalog = props.catalog || data.catalog
+  const summary = props.summary || data.summary
+  const status = readinessStatus(readiness)
+  const mode = workModeStatus(catalog, readiness)
+  const tone = status.tone === 'ok' && mode.degraded ? 'warn' : status.tone
+  const label = status.label === 'Ready' && mode.degraded ? 'Ready with warnings' : status.label
+  const aria = sidebarFooterAria({ readiness, catalog, summary })
+  const open = () => {
+    try {
+      readiness?.refresh?.()
+    } catch {
+      // A refresh failure leaves the last status visible; navigation still proceeds.
+    }
+    try {
+      props.ctx?.layout?.selectPanel('rhobuilder')
+    } catch {
+      // The panel may be absent in a partial build.
+    }
+  }
+  const style = props.wide
+    ? {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        flex: '1 1 auto',
+        minWidth: 0,
+        width: '100%',
+        height: 42,
+        padding: '0 10px 0 8px',
+        border: 'none',
+        borderRadius: 12,
+        background: 'transparent',
+        color: INK,
+        cursor: 'pointer',
+        font: '12px/1.3 system-ui, sans-serif',
+        textAlign: 'left',
+      }
+    : {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flex: '0 0 auto',
+        width: 36,
+        height: 36,
+        padding: 0,
+        border: 'none',
+        borderRadius: '50%',
+        background: 'transparent',
+        cursor: 'pointer',
+      }
+  return h(
+    'button',
+    {
+      type: 'button',
+      'aria-label': aria,
+      title: aria,
+      onClick: open,
+      onMouseEnter: (event) => hoverBackground(true, event),
+      onMouseLeave: (event) => hoverBackground(false, event),
+      style,
+    },
+    h('span', {
+      'aria-hidden': 'true',
+      style: {
+        flex: '0 0 auto',
+        width: 8,
+        height: 8,
+        borderRadius: '50%',
+        background: sidebarDotColour(tone),
+      },
+    }),
+    props.wide &&
+      h(
+        'span',
+        {
+          style: {
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          },
+        },
+        label,
+      ),
+  )
+}
+
+function SidebarPanellistActions(props) {
+  const data = useSidebarData()
+  const readiness = props.readiness || data.readiness
+  const catalog = props.catalog || data.catalog
+  const summary = props.summary || data.summary
+  const rows = sidebarMenuRows({ readiness, catalog, summary })
+  const open = (target) => {
+    try {
+      props.onDismiss?.()
+    } catch {
+      // A missing dismissal callback is harmless in a partial shell.
+    }
+    if (typeof props.onOpen === 'function') {
+      try {
+        props.onOpen(target)
+        return
+      } catch {
+        // Fall through to the layout service.
+      }
+    }
+    try {
+      props.ctx?.layout?.selectPanel(target)
+    } catch {
+      // The panel may be absent in a partial build.
+    }
+  }
+  return rows.map((row) => {
+    const content = [
+      h('span', { key: 'label', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, row.label),
+      h('span', { key: 'suffix', style: SIDEBAR_SUFFIX(row.tone) }, row.suffix),
+    ]
+    if (row.href) {
+      return h(
+        'a',
+        {
+          key: row.key,
+          role: 'menuitem',
+          href: row.href,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title: row.title,
+          style: { ...SIDEBAR_ROW, textDecoration: 'none' },
+          onClick: () => props.onDismiss?.(),
+          onMouseEnter: (event) => hoverBackground(true, event),
+          onMouseLeave: (event) => hoverBackground(false, event),
+        },
+        content,
+      )
+    }
+    return h(
+      'button',
+      {
+        key: row.key,
+        type: 'button',
+        role: 'menuitem',
+        title: row.title,
+        style: SIDEBAR_ROW,
+        onClick: () => open(row.target),
+        onMouseEnter: (event) => hoverBackground(true, event),
+        onMouseLeave: (event) => hoverBackground(false, event),
+      },
+      content,
+    )
+  })
+}
+
+function SidebarSessionAction(props) {
+  const data = useSidebarData()
+  const readiness = props.readiness || data.readiness
+  const catalog = props.catalog || data.catalog
+  const mode = workModeStatus(catalog, readiness)
+  if (!props.wide) return props.children
+  const label =
+    mode.state === 'loading'
+      ? 'Work mode · checking...'
+      : mode.state === 'error' || mode.state === 'unknown'
+        ? 'Work mode · unknown'
+        : mode.degraded
+          ? `${mode.label} · warnings`
+          : `Work mode: ${mode.label}`
+  const chip = h(
+    'button',
+    {
+      type: 'button',
+      'aria-label': `Work mode: ${mode.label}. Open session controls.`,
+      title: `Work mode: ${mode.label}. ${mode.detail}`,
+      onClick: () => {
+        try {
+          props.ctx?.layout?.selectPanel('rhobuilder-studio')
+        } catch {
+          // The panel may be absent in a partial build.
+        }
+      },
+      style: {
+        alignSelf: 'flex-start',
+        maxWidth: '100%',
+        padding: '2px 8px',
+        border: `1px solid ${BORDER}`,
+        borderRadius: 999,
+        background: SOFT,
+        color: mode.tone === 'warn' ? WARN : MUTED,
+        cursor: 'pointer',
+        font: '11px/1.4 system-ui, sans-serif',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      },
+    },
+    label,
+  )
+  return h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 4, width: '100%', minWidth: 0 } },
+    chip,
+    props.children,
+  )
+}
+
+function ModePanel({
+  modes,
+  mode,
+  onChange,
+  onRecheck,
+  onStart,
+  onRebranch,
+  onSetupDevnet,
+  devnetBusy = false,
+  activeSession = false,
+  busy = false,
+}) {
+  const entries = Object.entries(modes || {}).sort(
+    (left, right) => Number(left[1]?.order ?? 0) - Number(right[1]?.order ?? 0),
+  )
   const meta = modes?.[mode] || {}
+  const missing = Array.isArray(meta.missing) ? meta.missing : []
+  const warnings = Array.isArray(meta.warnings) ? meta.warnings : []
+  const degraded = meta.degraded === true || meta.ready === false || missing.length > 0
+  const hint = String(meta.hint || '')
+  const action = (label, onClick, tone = 'plain') =>
+    h(
+      'button',
+      {
+        type: 'button',
+        disabled: busy || typeof onClick !== 'function',
+        style: {
+          ...BUTTON,
+          marginTop: 0,
+          opacity: busy || typeof onClick !== 'function' ? 0.5 : 1,
+          ...(tone === 'primary'
+            ? { background: BRAND, color: '#ffffff', borderColor: BRAND }
+            : {}),
+        },
+        onClick,
+      },
+      label,
+    )
   return h(
     Card,
     {
-      title: 'Mode',
+      title: 'Choose how you work',
       subtitle:
-        'Mode sets the default agent family and required skills. Both remain editable; a mode change after the first turn uses Rebranch.',
+        'Every mode is selectable. Missing runtime tools only make dependent checks report not_run; they never block a session.',
     },
     h(
       'div',
-      { style: GRID },
-      h(
-        'label',
-        { style: LABEL },
-        'Mode',
-        h(
-          'select',
+      { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 4 } },
+      entries.map(([key, value]) => {
+        const selected = key === mode
+        const valueMissing = Array.isArray(value.missing) ? value.missing : []
+        const valueDegraded =
+          value.degraded === true || value.ready === false || valueMissing.length > 0
+        return h(
+          'button',
           {
-            style: FIELD,
-            value: mode,
-            onChange: (event) => onChange(event.target.value),
+            key,
+            type: 'button',
+            'aria-pressed': selected,
+            onClick: () => onChange?.(key),
+            style: {
+              textAlign: 'left',
+              padding: '12px 14px',
+              borderRadius: 10,
+              border: `1px solid ${selected ? BRAND : BORDER}`,
+              background: selected ? 'rgba(15,118,110,0.08)' : SOFT,
+              color: INK,
+              cursor: 'pointer',
+              font: '13px/1.4 system-ui, sans-serif',
+            },
           },
-          entries.map(([key, value]) =>
-            h(
-              'option',
-              { key, value: key },
-              `${value.label || key} — ${value.available === false ? 'Locked' : 'Available'}`,
-            ),
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 } },
+            h('strong', null, value.label || key),
+            selected && h(Badge, { tone: 'ok' }, 'Selected'),
           ),
-        ),
-      ),
+          value.summary && h('p', { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } }, value.summary),
+          h(
+            'p',
+            { style: { margin: '8px 0 0', fontSize: 12, color: valueDegraded ? WARN : OK } },
+            valueDegraded
+              ? `Warnings: ${valueMissing.join(', ') || 'runtime'}; dependent checks report not_run.`
+              : 'Ready',
+          ),
+        )
+      }),
     ),
-    meta.summary && h('p', { style: { ...MUTED_TEXT, margin: '8px 0 0' } }, meta.summary),
-    meta.available === false &&
+    meta.summary && h('p', { style: { ...MUTED_TEXT, margin: '12px 0 0' } }, meta.summary),
+    degraded &&
       h(
         'div',
         {
-          role: 'alert',
+          role: 'status',
           style: {
             marginTop: 10,
             padding: '10px 12px',
@@ -1571,23 +2225,81 @@ function ModePanel({ modes, mode, onChange, onRecheck }) {
             fontSize: 13,
           },
         },
-        h('strong', null, `${meta.label || mode} is locked. `),
-        `Missing: ${(meta.missing || []).join(', ') || 'unknown prerequisites'}.`,
-        meta.hint && h('p', { style: { margin: '6px 0 0' } }, meta.hint),
-        h(
-          'div',
-          { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
-          onRecheck &&
-            h('button', { type: 'button', style: BUTTON, onClick: onRecheck }, 'Re-check'),
-          h(DocsButton),
-        ),
+        h('strong', null, `${meta.label || mode} is selectable with warnings. `),
+        missing.includes('devnet')
+          ? 'The local devnet is not running; devnet checks will report not_run. End-to-end can bring it up during the session. '
+          : `Warnings: ${missing.join(', ') || 'unknown prerequisites'}. `,
+        warnings.length > 0 &&
+          h(
+            'ul',
+            { style: { margin: '6px 0 0', paddingLeft: 18 } },
+            warnings.map((warning) =>
+              h(
+                'li',
+                { key: warning.name, style: { margin: '2px 0' } },
+                `${warning.name}: ${warning.detail || warning.status || 'unavailable'}`,
+              ),
+            ),
+          ),
+        hint &&
+          h(
+            'div',
+            { style: { marginTop: 6 } },
+            h('p', { style: { margin: '0 0 4px' } }, 'Fix:'),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
+              h('code', { style: { ...CODE, margin: 0, flex: '1 1 240px' } }, hint),
+              h(
+                'button',
+                { type: 'button', style: BUTTON, onClick: () => copyText(hint) },
+                'Copy command',
+              ),
+            ),
+          ),
+        missing.includes('devnet') &&
+          typeof onSetupDevnet === 'function' &&
+          h(
+            'div',
+            { style: { marginTop: 8 } },
+            h(
+              'p',
+              { style: { margin: '0 0 4px' } },
+              'This may recreate stopped devnet containers; volumes are preserved and nothing is signed or deployed.',
+            ),
+            h(
+              'button',
+              { type: 'button', style: BUTTON, disabled: devnetBusy, onClick: onSetupDevnet },
+              devnetBusy ? 'Setting up devnet…' : 'Set up devnet',
+            ),
+          ),
       ),
-    mode === 'end-to-end' &&
-      meta.available === false &&
+    h(
+      'div',
+      { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' } },
+      activeSession
+        ? [
+            action('Rebranch', onRebranch, 'primary'),
+            action('Start new session', onStart),
+          ]
+        : action('Start session', onStart, 'primary'),
+      h('button', { type: 'button', style: BUTTON, disabled: busy, onClick: onRecheck }, 'Re-check'),
+      h(
+        'a',
+        {
+          href: '/docs/modes.html',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          style: { ...BUTTON, textDecoration: 'none', display: 'inline-block' },
+        },
+        'Mode guide',
+      ),
+    ),
+    activeSession &&
       h(
         'p',
-        { style: { color: WARN, margin: '8px 0 0', fontSize: 13 } },
-        'Starting now runs as Vibe. Generated code will carry the DEMO CODE banner.',
+        { style: { ...MUTED_TEXT, margin: '8px 0 0', fontSize: 12 } },
+        'A mode change after the first turn uses Rebranch so the new session keeps the work.',
       ),
   )
 }
@@ -1595,10 +2307,13 @@ function ModePanel({ modes, mode, onChange, onRecheck }) {
 function Dashboard({ ctx }) {
   const summary = useApi('/rhobuilder/api/summary', { networks: {} })
   const readiness = useApi('/rhobuilder/api/readiness', { checks: [] })
+  const catalog = useApi('/rhobuilder/api/studio/catalog', { modes: {}, defaults: {}, lastMode: '' })
   const registry = useApi('/rhobuilder/api/registry', { primitives: [], vertices: [], edges: [] })
   const examples = useApi('/rhobuilder/api/examples', { examples: [] })
   const primitives = Array.isArray(registry.value?.primitives) ? registry.value.primitives : []
   const networks = summary.value?.networks ?? {}
+  const selectedMode =
+    catalog.value?.lastMode || catalog.value?.defaults?.mode || readiness.value?.selectedMode || ''
   const openPanel = (id) => {
     try {
       ctx?.layout?.selectPanel(id)
@@ -1635,7 +2350,7 @@ function Dashboard({ ctx }) {
       { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
       'rhobuilder · choose Vibe for a labelled demo, Rholo SysDev for formal verification, or End-to-end for the full flow. Open Studio for mode, model, permission, agent family and skill controls.',
     ),
-    h(Readiness, { readiness }),
+    h(Readiness, { readiness, selectedMode }),
     h(
       'div',
       { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 } },
@@ -1754,11 +2469,15 @@ function StudioPanel({ ctx, sessionId }) {
   const [profile, setProfile] = React.useState(catalog.value?.defaults?.skillProfile || 'core')
   const [mode, setMode] = React.useState('')
   const [modeTouched, setModeTouched] = React.useState(false)
+  const [familyTouched, setFamilyTouched] = React.useState(false)
+  const [profileTouched, setProfileTouched] = React.useState(false)
+  const [skillsTouched, setSkillsTouched] = React.useState(false)
   const [skills, setSkills] = React.useState([])
   const [token, setToken] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [error, setError] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const [devnetBusy, setDevnetBusy] = React.useState(false)
   const [brief, setBrief] = React.useState('')
   const [rebranch, setRebranch] = React.useState(false)
   const setupVersion = useProviderSetupVersion()
@@ -1820,21 +2539,29 @@ function StudioPanel({ ctx, sessionId }) {
   }, [catalog.value?.defaults?.skillProfile])
   React.useEffect(() => {
     const names = catalog.value?.skillProfiles?.[profile]
-    if (Array.isArray(names)) setSkills(names)
-  }, [profile, catalog.value])
+    if (Array.isArray(names) && !skillsTouched) setSkills(names)
+  }, [profile, catalog.value, skillsTouched])
 
   const modes = mergeModes(catalog.value?.modes, readiness.value?.modes)
   React.useEffect(() => {
     if (modeTouched) return
     const preferred = catalog.value?.lastMode || catalog.value?.defaults?.mode
-    if (!preferred) return
     const next = effectiveDefaultMode(preferred, modes)
     if (next) setMode(next)
   }, [modeTouched, catalog.value?.lastMode, catalog.value?.defaults?.mode, readiness.value?.modes])
+  React.useEffect(() => {
+    if (!mode) return
+    const meta = modes[mode] || {}
+    if (!familyTouched && meta.family) setFamily(meta.family)
+    if (!profileTouched && meta.skillProfile) setProfile(meta.skillProfile)
+  }, [mode, familyTouched, profileTouched, catalog.value?.modes, readiness.value?.modes])
 
   const activeSession = Boolean(active)
   const familyMeta = catalog.value?.families?.[family] || {}
   const modeMeta = modes[mode] || {}
+  const modeDefaultFamily = modeMeta.family || catalog.value?.defaults?.family || family
+  const modeDefaultProfile = modeMeta.skillProfile || catalog.value?.defaults?.skillProfile || profile
+  const diverged = familyTouched || profileTouched || skillsTouched
   const requiredSkills = new Set(
     Array.isArray(catalog.value?.skillProfiles?.[modeMeta.skillProfile])
       ? catalog.value.skillProfiles[modeMeta.skillProfile]
@@ -1845,14 +2572,33 @@ function StudioPanel({ ctx, sessionId }) {
     setModeTouched(true)
     setMode(next)
     const meta = modes[next] || {}
-    if (meta.family) setFamily(meta.family)
+    if (meta.family) {
+      setFamily(meta.family)
+      setFamilyTouched(false)
+    }
     if (meta.skillProfile) {
       setProfile(meta.skillProfile)
+      setProfileTouched(false)
       const names = catalog.value?.skillProfiles?.[meta.skillProfile]
       if (Array.isArray(names)) setSkills(names)
+      setSkillsTouched(false)
     }
     if (activeSession) {
-      setNotice('Mode applies to a new session; use Rebranch to keep continuity.')
+      setNotice('Mode changed. Use Rebranch to keep this work in the new mode.')
+    }
+  }
+  const resetModeDefaults = () => {
+    const meta = modes[mode] || {}
+    if (meta.family) {
+      setFamily(meta.family)
+      setFamilyTouched(false)
+    }
+    if (meta.skillProfile) {
+      setProfile(meta.skillProfile)
+      setProfileTouched(false)
+      const names = catalog.value?.skillProfiles?.[meta.skillProfile]
+      if (Array.isArray(names)) setSkills(names)
+      setSkillsTouched(false)
     }
   }
 
@@ -1927,6 +2673,32 @@ function StudioPanel({ ctx, sessionId }) {
     }
   }
 
+  const setupDevnet = async () => {
+    setError('')
+    setNotice('')
+    setDevnetBusy(true)
+    try {
+      const value = await postStudio('/rhobuilder/api/studio/devnet', {
+        action: 'up',
+        confirm: true,
+      })
+      setNotice(
+        `Devnet ${value.state || 'up'}; re-checking readiness. Volumes were preserved.`,
+      )
+      readiness.refresh?.()
+      try {
+        sidebarRefresh()
+      } catch {
+        // The sidebar store may be unavailable in a partial build.
+      }
+    } catch (failure) {
+      const value = failure?.value || {}
+      setError(value.hint || value.error || failure?.message || String(failure))
+    } finally {
+      setDevnetBusy(false)
+    }
+  }
+
   const applySkills = async () => {
     setError('')
     setNotice('')
@@ -1976,6 +2748,29 @@ function StudioPanel({ ctx, sessionId }) {
       STUDIO_SESSION_TOKENS.set(newId, freshToken)
       setToken(freshToken)
       setActive(newId)
+      // Carry the Studio model/effort and permission into the new session before the
+      // first prompt; failures are notices, not session blockers.
+      const selection = splitModelKey(modelKey)
+      if (selection.provider && selection.model && ctx?.remote?.session?.selectModel) {
+        try {
+          await ctx.remote.session.selectModel({
+            sessionId: newId,
+            provider: selection.provider,
+            model: selection.model,
+            ...(effort ? { reasoningEffort: effort } : {}),
+          })
+        } catch {
+          // The session starts with the provider default; the user can Apply model.
+        }
+      }
+      try {
+        const binding = ctx?.sessions?.binding?.(newId)
+        if (binding?.session?.command) {
+          await binding.session.command(`/permission ${permission}`)
+        }
+      } catch {
+        // The permission can be applied later from the Session card.
+      }
       if (preset.mode) {
         setMode(preset.mode)
         setModeTouched(true)
@@ -2002,22 +2797,22 @@ function StudioPanel({ ctx, sessionId }) {
       }
       if (ctx.uiWorkspace?.openSession) ctx.uiWorkspace.openSession(newId)
       setRebranch(false)
+      const warningNames = Array.isArray(preset.missing) ? preset.missing : []
       setNotice(
-        preset.downgraded
-          ? `End-to-end is unavailable; started as Vibe. Missing: ${(preset.missing || []).join(', ')}.`
-          : `Started a ${preset.family || family} session in ${preset.mode || mode} mode${
-              preset.fallback ? ' with the shared skill catalog' : ''
-            }.`,
+        `Started a ${preset.family || family} session in ${preset.mode || mode} mode${
+          warningNames.length > 0
+            ? ` with warnings: ${warningNames.join(', ')}; dependent checks will report not_run`
+            : ''
+        }${preset.fallback ? ' with the shared skill catalog' : ''}.`,
       )
     } catch (failure) {
       const value = failure?.value || {}
       const detail =
         value.modeNotice ||
         (Array.isArray(value.missing) && value.missing.length
-          ? `${failure?.message || 'mode unavailable'}; missing: ${value.missing.join(', ')}`
+          ? `${failure?.message || 'session start failed'}; warnings: ${value.missing.join(', ')}`
           : failure?.message ?? String(failure))
-      setError(detail)
-      if (value.hint) setNotice(value.hint)
+      setError(value.hint ? `${detail} ${value.hint}` : detail)
     } finally {
       setBusy(false)
     }
@@ -2103,6 +2898,18 @@ function StudioPanel({ ctx, sessionId }) {
       { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
       'Pick the mode, model, permission, agent family and skills for this session. Model and permission change in place; skills apply from the next turn; a mode or family change after the first turn starts a continuity session.',
     ),
+    h(ModePanel, {
+      modes,
+      mode,
+      onChange: applyMode,
+      onRecheck: () => readiness.refresh?.(),
+      onStart: () => startSession(),
+      onRebranch: openRebranch,
+      onSetupDevnet: setupDevnet,
+      devnetBusy,
+      activeSession,
+      busy,
+    }),
     h(
       Card,
       {
@@ -2130,73 +2937,114 @@ function StudioPanel({ ctx, sessionId }) {
         button('Refresh models', refreshModels),
       ),
     ),
-    h(ModePanel, {
-      modes,
-      mode,
-      onChange: applyMode,
-      onRecheck: () => readiness.refresh?.(),
-    }),
     h(
-      Card,
-      {
-        title: 'Agent family',
-        subtitle: `${familyMeta.label || family} · root ${familyMeta.root || '?'} · depth ${familyMeta.maxDepth ?? 0} · tasks ${familyMeta.maxTasks ?? 0}`,
-      },
-      h('div', { style: GRID },
-        h('label', { style: LABEL }, 'Family', select(family, setFamily, Object.entries(catalog.value?.families || {}).map(([key, meta]) => [key, meta.label || key]))),
+      'details',
+      { style: { margin: '0 0 14px' } },
+      h(
+        'summary',
+        { style: { cursor: 'pointer', padding: '8px 2px', fontSize: 13, fontWeight: 600, color: INK } },
+        'Advanced — agent family and skill pack',
       ),
       h(
-        'p',
-        { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        'A session started here runs the planner → leads → specialists tree. Changing the family after the first turn creates a new session with an editable brief; the old session stays intact.',
-      ),
-      h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
-        button('Start session', () => startSession(), false, 'primary'),
-        button('Rebranch', openRebranch, !activeSession),
-      ),
-    ),
-    h(
-      Card,
-      {
-        title: 'Skills',
-        subtitle: `${skills.length} of ${catalogSkills.length} catalog skill(s) in this session`,
-      },
-      h('div', { style: GRID },
-        h('label', { style: LABEL }, 'Profile', select(profile, setProfile, Object.keys(catalog.value?.skillProfiles || {}).map((key) => [key, key]))),
-      ),
-      h(
-        'div',
-        { style: { maxHeight: 180, overflow: 'auto', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '6px 10px', marginTop: 10 } },
-        catalogSkills.map((skill) => {
-          const locked = requiredSkills.has(skill.name)
-          return h(
+        Card,
+        {
+          title: 'Agent family',
+          subtitle: `${familyMeta.label || family} · root ${familyMeta.root || '?'} · depth ${familyMeta.maxDepth ?? 0} · tasks ${familyMeta.maxTasks ?? 0}`,
+        },
+        h('div', { style: GRID },
+          h(
             'label',
-            { key: skill.name, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', fontSize: 12 } },
-            h('input', {
-              type: 'checkbox',
-              checked: skills.includes(skill.name),
-              disabled: locked,
-              title: locked ? 'Required by the selected mode' : undefined,
-              onChange: () =>
-                setSkills((current) =>
-                  current.includes(skill.name)
-                    ? current.filter((name) => name !== skill.name)
-                    : [...current, skill.name],
-                ),
-            }),
-            h('span', null, skill.name),
-            locked && h('span', { style: { ...MUTED_TEXT, fontSize: 11 } }, 'mode-required'),
-          )
-        }),
+            { style: LABEL },
+            'Family',
+            select(
+              family,
+              (next) => {
+                setFamily(next)
+                setFamilyTouched(true)
+              },
+              Object.entries(catalog.value?.families || {}).map(([key, meta]) => [key, meta.label || key]),
+            ),
+          ),
+        ),
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
+          'The family sets the planner → leads → specialists roster. The selected mode supplies a default; changing it is an explicit customisation.',
+        ),
       ),
       h(
-        'p',
-        { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        'The build procedure is always included. A toggle applies from the next turn; it never rewrites the current turn.',
+        Card,
+        {
+          title: 'Skill pack',
+          subtitle: `${skills.length} of ${catalogSkills.length} catalog skill(s), plus the build and mode procedures`,
+        },
+        h('div', { style: GRID },
+          h(
+            'label',
+            { style: LABEL },
+            'Skill pack',
+            select(
+              profile,
+              (next) => {
+                setProfile(next)
+                setProfileTouched(true)
+              },
+              Object.keys(catalog.value?.skillProfiles || {}).map((key) => [key, key]),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { style: { maxHeight: 180, overflow: 'auto', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '6px 10px', marginTop: 10 } },
+          catalogSkills.map((skill) => {
+            const locked = requiredSkills.has(skill.name)
+            return h(
+              'label',
+              { key: skill.name, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', fontSize: 12 } },
+              h('input', {
+                type: 'checkbox',
+                checked: skills.includes(skill.name),
+                disabled: locked,
+                title: locked ? 'Required by the selected mode' : undefined,
+                onChange: () => {
+                  setSkillsTouched(true)
+                  setSkills((current) =>
+                    current.includes(skill.name)
+                      ? current.filter((name) => name !== skill.name)
+                      : [...current, skill.name],
+                  )
+                },
+              }),
+              h('span', null, skill.name),
+              locked && h('span', { style: { ...MUTED_TEXT, fontSize: 11 } }, 'mode-required'),
+            )
+          }),
+        ),
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
+          'The build procedure and the selected mode instruction are always included. A toggle applies from the next turn; it never rewrites the current turn.',
+        ),
+        h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+          button('Apply skills', applySkills, !activeSession),
+        ),
       ),
-      h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
-        button('Apply skills', applySkills, !activeSession),
-      ),
+      diverged &&
+        h(
+          'div',
+          {
+            style: {
+              margin: '0 0 10px',
+              padding: '9px 12px',
+              border: `1px solid ${BORDER}`,
+              borderRadius: 8,
+              fontSize: 12,
+              color: MUTED,
+            },
+          },
+          `Using ${family} family and ${profile} skill pack; mode defaults are ${modeDefaultFamily} and ${modeDefaultProfile}. `,
+          button('Reset to mode defaults', resetModeDefaults),
+        ),
     ),
     h(
       Card,
@@ -2265,7 +3113,7 @@ function StudioPanel({ ctx, sessionId }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        'A blank key keeps the stored one. The Studio API never returns the key; Settings → Models remains a fallback.',
+        'A blank key keeps the stored one. The Studio API never returns the key; use Connect or replace key here.',
       ),
       catalog.value?.credentialStore &&
         h(
@@ -2542,6 +3390,18 @@ window.__ModuleLoader__.load({
         ModePanel,
         mergeModes,
         effectiveDefaultMode,
+        SidebarFooterAction,
+        SidebarPanellistActions,
+        SidebarSessionAction,
+        readinessStatus,
+        workModeStatus,
+        networkStatus,
+        sidebarMenuRows,
+        sidebarFooterAria,
+        useSidebarData,
+        sidebarSnapshot,
+        sidebarRefresh,
+        SIDEBAR_PATHS,
         openProviderSetup,
         closeProviderSetup,
         providerRefs,
@@ -2796,6 +3656,14 @@ window.__ModuleLoader__.load({
 
         const register = (slot, meta, component) =>
           ctx.slots.inject(slot, () => ctx.slots.register(meta, component))
+        // An older DSH build without a sidebar seat keeps the rest of the studio working.
+        const registerOptional = (slot, meta, component) => {
+          try {
+            register(slot, meta, component)
+          } catch {
+            // The seat is unavailable; its surface is simply absent.
+          }
+        }
         register('shell.overlay', { name: 'shell.overlay', id: 'rhobuilder-provider-setup', order: -1000 }, SetupGate)
         try {
           ctx.slots.inject('shell.quota-notice', () =>
@@ -2875,6 +3743,23 @@ window.__ModuleLoader__.load({
             label: 'Rhobuilder settings',
           },
           (props) => h(About, { ...props, ctx }),
+        )
+        // Additive sidebar surfaces: More-menu rows, a footer status button and a mode chip.
+        // The single-occupant toggle badge and account-notice seats are deliberately not claimed.
+        registerOptional(
+          'sidebar.panellist.actions',
+          { name: 'sidebar.panellist.actions', id: 'rhobuilder-more', order: 100, label: 'Rhobuilder actions' },
+          (props) => h(SidebarPanellistActions, { ...props, ctx }),
+        )
+        registerOptional(
+          'sidebar.footer.action',
+          { name: 'sidebar.footer.action', id: 'rhobuilder-status', order: 100, label: 'Rhobuilder readiness' },
+          (props) => h(SidebarFooterAction, { ...props, ctx }),
+        )
+        registerOptional(
+          'sidebar.session.action',
+          { name: 'sidebar.session.action', id: 'rhobuilder-mode' },
+          (props) => h(SidebarSessionAction, { ...props, ctx }),
         )
       },
     }

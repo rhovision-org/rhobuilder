@@ -29,16 +29,16 @@ P5 evidence is in [Evidence](evidence.md); the P6 blockers are in
 
 ## Three modes
 
-| Mode | Use it for | Prerequisites |
+| Mode | Use it for | Preferred tools |
 |---|---|---|
 | **Vibe coding** | Front-end/prototype demos with demo Rholang | Node, Python and the rhobuilder runtime |
 | **Rholo SysDev** | Formal verification and design soundness | Vibe tools + Lean 4/lake + Docker and a healthy devnet |
 | **End-to-end** | The existing all-bases flow | The same full stack as SysDev |
 
 Vibe code is labelled `DEMO CODE`, checked by `make demo-check` and refused by deploy.
-SysDev is locked until every prerequisite is present; the studio names the missing tools.
-End-to-end without the stack visibly falls back to Vibe. The mode is per session and the
-last one is remembered per workspace. See [Modes](modes.md) and the
+All three modes are selectable; SysDev and End-to-end warn when a runtime tool is missing
+and report dependent checks as `not_run`. End-to-end never falls back to Vibe. The mode is
+per session and the last one is remembered per workspace. See [Modes](modes.md) and the
 [User manual](manual.md).
 
 ## Choose your path
