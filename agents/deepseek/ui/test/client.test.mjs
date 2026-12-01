@@ -89,6 +89,7 @@ test('registers the rhobuilder surface', () => {
     'conversation.input.dock',
     'conversation.hero.frame',
     'conversation.hero.options',
+    'settings.header',
     'sidebar.brand.mark',
     'sidebar.brand.name',
     'sidebar.panellist',
@@ -100,6 +101,9 @@ test('registers the rhobuilder surface', () => {
   assert.equal(slots.get('shell.overlay').meta.id, 'rhobuilder-provider-setup')
   assert.equal(slots.get('conversation.input.dock').meta.id, 'rhobuilder-composer-gate')
   assert.equal(slots.get('settings.section').meta.label, 'Rhobuilder settings')
+  // A negative priority shadows DSH's own title (priority 0) instead of clashing with it.
+  assert.ok(slots.get('settings.header').meta.priority < 0)
+  assert.equal(slots.get('settings.header').component({}), 'DeepSeek Settings')
   const panels = slots.entries.filter((entry) => entry.meta.name === 'sidebar.panellist')
   const mains = slots.entries.filter((entry) => entry.meta.name === 'main')
   assert.deepEqual(panels.map((entry) => entry.meta.id).sort(), ['rhobuilder', 'rhobuilder-studio'])
