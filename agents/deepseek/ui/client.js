@@ -273,6 +273,9 @@ const FIELD = {
 }
 
 const LABEL = { display: 'block', margin: '9px 0 0', color: MUTED, fontSize: 12 }
+// DSH mounts main panels in a fixed-height box that clips overflow, so each page
+// supplies its own vertical scroll area spanning the full panel.
+const SCROLL_PAGE = { height: '100%', overflowY: 'auto', overscrollBehavior: 'contain' }
 const GRID = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
@@ -692,7 +695,16 @@ function Readiness({ readiness }) {
           ),
           h(
             'div',
-            { style: { display: 'grid', gap: 9, marginTop: 8 } },
+            {
+              style: {
+                display: 'grid',
+                gap: 9,
+                marginTop: 8,
+                maxHeight: 320,
+                overflowY: 'auto',
+                paddingRight: 6,
+              },
+            },
             checks.map((check) => {
               const optional =
                 Boolean(selectedMode) &&
@@ -2836,7 +2848,7 @@ window.__ModuleLoader__.load({
         register(
           'main',
           { name: 'main', key: 'rhobuilder-studio' },
-          (props) => h(StudioPanel, { ...props, ctx }),
+          (props) => h('div', { style: SCROLL_PAGE }, h(StudioPanel, { ...props, ctx })),
         )
         register(
           'sidebar.panellist',
@@ -2852,7 +2864,7 @@ window.__ModuleLoader__.load({
         register(
           'main',
           { name: 'main', key: 'rhobuilder' },
-          (props) => h(Dashboard, { ...props, ctx }),
+          (props) => h('div', { style: SCROLL_PAGE }, h(Dashboard, { ...props, ctx })),
         )
         register(
           'settings.section',
