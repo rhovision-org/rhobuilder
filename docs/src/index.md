@@ -14,8 +14,8 @@ This is the canonical status table. Other pages summarize and link here.
 
 | Area | Status |
 |---|---|
-| Repo + DSH plugin/skills/launcher | implemented; DSH 0.2.2-rc.5 overlays validate; no live model session (`DEEPSEEK_API_KEY` unset) |
-| Rhobuilder studio UI | branded shell; composer with validated `design.json` save; project status, evidence and testnet preflight; behind the DSH token fence |
+| Repo + DSH plugin/skills/launcher | implemented; DSH 0.2.2-rc.5 overlays validate; single studio launch, pinned workspace, preloaded providers; no live model session in CI |
+| Rhobuilder studio UI | branded shell; provider onboarding, session console, skill packs, planner hierarchy and rebranch; composer with validated `design.json` save; project status, evidence and testnet preflight; behind the DSH token fence |
 | Non-technical fitness | adversarial review committed; composer, devnet lifecycle, prose errors, project status and evidence renderer address the deferred items |
 | Registry + network identity probe | implemented; pinned-commit drift clean; devnet roots verified |
 | Design gate + scaffolder | design gate and full/headless scaffold implemented; `bookable-service` is hand-authored; other designs get generic contracts and an install manifest; canonical gates are vendored and hash-checked |
@@ -43,18 +43,22 @@ P5 evidence is in [Evidence](evidence.md); the P6 blockers are in
 ```sh
 python3 tools/launch_dsh.py --check --json
 cargo build -p rhobuilder-cli
-python3 tools/launch_dsh.py --with-mcp --port 3081 web
+python3 tools/launch_dsh.py
 ```
 
-Open the printed token URL. The dashboard shows readiness, networks, the primitive graph,
-the design composer, project status, evidence and testnet blockers. Read the setup hints;
-a `setup` item is not a pass. Continue with [Quickstart](start.md).
+Open the printed token URL. On first start the studio asks for a provider and API key with
+the endpoint prefilled. The Studio panel chooses the model, permission, agent family and
+skills per session; the Rhobuilder dashboard shows readiness, networks, the primitive
+graph, the design composer, project status, evidence and testnet blockers. Read the setup
+hints; a `setup` item is not a pass. Continue with [Quickstart](start.md) and the
+[Studio contract](studio-spec.md).
 
 ## Docs map
 
 | Part | Start here | Also |
 |---|---|---|
 | Front | [Install](install.md) | [Quickstart](start.md), [Studio tour](ui.md), [Core concepts](concepts.md), [Glossary](glossary.md) |
+| Studio | [Studio contract](studio-spec.md) | [Studio tour](ui.md), [DeepSeek Harness](dsh.md) |
 | Build loop | [Workflow](workflow.md) | [Design](design.md), [Scaffold](scaffold.md), [Formal](formal.md), [Registry](registry.md), [Testing](testing.md) |
 | Operate | [DeepSeek Harness](dsh.md) | [Devnet](devnet.md), [Testnet](baseline.md), [MCP](mcp.md), [Command reference](command-reference.md), [Troubleshooting](troubleshooting.md), [FAQ](faq.md) |
 | Understand | [Architecture](architecture.md) | [Security](security.md), [Gates](gates.md), [Evidence](evidence.md) |

@@ -26,7 +26,7 @@ The main risks are:
 | Surface | May do | Must not do |
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
-| Studio UI | Read local data, validate a draft, write one validated `design.json` | Sign, fund, hold keys, apply a scaffold, execute a deploy |
+| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root | Sign, fund, hold keys, apply a scaffold, execute a deploy |
 | DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
@@ -55,8 +55,22 @@ The main risks are:
 The composer validates in memory through `design validate --stdin`. A successful save
 writes only `design.json` under `designs/` or an existing project with a
 `.rhobuilder.json` marker. Absolute paths, `..`, symlink escapes and non-project
-directories are refused; writes are atomic and overwrite needs confirmation. The host
-never returns secrets, keystores or environment values. See [Studio tour](ui.md).
+directories are refused; writes are atomic and overwrite needs confirmation.
+
+The Studio panel may materialize the active skill set under
+`.dsh/studio/sessions/<token>/skills` (or the shared `.dsh/skills` fallback). The token is
+validated against `^[a-z0-9][a-z0-9-]{0,63}$`, the root is checked against the studio
+directory, and only `*/SKILL.md` directories inside that root are pruned. No code, scaffold,
+key or deploy write exists. The host never returns secrets, keystores or environment
+values. See [Studio tour](ui.md) and [Studio contract](studio-spec.md).
+
+## Provider credentials
+
+A model-provider key is written through the DSH credential store, not the repository. The
+studio API returns provider declarations only (label, route, endpoint, model list and the
+credential ref name); it never returns the key, an environment value or a masked preview.
+The key input is a password field, is cleared on success, and is never logged, placed in a
+URL or persisted in browser storage. A missing key is a setup state, not a failed check.
 
 ## Integrity
 

@@ -5,8 +5,8 @@
 tested_dsh = "0.2.2-rc.5"
 dsh_version = "0.2.2-rc.5"
 tested_node = "22.19"
-default_model = "deepseek-v4-flash"
-default_provider = "deepseek-official"
+default_provider = "deepseek"
+default_model = "deepseek-flash"
 max_tasks = 64
 
 [plugin]
@@ -18,19 +18,140 @@ tool_call_timeout_ms = 60000
 startup_timeout_ms = 15000
 close_timeout_ms = 5000
 
-[skills]
-curated = [
+# The studio owns per-session choices. A family is a preset roster; the launcher mounts
+# every family so a session can select one without relaunching.
+[studio]
+default_family = "team"
+default_skill_profile = "core"
+
+[studio.families.team]
+label = "Planner team"
+root = "planner"
+children = ["contracts", "proof", "delivery"]
+max_depth = 2
+max_tasks = 64
+
+[studio.families.pair]
+label = "Pair (architect + reviewer)"
+root = "architect"
+children = ["reviewer"]
+max_depth = 1
+max_tasks = 8
+
+[studio.families.solo]
+label = "Solo architect"
+root = "architect"
+max_depth = 0
+max_tasks = 0
+
+# Provider declarations. The studio preloads these endpoints; a web launch does not write
+# them into the overlay (that would shadow the user settings layer the setup dialog uses).
+[providers.deepseek]
+label = "DeepSeek"
+route = "llm-deepseek"
+provider = "deepseek-official"
+api_key_env = "DEEPSEEK_API_KEY"
+base_url = "https://api.deepseek.com/anthropic"
+default_model = "deepseek-flash"
+models = ["deepseek-flash", "deepseek-v4-pro"]
+
+[providers.openai]
+label = "OpenAI"
+route = "llm-pi-ai"
+provider = "openai"
+api_key_env = "OPENAI_API_KEY"
+base_url = "https://api.openai.com/v1"
+api = "openai-completions"
+default_model = "gpt-5.5"
+models = ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4"]
+
+[providers.anthropic]
+label = "Anthropic"
+route = "llm-pi-ai"
+provider = "anthropic"
+api_key_env = "ANTHROPIC_API_KEY"
+base_url = "https://api.anthropic.com"
+api = "anthropic-messages"
+default_model = "claude-sonnet-5"
+models = ["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"]
+
+[providers.kimi]
+label = "Kimi (Moonshot)"
+route = "llm-pi-ai"
+provider = "moonshotai"
+api_key_env = "MOONSHOT_API_KEY"
+base_url = "https://api.moonshot.ai/v1"
+api = "openai-completions"
+default_model = "kimi-k2.6"
+models = ["kimi-k2.6", "kimi-k3.1-pro"]
+
+[providers.minimax]
+label = "MiniMax"
+route = "llm-pi-ai"
+provider = "minimax"
+api_key_env = "MINIMAX_API_KEY"
+base_url = "https://api.minimax.io/anthropic"
+api = "anthropic-messages"
+default_model = "MiniMax-M2.7"
+models = ["MiniMax-M2.7", "MiniMax-M3"]
+
+[providers.custom]
+label = "Custom gateway"
+route = "llm-pi-ai"
+provider = "rhobuilder-gateway"
+api_key_env = "RHOBUILDER_DSH_API_KEY"
+base_url = ""
+api = "openai-completions"
+default_model = ""
+models = []
+
+# Skill packs live in `skills.toml [packs]`; the launcher reads them from there.
+
+# The planner → leads → specialists tree. Each lead owns one group; every catalog skill
+# in the group gets a specialist preset. The reviewer is a leaf.
+[hierarchy]
+max_active_subagents = 64
+max_depth = 2
+
+[hierarchy.groups.contracts]
+label = "Contracts and design"
+skills = [
   "rhobuilder-rholang",
-  "rhobuilder-rholo-platform",
+  "rhobuilder-rho-calculus",
+  "rhobuilder-coc-types",
   "rhobuilder-dapp-design",
   "rhobuilder-primitive-reuse",
+]
+
+[hierarchy.groups.proof]
+label = "Formal model"
+skills = ["rhobuilder-lean4"]
+
+[hierarchy.groups.delivery]
+label = "Delivery and operations"
+skills = [
   "rhobuilder-testing",
   "rhobuilder-deploy",
   "rhobuilder-standards",
-  "rhobuilder-rho-calculus",
-  "rhobuilder-coc-types",
-  "rhobuilder-lean4",
+  "rhobuilder-rholo-platform",
+  "rhobuilder-agent-coordination",
+  "rhobuilder-studio-ops",
 ]
+
+[presets.planner]
+id = "rhobuilder-planner"
+order = 1
+prompt = "prompts/planner.md"
+
+[presets.lead]
+id = "rhobuilder-lead"
+order = 20
+prompt = "prompts/lead.md"
+
+[presets.specialist]
+id = "rhobuilder-specialist"
+order = 40
+prompt = "prompts/specialist.md"
 
 [presets.architect]
 id = "rhobuilder-architect"

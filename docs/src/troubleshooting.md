@@ -15,7 +15,9 @@ check did not execute.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `setupRequired` contains `api-key` | `DEEPSEEK_API_KEY` is unset. Chat cannot answer. | Export it or save it in DSH Settings → Models. Read-only checks still work. |
+| `warn` for `api-key` | No provider key is exported or stored. A web launch still starts so the setup dialog can collect one. | Choose a provider and paste its key in the setup dialog, or export the provider's key. Read-only checks still work. |
+| `setupRequired` contains `api-key` | A headless run has no key for the selected provider. | Export the provider key or pass `--api-key-env`; headless cannot open the setup dialog. |
+| `warn` for `providers` | The provider table is declared but no key is configured yet. | Connect a provider in the studio; the endpoints are preloaded. |
 | `setupRequired` contains `devnet` | Docker/container/node is missing, stopped or unhealthy. | `python3 tools/devnet.py status --json`; then `start`/`wait` or recover the container manually. |
 | `setupRequired` contains `lake` | Lean is not installed. | Install Lean/lake; formal checks report `not_run` without it. |
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
@@ -61,8 +63,12 @@ check did not execute.
 | `docs-check` reports duplicate status | A second `Area | Status` table. | Keep the table only in `docs/src/index.md`. |
 | HMR `EMFILE: too many open files` | Host inotify instance limit. | The web server can still serve; increase the host limit or disable/reduce watchers. |
 | Studio shows `Not checked` | The CLI/design gate could not run. | Check readiness and the CLI path; this is not a design refusal. |
+| Composer is blocked | No model route is configured or selected. | Connect a provider; the studio selects its default model automatically. |
 | Composer save 409 | `design.json` already exists. | Confirm overwrite explicitly. |
 | Composer save 400 | Absolute/`..`/symlink path, or missing `.rhobuilder.json`. | Use `designs/<slug>.json` or an existing project under the workspace. |
+| A skill toggle did not take effect | Skills apply from the next turn, and only to a session created from the Studio. | Send the next turn, or start a Studio session; an old session keeps its preset. |
+| Changing the agent family is refused | DSH locks a preset after the first turn. | Use **Rebranch**; the studio starts a new session with a continuity brief. |
+| Studio says the skill catalog is shared | The runtime could not register a token-scoped preset. | Expected fallback: concurrent sessions in the same family share the active set. |
 
 ## Docs and release
 

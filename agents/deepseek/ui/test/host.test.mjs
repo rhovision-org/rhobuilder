@@ -63,7 +63,16 @@ function fakeCli() {
   return path
 }
 
-function harness({ admit = () => ({ rejection: 401 }), workspace = process.cwd(), command = '/usr/bin/rhobuilder' } = {}) {
+function harness({
+  admit = () => ({ rejection: 401 }),
+  workspace = process.cwd(),
+  command = '/usr/bin/rhobuilder',
+  providers = [],
+  skills = [],
+  families = {},
+  skillProfiles = {},
+  defaults = {},
+} = {}) {
   const routes = []
   let tap
   const ctx = {
@@ -85,6 +94,11 @@ function harness({ admit = () => ({ rejection: 401 }), workspace = process.cwd()
     cwd: process.cwd(),
     registry: new URL('../../../../registry', import.meta.url).pathname,
     workspace,
+    providers,
+    skills,
+    families,
+    skillProfiles,
+    defaults,
   })
   return { tap, routes, ctx }
 }
@@ -124,6 +138,186 @@ test('the index tap sets the rhobuilder title, favicon and description', () => {
   assert.match(html, /rhobuilder-favicon\.svg/)
   assert.match(html, /rhobuilder — design, reuse, scaffold and test/)
   assert.doesNotMatch(html, /DeepSeek Harness<\/title>/)
+})
+
+test('studio providers are declarations only', async () => {
+  const providers = [
+    {
+      slug: 'openai',
+      label: 'OpenAI',
+      route: 'llm-pi-ai',
+      provider: 'openai',
+      ns: 'llm-pi-ai',
+      path: ['providers', 'openai'],
+      ref: 'OPENAI_API_KEY',
+      baseURL: 'https://api.openai.com/v1',
+      api: 'openai-completions',
+      defaultModel: 'gpt-5.5',
+      models: ['gpt-5.5'],
+    },
+  ]
+  const { routes } = harness({ admit: () => ({}), providers })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/providers')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.schema, 'rhobuilder.studio-providers/v1')
+  assert.deepEqual(value.providers, providers)
+  assert.doesNotMatch(res.body, /apiKey|secret|sk-[A-Za-z0-9]/)
+})
+
+function pairFamily() {
+  const skillFilesystem = {
+    id: 'skill-filesystem',
+    name: '@deepseek-ai/dsh-skill-filesystem',
+    config: { includeDefaultRoots: true },
+  }
+  return {
+    pair: {
+      label: 'Pair',
+      root: 'architect',
+      children: ['reviewer'],
+      maxDepth: 1,
+      maxTasks: 8,
+      presets: [
+        {
+          id: 'preset-rhobuilder-architect',
+          name: '@deepseek-ai/dsh-agent-preset',
+          config: {
+            id: 'rhobuilder-architect',
+            order: 10,
+            plugins: [
+              skillFilesystem,
+              {
+                id: 'tool-subagent',
+                name: '@deepseek-ai/dsh-tool-subagent',
+                config: { allowedAgentPresets: ['rhobuilder-reviewer'], maxDepth: 1 },
+              },
+            ],
+          },
+        },
+        {
+          id: 'preset-rhobuilder-reviewer',
+          name: '@deepseek-ai/dsh-agent-preset',
+          config: { id: 'rhobuilder-reviewer', order: 11, plugins: [skillFilesystem] },
+        },
+      ],
+    },
+  }
+}
+
+const STUDIO_SKILLS = [
+  {
+    name: 'rhobuilder-rholang',
+    description: 'Write or review Rholang contracts.',
+    path: 'skills/rhobuilder-rholang/SKILL.md',
+  },
+]
+
+test('studio catalog describes skills, families and capabilities', async () => {
+  const { routes } = harness({
+    admit: () => ({}),
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+    skillProfiles: { core: ['rhobuilder-rholang'] },
+    defaults: { family: 'pair', skillProfile: 'core' },
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/catalog')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.schema, 'rhobuilder.studio-catalog/v1')
+  assert.equal(value.skills.length, 1)
+  assert.equal(value.families.pair.root, 'architect')
+  assert.deepEqual(value.skillProfiles.core, ['rhobuilder-rholang'])
+  assert.equal(typeof value.capabilities.agentPresets, 'boolean')
+})
+
+test('studio status reports capability probes', async () => {
+  const { routes } = harness({ admit: () => ({}) })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/status')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.schema, 'rhobuilder.studio-status/v1')
+  assert.equal(value.capabilities.agentPresets, false)
+  assert.equal(value.capabilities.skills, true)
+})
+
+test('studio preset materializes skills and binds a token', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+  const { routes } = harness({
+    admit: () => ({}),
+    workspace,
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const headers = { 'content-type': 'application/json' }
+  const preset = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: 't1', family: 'pair', skills: ['rhobuilder-rholang'] }),
+  })
+  assert.equal(preset.status, 200)
+  const value = JSON.parse(preset.body)
+  assert.equal(value.ok, true)
+  assert.equal(value.fallback, true)
+  assert.equal(value.agentPreset, 'rhobuilder-architect')
+  assert.deepEqual(value.skills.sort(), ['rhobuilder-build', 'rhobuilder-rholang'].sort())
+  assert.ok(existsSync(join(workspace, '.dsh', 'skills', 'rhobuilder-rholang', 'SKILL.md')))
+
+  const skills = await call(route, '/rhobuilder/api/studio/skills', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: 't1', skills: ['rhobuilder-rholang', 'rhobuilder-build'] }),
+  })
+  assert.equal(skills.status, 200)
+  assert.equal(JSON.parse(skills.body).applies, 'next-turn')
+
+  const bound = await call(route, '/rhobuilder/api/studio/bind', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: 't1', sessionId: 'session-1' }),
+  })
+  assert.equal(bound.status, 200)
+  assert.equal(JSON.parse(bound.body).sessionId, 'session-1')
+
+  const removed = await call(route, '/rhobuilder/api/studio/preset?token=t1', {
+    method: 'DELETE',
+  })
+  assert.equal(removed.status, 200)
+  assert.equal(JSON.parse(removed.body).removed, true)
+})
+
+test('studio skill routes refuse traversal and unknown names', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+  const { routes } = harness({
+    admit: () => ({}),
+    workspace,
+    skills: STUDIO_SKILLS,
+    families: pairFamily(),
+  })
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const headers = { 'content-type': 'application/json' }
+  const escape = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: '../escape', family: 'pair', skills: [] }),
+  })
+  assert.equal(escape.status, 400)
+  const unknown = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: 't2', family: 'pair', skills: ['../etc/passwd'] }),
+  })
+  assert.equal(unknown.status, 400)
+  const family = await call(route, '/rhobuilder/api/studio/preset', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: 't2', family: 'missing', skills: [] }),
+  })
+  assert.equal(family.status, 400)
 })
 
 test('static brand assets are served', async () => {

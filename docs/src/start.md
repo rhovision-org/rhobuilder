@@ -11,19 +11,23 @@ python3 tools/launch_dsh.py --check --json
 ```
 
 Read `setupRequired` and each `hint`. A `setup` item is not a pass. The common items are
-`DEEPSEEK_API_KEY` (chat), devnet (Docker plus a healthy local node), `lake` (formal
-checks) and mdBook (docs only). See [Troubleshooting](troubleshooting.md).
+devnet (Docker plus a healthy local node), `lake` (formal checks) and mdBook (docs only). A
+missing provider key is a `warn` for the studio: the setup dialog will ask for one. See
+[Troubleshooting](troubleshooting.md).
 
 ## 2. Build and launch
 
 ```sh
 cargo build -p rhobuilder-cli
-python3 tools/launch_dsh.py --with-mcp --port 3081 web
+python3 tools/launch_dsh.py
 ```
 
-Open the printed token URL. The sidebar has **Rhobuilder** for readiness, networks,
+Open the printed token URL. On first start the studio asks for a provider and API key with
+the endpoint prefilled. The **Studio** panel chooses the model, permission, agent family
+and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
 primitives, examples, the design composer, project status and testnet preflight. Use
-`--no-open` on a remote/headless machine and `--no-ui` to fall back to the stock shell.
+`--port` to avoid a collision and `--no-open` on a remote machine. The normative contract
+is [Studio contract](studio-spec.md).
 
 ## 3. Start a design
 

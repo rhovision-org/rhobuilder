@@ -9,6 +9,10 @@
 - [Core concepts](concepts.md)
 - [Glossary](glossary.md)
 
+# Studio
+
+- [Studio contract](studio-spec.md)
+
 # Build loop
 
 - [Workflow](workflow.md)

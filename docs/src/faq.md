@@ -29,14 +29,24 @@ See [Glossary](glossary.md) and [Testing and gates](testing.md).
 
 ## Can the studio sign, fund or hold keys?
 
-No. The only UI write is a validated `design.json`. Keygen, funding, signing, deploy
-execute, baseline execute and deep verification are CLI-only with explicit gates. The
-studio shows status and copyable commands.
+No. The UI writes one validated `design.json` and a contained session skill root; it never
+writes code, a scaffold, a key or a deploy. Keygen, funding, signing, deploy execute,
+baseline execute and deep verification are CLI-only with explicit gates. The studio shows
+status and copyable commands.
 
 ## Do I need DeepSeek Harness or an API key?
 
 DSH is the chat/agent shell. The CLI, checks, docs and devnet tool work without an API key.
-Chat needs `DEEPSEEK_API_KEY`; readiness reports it as `setup` when absent.
+The studio starts without one and opens a provider setup dialog; the endpoint is prefilled
+and the key goes to the DSH credential store. A headless run needs a provider key before it
+starts.
+
+## Can I change the model, permission or mode during a session?
+
+Yes for the model, reasoning effort, permission and skills. Model and permission change in
+place; a skill toggle applies from the next turn. DSH locks an agent preset after the first
+turn, so changing the agent family opens a **Rebranch**: a new session in the same
+workspace with an editable continuity brief. The old session stays intact.
 
 ## Should I use the tarball or the source checkout?
 

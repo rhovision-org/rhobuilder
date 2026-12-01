@@ -13,6 +13,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -70,6 +71,257 @@ function bridgeConfig(config) {
     timeoutMs: 20_000,
     maxOutputBytes: 1_000_000,
     registry: config?.registry || join(ROOT, 'registry'),
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// studio catalog, per-session skills and token-scoped presets
+
+const STUDIO_TOKEN = /^[a-z0-9][a-z0-9-]{0,63}$/
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const PROCEDURE_SKILL = 'rhobuilder-build'
+const sessionPresets = new Map()
+
+function studioBase(config) {
+  return config?.workspace || ROOT
+}
+
+function studioSessionsRoot(config) {
+  return join(studioBase(config), '.dsh', 'studio', 'sessions')
+}
+
+function studioSkillsRoot(config) {
+  return join(studioBase(config), '.dsh', 'skills')
+}
+
+function studioService(ctx, name) {
+  try {
+    if (ctx && typeof ctx.get === 'function') return ctx.get(name)
+    return ctx?.[name]
+  } catch {
+    return undefined
+  }
+}
+
+function studioCapabilities(ctx, config) {
+  return {
+    agentPresets: Boolean(studioService(ctx, 'agentPresets')?.register),
+    sessions: Boolean(studioService(ctx, 'sessions')?.binding),
+    skills: true,
+    mcp: Boolean(config?.mcp),
+  }
+}
+
+function studioCatalog(ctx, config) {
+  return {
+    schema: 'rhobuilder.studio-catalog/v1',
+    workspace: config?.workspace || ROOT,
+    providers: Array.isArray(config?.providers) ? config.providers : [],
+    skills: Array.isArray(config?.skills) ? config.skills : [],
+    skillProfiles: config?.skillProfiles || {},
+    families: config?.families || {},
+    defaults: config?.defaults || {},
+    capabilities: studioCapabilities(ctx, config),
+  }
+}
+
+function studioStatus(ctx, config) {
+  return {
+    schema: 'rhobuilder.studio-status/v1',
+    ok: true,
+    capabilities: studioCapabilities(ctx, config),
+    dsh: {
+      tested: '0.2.2-rc.5',
+    },
+  }
+}
+
+function catalogNames(config) {
+  return new Set(
+    (Array.isArray(config?.skills) ? config.skills : [])
+      .map((entry) => String(entry?.name ?? ''))
+      .filter(Boolean),
+  )
+}
+
+function validateSkills(config, names) {
+  if (!Array.isArray(names)) throw Object.assign(new Error('skills must be an array'), { status: 400 })
+  const known = catalogNames(config)
+  const selected = [...new Set(names.map((name) => String(name)))]
+  for (const name of selected) {
+    if (name === PROCEDURE_SKILL) continue
+    if (!SKILL_NAME.test(name) || !known.has(name)) {
+      throw Object.assign(new Error(`skill is not in the catalog: ${name}`), { status: 400 })
+    }
+  }
+  return selected
+}
+
+function containedSkillRoot(token, config) {
+  if (!STUDIO_TOKEN.test(token)) {
+    throw Object.assign(new Error('invalid studio token'), { status: 400 })
+  }
+  const sessions = studioSessionsRoot(config)
+  const root = join(sessions, token, 'skills')
+  const rel = relative(sessions, root)
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw Object.assign(new Error('skill root escapes the studio directory'), { status: 400 })
+  }
+  return root
+}
+
+async function exportSkillsInto(root, names, config) {
+  const selected = validateSkills(config, names)
+  mkdirSync(root, { recursive: true })
+  if (selected.length === 0) {
+    for (const child of readdirSync(root)) {
+      rmSync(join(root, child), { recursive: true, force: true })
+    }
+    return { root, skills: [] }
+  }
+  const requested = selected.includes(PROCEDURE_SKILL)
+    ? selected
+    : [...selected, PROCEDURE_SKILL]
+  const python = process.env.RHOBUILDER_PYTHON || 'python3'
+  const args = [
+    join(ROOT, 'tools', 'export_skills.py'),
+    '--target',
+    'dsh',
+    '--out',
+    root,
+    '--prune',
+    '--json',
+  ]
+  for (const name of requested) args.push('--name', name)
+  const { stdout } = await execFileAsync(python, args, {
+    cwd: ROOT,
+    timeout: 30_000,
+    maxBuffer: 1_000_000,
+    env: process.env,
+  })
+  let report = null
+  try {
+    report = JSON.parse(stdout)
+  } catch {
+    report = null
+  }
+  return { root, skills: requested, report }
+}
+
+async function materializeSkills(token, names, config) {
+  const root = containedSkillRoot(token, config)
+  return exportSkillsInto(root, names, config)
+}
+
+function cloneSessionPresets(config, family, token, skillRoot) {
+  const meta = config?.families?.[family]
+  if (!meta || !Array.isArray(meta.presets) || meta.presets.length === 0) {
+    throw Object.assign(new Error(`unknown agent family: ${family}`), { status: 400 })
+  }
+  const idMap = new Map(
+    meta.presets.map((row) => [row.config.id, `${row.config.id}-${token}`]),
+  )
+  const definitions = []
+  for (const row of meta.presets) {
+    const oldId = row.config.id
+    const newId = idMap.get(oldId)
+    const plugins = JSON.parse(JSON.stringify(row.config.plugins ?? []))
+    for (const plugin of plugins) {
+      if (plugin.id === 'skill-filesystem' && plugin.config) {
+        plugin.config.customSkillDirs = [skillRoot]
+        plugin.config.includeDefaultRoots = false
+        plugin.config.watch = true
+      }
+      if (plugin.id === 'tool-subagent' && Array.isArray(plugin.config?.allowedAgentPresets)) {
+        plugin.config.allowedAgentPresets = plugin.config.allowedAgentPresets.map(
+          (id) => idMap.get(id) || id,
+        )
+      }
+    }
+    definitions.push({
+      id: newId,
+      name: `${meta.label} (${token})`,
+      order: Number(row.config.order ?? 0),
+      plugins,
+    })
+  }
+  return {
+    definitions,
+    rootId: idMap.get(meta.presets[0].config.id),
+    baseRootId: meta.presets[0].config.id,
+  }
+}
+
+async function registerSessionPresets(ctx, config, family, token, skillRoot) {
+  const registry = studioService(ctx, 'agentPresets')
+  const { definitions, rootId, baseRootId } = cloneSessionPresets(config, family, token, skillRoot)
+  if (!registry || typeof registry.register !== 'function') {
+    // The launcher mounted the base family preset; use it with the shared skill root.
+    return { fallback: true, agentPreset: baseRootId, definitions, disposers: [] }
+  }
+  const disposers = []
+  try {
+    // Children first so the root's allowedAgentPresets resolve at activation.
+    for (const definition of [...definitions].reverse()) {
+      const dispose = await registry.register(definition)
+      if (typeof dispose === 'function') disposers.push(dispose)
+    }
+  } catch (error) {
+    for (const dispose of disposers) {
+      try {
+        await dispose()
+      } catch {
+        // The registry may already have dropped the definition.
+      }
+    }
+    throw error
+  }
+  return { fallback: false, agentPreset: rootId, definitions, disposers }
+}
+
+async function cleanupSessionPreset(token) {
+  const entry = sessionPresets.get(token)
+  if (!entry) return false
+  for (const dispose of entry.disposers ?? []) {
+    try {
+      await dispose()
+    } catch {
+      // A disposed preset is already gone.
+    }
+  }
+  if (entry.skillRoot && entry.fallback !== true) {
+    try {
+      rmSync(entry.skillRoot, { recursive: true, force: true })
+    } catch {
+      // The root may already be removed.
+    }
+  }
+  sessionPresets.delete(token)
+  return true
+}
+
+async function readJsonBody(req, res, sendJson) {
+  if (!isJson(req)) {
+    sendJson(res, 400, { ok: false, error: 'content-type must be application/json' })
+    return null
+  }
+  let raw
+  try {
+    raw = await readBody(req)
+  } catch (error) {
+    sendJson(res, error?.status || 400, { ok: false, error: String(error?.message ?? error) })
+    return null
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      sendJson(res, 400, { ok: false, error: 'body must be a JSON object' })
+      return null
+    }
+    return parsed
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'body is not valid JSON' })
+    return null
   }
 }
 
@@ -540,7 +792,32 @@ async function apiHandler(req, res, ctx, config) {
   }
   const path = target.pathname.slice(API.length) || '/'
   const method = req.method || 'GET'
-  const postRoutes = new Set(['/design-validate', '/design-save'])
+  const postRoutes = new Set([
+    '/design-validate',
+    '/design-save',
+    '/studio/preset',
+    '/studio/skills',
+    '/studio/bind',
+  ])
+  if (path === '/studio/preset' && method === 'DELETE') {
+    const token = target.searchParams.get('token') || ''
+    if (!STUDIO_TOKEN.test(token)) {
+      sendJson(res, 400, { ok: false, error: 'invalid studio token' })
+      return
+    }
+    try {
+      const removed = await cleanupSessionPreset(token)
+      sendJson(res, removed ? 200 : 404, {
+        schema: 'rhobuilder.studio-preset/v1',
+        ok: removed,
+        token,
+        removed,
+      })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+    }
+    return
+  }
   if (postRoutes.has(path) && method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'use POST' }, { allow: 'POST' })
     return
@@ -632,6 +909,126 @@ async function apiHandler(req, res, ctx, config) {
     }
     if (path === '/' || path === '/summary') {
       sendJson(res, 200, summary())
+      return
+    }
+    if (path === '/studio/providers') {
+      const providers = Array.isArray(config?.providers) ? config.providers : []
+      sendJson(res, 200, { schema: 'rhobuilder.studio-providers/v1', providers })
+      return
+    }
+    if (path === '/studio/catalog') {
+      sendJson(res, 200, studioCatalog(ctx, config))
+      return
+    }
+    if (path === '/studio/status') {
+      sendJson(res, 200, studioStatus(ctx, config))
+      return
+    }
+    if (path === '/studio/preset') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const token = String(body.token || '')
+      const family = String(body.family || '')
+      const names = Array.isArray(body.skills) ? body.skills : []
+      if (!STUDIO_TOKEN.test(token)) {
+        sendJson(res, 400, { ok: false, error: 'invalid studio token' })
+        return
+      }
+      if (sessionPresets.has(token)) await cleanupSessionPreset(token)
+      let materialized
+      try {
+        materialized = await materializeSkills(token, names, config)
+      } catch (error) {
+        sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
+        return
+      }
+      let registered
+      try {
+        registered = await registerSessionPresets(ctx, config, family, token, materialized.root)
+      } catch (error) {
+        rmSync(materialized.root, { recursive: true, force: true })
+        sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
+        return
+      }
+      if (registered.fallback) {
+        // No runtime registry: share the launcher-mounted family catalog. The console
+        // warns that concurrent sessions in this family share their skill set.
+        try {
+          const shared = await exportSkillsInto(studioSkillsRoot(config), names, config)
+          rmSync(materialized.root, { recursive: true, force: true })
+          materialized = shared
+        } catch (error) {
+          sendJson(res, error?.status || 500, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+          return
+        }
+      }
+      sessionPresets.set(token, {
+        ...registered,
+        token,
+        family,
+        skillRoot: materialized.root,
+        skills: materialized.skills,
+      })
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-preset/v1',
+        ok: true,
+        token,
+        family,
+        agentPreset: registered.agentPreset,
+        fallback: registered.fallback,
+        skillRoot: relative(studioBase(config), materialized.root).split(sep).join('/'),
+        skills: materialized.skills,
+        writes: true,
+      })
+      return
+    }
+    if (path === '/studio/skills') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const token = String(body.token || '')
+      const entry = sessionPresets.get(token)
+      if (!entry) {
+        sendJson(res, 404, { ok: false, error: 'unknown studio token' })
+        return
+      }
+      const names = Array.isArray(body.skills) ? body.skills : []
+      let materialized
+      try {
+        materialized = await exportSkillsInto(entry.skillRoot, names, config)
+      } catch (error) {
+        sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
+        return
+      }
+      entry.skills = materialized.skills
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-skills/v1',
+        ok: true,
+        token,
+        skills: materialized.skills,
+        applies: 'next-turn',
+        fallback: entry.fallback === true,
+      })
+      return
+    }
+    if (path === '/studio/bind') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const token = String(body.token || '')
+      const entry = sessionPresets.get(token)
+      if (!entry) {
+        sendJson(res, 404, { ok: false, error: 'unknown studio token' })
+        return
+      }
+      entry.sessionId = String(body.sessionId || '')
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-bind/v1',
+        ok: true,
+        token,
+        sessionId: entry.sessionId,
+      })
       return
     }
     if (path === '/readiness') {
@@ -737,6 +1134,13 @@ function staticAsset(name, contentType) {
 }
 
 export function apply(ctx, config = {}) {
+  if (typeof ctx.on === 'function') {
+    ctx.on('api-session/removed', (sessionId) => {
+      for (const [token, entry] of sessionPresets) {
+        if (entry.sessionId === sessionId) void cleanupSessionPreset(token)
+      }
+    })
+  }
   const web = ctx.webServer
   web.tapIndex(brandIndex)
   web.register({

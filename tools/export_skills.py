@@ -9,8 +9,9 @@ Targets:
   dsh      <root>/.dsh/skills/<name>/SKILL.md      DeepSeek Harness (directory form)
   claude   <root>/.claude/skills/<name>/SKILL.md   Claude Code (portability)
 
-The catalog is model-visible and expensive. A hard cap of 12 entries (including the
-procedure) and a 32 KiB per-skill body budget are enforced.
+The catalog can grow; a session exports only its active pack. A 24-entry catalog cap and a
+32 KiB per-skill body budget are enforced. `rhobuilder-build` is always exported with a
+catalog selection.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ PROCEDURE_DESCRIPTION = (
     "Guide a new rhovision dApp from idea to a tested, deployable plan: probe, design, "
     "reuse, scaffold, implement, prove, test, plan. Never signs a deploy."
 )
-MAX_SKILLS = 12
+MAX_SKILLS = 24
 MAX_BODY_BYTES = 32 * 1024
 
 TARGETS: dict[str, str] = {
@@ -89,8 +90,22 @@ def render_extra(
 def load_catalog(catalog: Path = CATALOG) -> tuple[list[dict[str, object]], list[str]]:
     document = tomllib.loads(catalog.read_text(encoding="utf-8"))
     entries = list(document.get("skill", []))
-    curated = list(document.get("curated", {}).get("names", []))
+    curated = list(document.get("packs", {}).get("core", {}).get("names", []))
+    if not curated:
+        curated = list(document.get("curated", {}).get("names", []))
     return entries, curated
+
+
+def load_packs(catalog: Path = CATALOG) -> dict[str, list[str]]:
+    document = tomllib.loads(catalog.read_text(encoding="utf-8"))
+    packs = document.get("packs", {})
+    if not isinstance(packs, dict):
+        return {}
+    return {
+        str(name): [str(item) for item in meta.get("names", [])]
+        for name, meta in packs.items()
+        if isinstance(meta, dict)
+    }
 
 
 def validate_catalog(entries: Sequence[dict[str, object]], root: Path) -> None:
@@ -117,10 +132,12 @@ def expected(
     names: Iterable[str] | None = None,
     *,
     source_root: Path | None = None,
+    out_root: Path | None = None,
     with_procedure: bool = True,
 ) -> dict[Path, str]:
     root = Path(root)
     source = Path(source_root) if source_root is not None else root
+    out_base = Path(out_root) if out_root is not None else root
     entries, _ = load_catalog(source / "skills.toml")
     validate_catalog(entries, source)
     selected = None if names is None else set(names)
@@ -133,7 +150,7 @@ def expected(
     for target in targets:
         if target not in TARGETS:
             raise KeyError(f"unknown target: {target}")
-        out = root / TARGETS[target]
+        out = out_base / (TARGETS[target] if out_root is None else "")
         for entry in entries:
             name = str(entry["name"])
             if selected is not None and name not in selected:
@@ -153,6 +170,36 @@ def expected(
                 ),
             )
     return files
+
+
+def prune_expected(files: dict[Path, str], roots: Sequence[Path]) -> list[str]:
+    """Remove only `*/SKILL.md` directories under `roots` that are not expected."""
+    removed: list[str] = []
+    for out in roots:
+        if not out.is_dir():
+            continue
+        expected_names = {
+            path.parent.name for path in files if path.parent.parent == out
+        }
+        for child in out.iterdir():
+            if not child.is_dir() or child.name in expected_names:
+                continue
+            skill = child / "SKILL.md"
+            if skill.is_file():
+                skill.unlink()
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
+                removed.append(str(child))
+    return removed
+
+
+def _safe_out(path: Path, root: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    if resolved == Path(resolved.anchor) or resolved == Path.home().resolve():
+        raise ValueError(f"refusing unsafe --out root: {resolved}")
+    return resolved
 
 
 def write_expected(files: dict[Path, str]) -> int:
@@ -208,19 +255,41 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", choices=["all", *TARGETS], default="all")
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--out", type=Path, default=None, help="override the target root")
     parser.add_argument("--name", action="append", help="export only this catalog name")
     parser.add_argument("--check", action="store_true", help="compare without writing")
+    parser.add_argument("--prune", action="store_true", help="remove stale skill directories")
+    parser.add_argument("--catalog-json", action="store_true", help="print the catalog and exit")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--no-procedure", action="store_true")
     args = parser.parse_args()
 
+    if args.catalog_json:
+        entries, curated = load_catalog(ROOT / "skills.toml")
+        print(
+            json.dumps(
+                {
+                    "schema": "rhobuilder.skills-catalog/v1",
+                    "skills": entries,
+                    "packs": load_packs(ROOT / "skills.toml"),
+                    "curated": curated,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     targets = list(TARGETS) if args.target == "all" else [args.target]
     try:
+        out_root = _safe_out(args.out, args.root) if args.out is not None else None
+        if out_root is not None and len(targets) != 1:
+            raise ValueError("--out needs exactly one --target")
         files = expected(
             args.root,
             targets,
             args.name,
             source_root=ROOT,
+            out_root=out_root,
             with_procedure=not args.no_procedure,
         )
     except (KeyError, ValueError, OSError) as exc:
@@ -230,7 +299,11 @@ def main() -> int:
             print(f"export_skills: {exc}", file=sys.stderr)
         return 1
 
-    roots = [args.root / TARGETS[target] for target in targets]
+    roots = (
+        [out_root]
+        if out_root is not None
+        else [args.root / TARGETS[target] for target in targets]
+    )
     if args.check:
         report = check_expected(files, roots)
         if args.json:
@@ -243,10 +316,22 @@ def main() -> int:
         return 0 if report["ok"] else 1
 
     written = write_expected(files)
+    removed = prune_expected(files, roots) if args.prune else []
     if args.json:
-        print(json.dumps({"schema": "rhobuilder.skill-export/v1", "ok": True, "files": written}))
+        print(
+            json.dumps(
+                {
+                    "schema": "rhobuilder.skill-export/v1",
+                    "ok": True,
+                    "files": written,
+                    "pruned": removed,
+                }
+            )
+        )
     else:
         print(f"export_skills: wrote {written} skill file(s)")
+        for path in removed:
+            print(f"  pruned: {path}")
     return 0
 
 

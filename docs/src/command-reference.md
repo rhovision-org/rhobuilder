@@ -157,7 +157,7 @@ instead of the error envelope.
 
 | Command | Purpose |
 |---|---|
-| `python3 tools/launch_dsh.py [--check|--print-config]` | DSH readiness and overlay; `web`/`headless` launch. |
+| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. |
 | `python3 tools/devnet.py status|start|wait|onboard` | Safe local devnet lifecycle. |
 | `python3 tools/package_release.py --check --build --self-test` | Complete release tarball. |
 | `python3 tools/check_registry.py` | Registry shape/identity. |

@@ -52,8 +52,63 @@ name = "rhobuilder-standards"
 description = "Apply the rhovision repo standard: contracts/spec/harness/crates/web/docs/audit layout, Makefile targets, graph and flow manifests, status labels, pins and secrets."
 path = "skills/rhobuilder-standards/SKILL.md"
 
-# Curated subsets. `--skills curated` exports the build loop plus the platform rules;
-# `--skills full` exports every entry above.
+[[skill]]
+name = "rhobuilder-agent-coordination"
+description = "Coordinate a rhobuilder planner, domain leads and specialists: brief shape, task lifecycle, delegation depth, report reading and the stop conditions."
+path = "skills/rhobuilder-agent-coordination/SKILL.md"
+
+[[skill]]
+name = "rhobuilder-studio-ops"
+description = "Operate the rhobuilder studio: launch, provider setup, session console, skill packs, permission modes, rebranch and safe troubleshooting without touching keys."
+path = "skills/rhobuilder-studio-ops/SKILL.md"
+
+# Named active sets. A session exports one pack (or a custom selection); the catalog can
+# grow without spending prompt space on every skill. `core` is the default.
+[packs.core]
+names = [
+  "rhobuilder-rholang",
+  "rhobuilder-rholo-platform",
+  "rhobuilder-dapp-design",
+  "rhobuilder-primitive-reuse",
+  "rhobuilder-testing",
+  "rhobuilder-deploy",
+  "rhobuilder-standards",
+  "rhobuilder-agent-coordination",
+]
+
+[packs.formal]
+names = [
+  "rhobuilder-lean4",
+  "rhobuilder-coc-types",
+  "rhobuilder-rho-calculus",
+]
+
+[packs.review]
+names = [
+  "rhobuilder-rholang",
+  "rhobuilder-primitive-reuse",
+  "rhobuilder-testing",
+  "rhobuilder-standards",
+  "rhobuilder-agent-coordination",
+]
+
+[packs.full]
+names = [
+  "rhobuilder-rholang",
+  "rhobuilder-rholo-platform",
+  "rhobuilder-rho-calculus",
+  "rhobuilder-coc-types",
+  "rhobuilder-lean4",
+  "rhobuilder-testing",
+  "rhobuilder-deploy",
+  "rhobuilder-dapp-design",
+  "rhobuilder-primitive-reuse",
+  "rhobuilder-standards",
+  "rhobuilder-agent-coordination",
+  "rhobuilder-studio-ops",
+]
+
+# Back-compat alias for `--skills curated`; keep it equal to `core`.
 [curated]
 names = [
   "rhobuilder-rholang",
@@ -63,4 +118,5 @@ names = [
   "rhobuilder-testing",
   "rhobuilder-deploy",
   "rhobuilder-standards",
+  "rhobuilder-agent-coordination",
 ]

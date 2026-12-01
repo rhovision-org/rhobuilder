@@ -29,9 +29,15 @@ def args_for(**overrides):
         "api_key_env": None,
         "model": "deepseek-v4-flash",
         "reasoning_effort": None,
-        "study": "none",
+        "study": None,
         "mode": "headless",
+        "provider": None,
+        "preset": None,
+        "workspace": None,
         "with_mcp": False,
+        "no_mcp": True,
+        "headless": False,
+        "web": False,
         "no_ui": False,
         "port": None,
         "no_open": False,
@@ -43,7 +49,7 @@ def args_for(**overrides):
         "rhobuilder": None,
         "node": None,
         "no_npx": True,
-        "skills": "curated",
+        "skills": "core",
         "root": launch_dsh.ROOT,
     }
     values.update(overrides)
@@ -82,7 +88,52 @@ class OverlayTests(unittest.TestCase):
         preset = next(item for item in items if item.get("id") == "preset-rhobuilder")
         self.assertEqual(preset["config"]["id"], "rhobuilder")
         registry = next(row for row in overlay if row.get("id") == "agent-preset-registry")
+        self.assertEqual(registry["config"]["default"], "rhobuilder-planner")
+        ids = [item.get("id") for item in items]
+        self.assertIn("preset-rhobuilder-reviewer", ids)
+        self.assertIn("preset-rhobuilder-prover", ids)
+        self.assertIn("preset-rhobuilder-planner", ids)
+        self.assertIn("preset-rhobuilder-lead-contracts", ids)
+        self.assertIn("preset-rhobuilder-specialist-rholang", ids)
+
+    def test_web_overlay_leaves_provider_rows_to_settings(self) -> None:
+        overlay = launch_dsh.build_overlay(args_for(mode="web"), self.config, self.cli)
+        ids = [row.get("id") for row in overlay]
+        self.assertNotIn("llm-deepseek", ids)
+        self.assertNotIn("llm-pi-ai", ids)
+        account = next(row for row in overlay if row.get("id") == "llm-deepseek-account")
+        self.assertTrue(account["disabled"])
+        default = next(row for row in overlay if row.get("id") == "agent-default-model")
+        self.assertEqual(default["config"], {"provider": "", "model": ""})
+        models = next(row for row in overlay if row.get("id") == "ui-settings-models")
+        self.assertFalse(models["config"]["credentialOnboarding"])
+
+    def test_headless_provider_uses_the_declared_route(self) -> None:
+        overlay = launch_dsh.build_overlay(
+            args_for(mode="headless", provider="openai", model="gpt-5.5"),
+            self.config,
+            self.cli,
+        )
+        route = next(row for row in overlay if row.get("id") == "llm-pi-ai")
+        self.assertEqual(route["config"]["providers"]["openai"]["baseURL"], "https://api.openai.com/v1")
+        self.assertEqual(route["config"]["providers"]["openai"]["models"], [{"id": "gpt-5.5"}])
+        self.assertTrue(next(row for row in overlay if row.get("id") == "llm-deepseek")["disabled"])
+        default = next(row for row in overlay if row.get("id") == "agent-default-model")
+        self.assertEqual(default["config"], {"provider": "openai", "model": "gpt-5.5"})
+
+    def test_solo_family_defaults_to_the_base_persona(self) -> None:
+        overlay = launch_dsh.build_overlay(
+            args_for(mode="web", preset="solo"), self.config, self.cli
+        )
+        registry = next(row for row in overlay if row.get("id") == "agent-preset-registry")
         self.assertEqual(registry["config"]["default"], "rhobuilder")
+
+    def test_pair_family_defaults_to_the_architect(self) -> None:
+        overlay = launch_dsh.build_overlay(
+            args_for(mode="web", preset="pair"), self.config, self.cli
+        )
+        registry = next(row for row in overlay if row.get("id") == "agent-preset-registry")
+        self.assertEqual(registry["config"]["default"], "rhobuilder-architect")
 
     def test_no_ui_omits_the_ui_and_brand_override(self) -> None:
         overlay = launch_dsh.build_overlay(
@@ -126,22 +177,41 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(check.status, "setup")
         self.assertIn("DEEPSEEK_API_KEY", check.detail)
 
-    def test_study_build_headless_inserts_the_registry(self) -> None:
+    def test_headless_inserts_the_registry_and_hierarchy(self) -> None:
         overlay = launch_dsh.build_overlay(
-            args_for(study="build", mode="headless"), self.config, self.cli
+            args_for(mode="headless"), self.config, self.cli
         )
         inserts = [row["insert"] for row in overlay if "insert" in row]
         ids = [item.get("id") for batch in inserts for item in batch]
         self.assertIn("agent-preset-registry", ids)
-        self.assertIn("preset-rhobuilder-architect", ids)
+        self.assertIn("preset-rhobuilder-planner", ids)
+        self.assertIn("preset-rhobuilder-lead-contracts", ids)
+        self.assertIn("preset-rhobuilder-specialist-rholang", ids)
 
-    def test_study_build_web_overwrites_the_registry(self) -> None:
+    def test_hierarchy_delegation_depth_is_bounded(self) -> None:
         overlay = launch_dsh.build_overlay(
-            args_for(study="build", mode="web"), self.config, self.cli
+            args_for(mode="web"), self.config, self.cli
         )
-        overwrites = [row for row in overlay if row.get("id") == "agent-preset-registry"]
-        self.assertEqual(len(overwrites), 1)
-        self.assertEqual(overwrites[0]["config"]["default"], "rhobuilder-architect")
+        items = [item for row in overlay if "insert" in row for item in row["insert"]]
+        by_id = {item["config"]["id"]: item for item in items if item.get("name") == "@deepseek-ai/dsh-agent-preset"}
+        planner = by_id["rhobuilder-planner"]
+        planner_sub = next(p for p in planner["config"]["plugins"] if p.get("id") == "tool-subagent")
+        self.assertEqual(planner_sub["config"]["maxDepth"], 2)
+        lead = by_id["rhobuilder-lead-contracts"]
+        lead_sub = next(p for p in lead["config"]["plugins"] if p.get("id") == "tool-subagent")
+        self.assertEqual(lead_sub["config"]["maxDepth"], 1)
+        specialist = by_id["rhobuilder-specialist-rholang"]
+        self.assertFalse(any(p.get("id") == "tool-subagent" for p in specialist["config"]["plugins"]))
+
+    def test_web_always_mounts_the_family_roster(self) -> None:
+        overlay = launch_dsh.build_overlay(
+            args_for(mode="web", preset="solo"), self.config, self.cli
+        )
+        inserts = [row["insert"] for row in overlay if "insert" in row]
+        ids = [item.get("id") for batch in inserts for item in batch]
+        self.assertIn("preset-rhobuilder-architect", ids)
+        self.assertIn("preset-rhobuilder-reviewer", ids)
+        self.assertIn("preset-rhobuilder-prover", ids)
 
     def test_yaml_renders_a_mapping_and_list(self) -> None:
         text = launch_dsh.render_yaml(
@@ -152,12 +222,135 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("        a:", text)
         self.assertIn("          - 1", text)
 
-    def test_curated_selection_includes_the_procedure(self) -> None:
-        names = launch_dsh._skill_selection(args_for(skills="curated"), self.config)
+    def test_core_pack_includes_the_procedure(self) -> None:
+        names = launch_dsh._skill_selection(args_for(skills="core"), self.config)
         self.assertIn("rhobuilder-build", names)
         self.assertIn("rhobuilder-rholang", names)
+        self.assertIn("rhobuilder-agent-coordination", names)
         self.assertIsNone(launch_dsh._skill_selection(args_for(skills="full"), self.config))
         self.assertEqual(launch_dsh._skill_selection(args_for(skills="none"), self.config), [])
+        formal = launch_dsh._skill_selection(args_for(skills="formal"), self.config)
+        self.assertIn("rhobuilder-lean4", formal)
+
+    def test_provider_table_is_shipped_with_endpoints(self) -> None:
+        providers = self.config["providers"]
+        self.assertEqual(
+            set(providers),
+            {"deepseek", "openai", "anthropic", "kimi", "minimax", "custom"},
+        )
+        self.assertEqual(providers["deepseek"]["route"], "llm-deepseek")
+        self.assertEqual(providers["openai"]["base_url"], "https://api.openai.com/v1")
+        self.assertTrue(providers["anthropic"]["base_url"].startswith("https://"))
+
+    def test_ui_row_passes_the_studio_catalog(self) -> None:
+        row = launch_dsh._ui_row(args_for(mode="web"), self.cli, self.config)
+        config = row["config"]
+        self.assertIn("providers", config)
+        self.assertIn("skills", config)
+        self.assertEqual(config["defaults"]["family"], "team")
+        self.assertEqual(config["defaults"]["skillProfile"], "core")
+        self.assertIn("core", config["skillProfiles"])
+        self.assertIn("formal", config["skillProfiles"])
+        self.assertTrue(any(item["slug"] == "deepseek" for item in config["providers"]))
+
+
+class ProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+        self.config = launch_dsh.load_config()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_stored_key_refs_reads_only_the_refs_map(self) -> None:
+        (self.home / ".credentials.yaml").write_text(
+            "version: 1\nrefs:\n  OPENAI_API_KEY:\n    kind: api-key\n"
+            "  DEEPSEEK_API_KEY:\n    kind: api-key\nother:\n  value: hidden\n",
+            encoding="utf-8",
+        )
+        refs = launch_dsh.stored_key_refs(self.home)
+        self.assertEqual(refs, {"OPENAI_API_KEY", "DEEPSEEK_API_KEY"})
+
+    def test_available_providers_honors_environment_and_store(self) -> None:
+        (self.home / ".credentials.yaml").write_text(
+            "refs:\n  OPENAI_API_KEY:\n    kind: api-key\n", encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test"}, clear=False):
+            available = launch_dsh.available_providers(self.config, self.home)
+        self.assertIn("openai", available)
+        self.assertIn("anthropic", available)
+        self.assertNotIn("deepseek", available)
+
+    def test_probe_key_is_warn_for_web_and_setup_for_headless(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            web = launch_dsh._probe_key(args_for(mode="web", provider="deepseek"), self.config, self.home)
+            headless = launch_dsh._probe_key(
+                args_for(mode="headless", provider="deepseek"), self.config, self.home
+            )
+        self.assertEqual(web.status, "warn")
+        self.assertEqual(headless.status, "setup")
+
+    def test_probe_key_reads_the_store(self) -> None:
+        (self.home / ".credentials.yaml").write_text(
+            "refs:\n  DEEPSEEK_API_KEY:\n    kind: api-key\n", encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, {}, clear=True):
+            check = launch_dsh._probe_key(
+                args_for(mode="headless", provider="deepseek"), self.config, self.home
+            )
+        self.assertEqual(check.status, "ok")
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name) / "checkout"
+        self.home = Path(self.temp.name) / "home"
+        self.root.mkdir()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_first_launch_pins_the_checkout(self) -> None:
+        report = launch_dsh.ensure_workspace(self.root, self.home, write=True)
+        self.assertTrue(report.changed)
+        store = self.home / "storages" / "workspace.json"
+        self.assertTrue(store.is_file())
+        self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
+        data = launch_dsh._workspace_store(store)
+        self.assertEqual(data["unit"], {"name": "workspace", "version": 2})
+        record = next(iter(data["tables"]["workspaces"].values()))
+        self.assertEqual(record["path"], str(self.root.resolve()))
+
+    def test_second_workspace_is_added_first_without_losing_order(self) -> None:
+        launch_dsh.ensure_workspace(self.root, self.home, write=True)
+        other = Path(self.temp.name) / "other"
+        other.mkdir()
+        launch_dsh.ensure_workspace(self.root, self.home, write=True, workspace=other)
+        store = self.home / "storages" / "workspace.json"
+        data = launch_dsh._workspace_store(store)
+        order = data["global"]["workspaceIds"]
+        self.assertEqual(len(order), 2)
+        default = data["global"]["defaultWorkspaceId"]
+        self.assertEqual(data["tables"]["workspaces"][default]["path"], str(other.resolve()))
+
+
+class ParserTests(unittest.TestCase):
+    def test_default_mode_is_none_and_headless_flag_wins(self) -> None:
+        args = launch_dsh.parser().parse_intermixed_args([])
+        self.assertIsNone(args.mode)
+        args = launch_dsh.parser().parse_intermixed_args(
+            launch_dsh._argv_with_mode(["--headless", "Design a service"])
+        )
+        self.assertEqual(args.mode, "headless")
+        self.assertEqual(args.task, ["Design a service"])
+
+    def test_check_is_an_escape_hatch(self) -> None:
+        args = launch_dsh.parser().parse_intermixed_args(
+            launch_dsh._argv_with_mode(["--check"])
+        )
+        self.assertEqual(args.mode, "check")
 
 
 class ResolveTests(unittest.TestCase):

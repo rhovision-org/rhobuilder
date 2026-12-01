@@ -1,0 +1,393 @@
+# Studio contract
+
+This chapter is the authoritative contract for the integrated rhobuilder studio. It is
+normative: **MUST**, **MUST NOT**, **SHOULD** and **MAY** carry their usual meaning. The
+machine-readable identifier is `rhobuilder.studio-spec/v1`.
+
+The studio is one product surface. A user launches it once, connects a model provider,
+and then chooses the model, permission, skills, agent family and workspace per session.
+Nothing that the studio exposes is locked behind a launcher mode or a command-line flag.
+
+## Purpose and scope
+
+`rhobuilder` turns an idea into a design, a scaffold, a checked project and a deploy plan
+for a rholo dApp. The studio is the UI-first path through that loop. The CLI, plugin and MCP
+server remain supported automation surfaces, but they are not alternative products.
+
+This contract covers:
+
+- the single launch path and its automation escape hatches;
+- the session lifecycle and what may change during a session;
+- the skill catalog, packs and active-set materialization;
+- provider and API-key onboarding, with preloaded endpoints;
+- the planner → leads → specialists coordination model;
+- the write and secret boundaries of every studio surface.
+
+It does not redefine the design document, the reuse gate, the canonical gates or the chain
+semantics. Those remain authoritative in [Design and reuse](design.md),
+[Canonical gates](gates.md) and [Security model](security.md).
+
+## Goals
+
+1. **One launch.** A user runs the launcher with no arguments and reaches the studio. There
+   is no user-facing `web`/`headless`, `--study`, `--skills` or `--with-mcp` choice.
+2. **Everything in the UI.** Provider/model, reasoning effort, permission mode, skill pack,
+   agent family, workspace and session actions are visible and selectable in the studio.
+3. **Per-session choice.** Every new session carries an explicit profile; defaults are
+   visible and overridable.
+4. **Mid-session change where the runtime allows it.** Model, reasoning effort, permission
+   and skills change in place. Agent family changes through a one-click, context-preserving
+   rebranch. Nothing pretends to be a hot swap when it is not.
+5. **Provider onboarding at launch.** When no route can serve a request, the studio asks for
+   a provider and API key on start, with the provider endpoints preloaded.
+6. **One coordination model.** The default agent roster is a planner, domain leads,
+   per-skill specialists and a reviewer. Solo and pair profiles remain available so a user
+   can downshift without relaunching.
+7. **Truthful state.** `owed`, `not_run` and `refused` are first-class outcomes, not errors
+   to hide.
+
+## Non-goals
+
+The studio MUST NOT sign, fund, deploy, hold key material, or display a credential value.
+It MUST NOT offer mainnet deploys, a multi-user hosted service, or a fork of the DSH web
+front end. It MUST NOT replace the CLI's explicit live gates or the MCP server's read-only
+contract. It MUST NOT silently rewrite a project, a sibling repository or a generated
+contract.
+
+## UX principles
+
+- **One entry point.** The launcher opens the studio. Automation flags are documented in
+  one place and never appear in the first-run path.
+- **Progressive disclosure.** The dashboard carries the build loop; the Studio panel
+  carries session controls; advanced details (raw evidence, tokens, capability probes) are
+  revealed on demand.
+- **Recoverable changes.** Switching agent family opens a new session and leaves the old
+  one intact. Skill and model changes are reversible.
+- **Contained writes.** Every write has a named root and an explicit refusal path. The
+  studio never writes a key, a contract, a scaffold or a deploy.
+- **Honest labels.** A control that applies from the next turn says so. A preset that
+  cannot be swapped says so and offers the rebranch instead.
+
+## Launch model
+
+```text
+launch-rhobuilder.sh          (packaged)
+python3 tools/launch_dsh.py   (source checkout)
+              │
+              ▼
+        DSH web profile + rhobuilder overlay
+              │
+              ├── studio UI + rhobuilder plugin + read-only MCP
+              ├── pinned checkout workspace
+              └── all agent families and the full skill catalog mounted
+```
+
+Both commands MUST start the web studio when given no mode argument. The launcher MUST pin
+the checkout as the DSH workspace so that `AGENTS.md` and `.dsh/skills` are discovered.
+It MUST write a repo-local `DSH_HOME` unless one is supplied.
+
+Automation escape hatches are supported but are not the product:
+
+| Command | Use |
+|---|---|
+| `--check --json` | Read-only readiness envelope; never launches DSH. |
+| `--print-config [web]` | Print the generated overlay; never launches DSH. |
+| `--dry-run` | Print the overlay and argv; write nothing. |
+| `--headless --provider <slug> --model <id> "…"` | One-shot scripted run; requires a key. |
+
+`--headless` and `--check` MUST NOT be presented as the normal start path. `--study` is
+retired; passing it MUST fail with a migration hint that names `--preset`.
+
+## Session model
+
+A session is a DSH conversation bound to one workspace and one agent preset. The studio
+MUST show the active session profile and MUST make the following choices available.
+
+| Capability | Per session | During session | Mechanism |
+|---|---|---|---|
+| Provider + model | yes | yes | `remote.session.selectModel` |
+| Reasoning effort | yes | yes | `remote.session.selectModel` |
+| Permission mode | yes | yes | `session.command('/permission <preset>')` |
+| Skills | yes | yes, from the next turn | watched per-session skill root |
+| Agent family | yes | **rebranch** | new session + editable continuity brief |
+| Workspace | yes | new session | `sessions.create({workspaceId})` |
+| MCP / tools | yes | new session or rebranch | preset composition; MCP is mounted read-only by default |
+| Design/project context | persists | persists | `design.json` and project files |
+
+Constraints:
+
+- The permission control MUST offer `read-only` and `workspace-write`. It MUST NOT offer
+  `danger-full-access`.
+- An agent family selected before the first turn MAY be applied directly. After the first
+  turn, DSH refuses a preset swap; the studio MUST offer a rebranch and MUST NOT claim a
+  hot swap.
+- A skill toggle rewrites a watched directory. The studio MUST label it "applies from the
+  next turn" and MUST NOT claim the current turn changed.
+- Changing workspace is a new-session action. The studio MUST NOT move an existing session.
+
+The logical profile is:
+
+```json
+{
+  "schema": "rhobuilder.session-profile/v1",
+  "workspace": "<registered workspace path>",
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "reasoningEffort": "high",
+  "permission": "workspace-write",
+  "family": "team",
+  "skills": ["rhobuilder-rholang", "rhobuilder-dapp-design"],
+  "mcp": true
+}
+```
+
+The profile is a view over DSH settings, credentials and session projection. It is not a
+second source of truth.
+
+### Rebranch
+
+A rebranch MUST:
+
+1. read a bounded excerpt of the source session;
+2. build an editable brief containing the objective, decisions, open work and file or
+   design references, capped at approximately 12 KiB;
+3. create a new session in the same workspace with the selected family and skills;
+4. send the brief as the first user message;
+5. leave the source session intact and show its id;
+6. label the action as a continuity rebranch, not a preset switch.
+
+## Skill model
+
+Skills are Markdown files with a model-visible description. They are not executable code.
+The catalog lives in `skills.toml`; the active set is what the session's skill root
+contains.
+
+- **Catalog.** Every `[[skill]]` entry with `name`, `description` and `path`. The catalog
+  MAY be larger than one session's prompt budget.
+- **Packs.** Named subsets in `skills.toml` (`core`, `formal`, `review`, `full`). `core` is
+  the default and carries the build loop. A user MAY select a pack or an individual set.
+- **Active set.** Only the selected skills are exported to the session root. The hard cap
+  applies to the exported set, not the catalog size.
+- **Materialization.** The launcher writes `.dsh/skills` and `$DSH_HOME/skills`. A studio
+  session MAY use a token-scoped root
+  `.dsh/studio/sessions/<token>/skills`, materialized from the validated catalog.
+- **Freshness.** `dsh-skill-filesystem` watches skill roots. A rewrite invalidates the
+  catalog; the next turn sees the change. The studio MUST describe that latency.
+- **Concurrency.** Two sessions with different skill sets SHOULD use different token-scoped
+  roots. If the runtime cannot register a scoped preset, the fallback MAY use a shared
+  family root and MUST warn that concurrent sessions share their skill set.
+- **Validation.** A name that is not in the catalog is refused with `400` and nothing is
+  written. A path that escapes the contained root is refused.
+
+Critical platform rules MUST stay inline in each `SKILL.md`. DSH does not auto-read
+`references/`.
+
+## Provider model
+
+Providers are declarative. A provider entry names a route, an endpoint, an environment
+reference and its models. The studio MUST preload the endpoints; the user is not expected
+to know them.
+
+```toml
+[providers.deepseek]
+label = "DeepSeek"
+route = "llm-deepseek"
+provider = "deepseek-official"
+api_key_env = "DEEPSEEK_API_KEY"
+base_url = "https://api.deepseek.com/anthropic"
+api = "anthropic-messages"
+default_model = "deepseek-flash"
+models = ["deepseek-flash", "deepseek-v4-pro"]
+```
+
+A route that starts with `llm-pi-ai` writes to the settings namespace
+`llm-pi-ai.providers.<provider>`; `llm-deepseek` writes to `llm-deepseek`. A custom gateway
+MAY be configured with a user-supplied base URL and model id.
+
+On a web launch:
+
+- The studio MUST start even when no key is configured.
+- The overlay MUST NOT configure the provider rows; an overlay config shadows later
+  settings writes.
+- The overlay MUST disable the account route and leave the default model empty.
+- The SetupGate MUST appear when the model catalog has no groups.
+- The composer MUST stay blocked until a model is routable.
+- Once a catalog exists, the studio SHOULD select the provider's declared default model.
+- The Studio panel MUST let the user connect or update a provider at any time.
+
+Secrets:
+
+- The key MUST be written through the DSH credential store, never to the repository or a
+  design file.
+- The key MUST NOT be logged, returned by a host route, placed in a URL, or persisted in
+  browser storage.
+- `credentials.describe` returns configured/unconfigured state, never values.
+- The key input MUST be a password field and MUST be cleared on success.
+
+## Agent coordination model
+
+The default family is **team**: planner → domain leads → per-skill specialists → reviewer.
+
+```text
+planner
+├── lead: contracts   (rholang, rho-calculus, coc-types, dapp-design, reuse)
+├── lead: proof       (lean4)
+├── lead: delivery    (testing, deploy, standards, platform, coordination, studio ops)
+└── reviewer          (crosscutting verification; leaf)
+```
+
+- The planner owns the plan, selects a lead, and composes the final answer.
+- A lead delegates only to its own group's specialists and does not report outside the
+  planner.
+- A specialist is scoped to one skill and MUST NOT delegate.
+- The reviewer is a leaf.
+- Delegation depth is 2. The active-subagent pool is bounded by `max_active_subagents`.
+- The team task limit is `[studio.families.team].max_tasks`.
+- A team-on-team preset MUST be refused by the `allowedAgentPresets` and `maxDepth`
+  configuration.
+
+The studio MUST also offer:
+
+| Family | Shape | Use |
+|---|---|---|
+| `team` | planner → leads → specialists → reviewer | Full build |
+| `pair` | architect → reviewer | Fast review of a design or contract |
+| `solo` | architect only | Small edits and questions |
+
+The family roster MUST be mounted at launch so that a session can select it without a
+relaunch. The stock Agent Teams board remains the coordination surface; the studio selects
+the family and reports the active preset.
+
+## Security boundaries
+
+| Surface | May write | Must not write |
+|---|---|---|
+| Launcher | `.dsh/patches/*.yml`, `.dsh/skills`, `.dsh/studio/...`, `$DSH_HOME/skills`, the workspace store | Arbitrary workspace files; keys in logs |
+| Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots; the in-memory preset registry | Credential values; arbitrary paths; another session's root |
+| Browser | DSH settings, credentials, prompts and commands through the supported APIs | Keys in logs, storage, URLs or design files |
+| Plugin / MCP | Read and plan CLI calls | Signing, funding, applying a scaffold without confirmation |
+
+Every studio route MUST pass DSH's connection admission fence. A token-scoped skill root
+MUST be validated against the same containment rules as the design save: no absolute
+paths, no `..`, no symlink escape, and no writes outside the named root.
+
+The studio MUST NOT return keystores, private keys, funded addresses, environment values
+or provider credentials. The existing `sanitize()` strip remains in force; the stronger
+control is that credential values never enter the host.
+
+## Data shapes
+
+Launcher configuration:
+
+```toml
+[studio]
+default_family = "team"
+default_skill_profile = "core"
+
+[studio.families.team]
+label = "Planner team"
+root = "planner"
+max_depth = 2
+max_tasks = 64
+
+[studio.families.pair]
+label = "Pair (architect + reviewer)"
+root = "architect"
+children = ["reviewer"]
+max_depth = 1
+max_tasks = 8
+
+[studio.families.solo]
+label = "Solo architect"
+root = "architect"
+max_depth = 0
+max_tasks = 0
+```
+
+Studio routes, all under `/rhobuilder/api/studio`:
+
+| Method | Path | Envelope |
+|---|---|---|
+| GET | `/catalog` | `rhobuilder.studio-catalog/v1` — providers, skills, packs, families, defaults, capabilities |
+| GET | `/providers` | `rhobuilder.studio-providers/v1` — declarations only |
+| GET | `/status` | `rhobuilder.studio-status/v1` — capability probe |
+| POST | `/preset` | `rhobuilder.studio-preset/v1` — `{token, agentPreset, skillRoot, capabilities}` |
+| POST | `/skills` | `rhobuilder.studio-skills/v1` — `{token, skills, applies: "next-turn"}` |
+| POST | `/bind` | `rhobuilder.studio-bind/v1` — `{token, sessionId}` |
+| DELETE | `/preset?token=…` | `rhobuilder.studio-preset/v1` — cleanup result |
+
+Tokens MUST match `^[a-z0-9][a-z0-9-]{0,63}$`.
+
+## Status vocabulary
+
+| Term | Meaning |
+|---|---|
+| `implemented` | The code path exists and its tests pass. |
+| `scaffold` | Generated structure only; not finished. |
+| `owed` | Known missing work, recorded honestly. |
+| `not_run` | The check could not run; never treated as a pass. |
+| `refused` | A gate or containment rule rejected the action. |
+| `proved-model` | A shallow Lean model exists; not a Rholang refinement. |
+| `draft` | A design saved but not yet validated. |
+| `gated` | A live network path that needs explicit approval. |
+
+The canonical project status table remains in [the rhobuilder index](index.md#status).
+
+## Acceptance criteria
+
+| Id | Criterion | Proof |
+|---|---|---|
+| AC1 | No-argument launch reaches the studio. | Launcher test + manual step 1. |
+| AC2 | No-key launch shows SetupGate and blocks the composer. | Client test + manual step 1. |
+| AC3 | Saving a provider stores the endpoint and key and unblocks the composer. | Host/client tests + manual step 2. |
+| AC4 | Provider endpoints are preloaded and no host response contains a secret. | Host test. |
+| AC5 | A session can select team, pair or solo and a skill pack. | Client test + manual step 3. |
+| AC6 | Model and reasoning change mid-session. | Manual step 4. |
+| AC7 | A skill toggle applies from the next turn. | Host test + manual step 5. |
+| AC8 | Permission can switch to read-only and refuses a write. | Manual step 6. |
+| AC9 | A family change offers a rebranch and leaves the old session intact. | Client test + manual step 7. |
+| AC10 | The planner hierarchy delegates two levels and refuses a third. | Launcher test. |
+| AC11 | The full catalog is selectable; curated is the default. | Catalog test. |
+| AC12 | Unknown skill names and escaping roots are refused with `400`. | Host test. |
+| AC13 | Relaunch with the same `DSH_HOME` preserves provider, model and workspace. | Manual step 8. |
+| AC14 | `--check --json`, `--print-config web` and `--dry-run` still work. | Launcher test. |
+| AC15 | `make check` and `make docs-check` pass. | CI. |
+
+## Compatibility and evolution
+
+The studio targets DSH `0.2.2-rc.5`, pinned in `agents/deepseek/harness.toml`. It MUST
+probe the runtime before using `agentPresets.register`, `sessions.create` or
+`remote.skills.list`, and MUST fall back to the launcher-mounted family presets when a
+capability is unavailable. A fallback MUST be visible in the Studio status, not silent.
+
+Provider and family data are configuration, not code. Adding a provider or a family MUST
+require only a `harness.toml` edit plus its prompt or model data. Adding a skill MUST
+require only a `skills.toml` entry, its `SKILL.md`, and the existing export check.
+
+## Manual verification run-book
+
+Use a scratch `DSH_HOME` and test keys; never a funded key.
+
+```sh
+export DSH_HOME=/tmp/rb-studio-check
+rm -rf "$DSH_HOME"
+unset DEEPSEEK_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY MOONSHOT_API_KEY MINIMAX_API_KEY
+
+# 1. One-command, no-key launch
+python3 tools/launch_dsh.py --dsh-home "$DSH_HOME" --no-open
+
+# 2. Connect a provider; expect the endpoint prefilled and the composer unblocked.
+# 3. Start a team session with the core pack.
+# 4. Change the model; the next response uses it.
+# 5. Toggle a skill off and on; the catalog changes from the next turn.
+# 6. Switch to read-only; a write is refused. Switch back and retry.
+# 7. Rebranch to pair; the new session carries the brief; the old session remains.
+# 8. Relaunch with the same DSH_HOME; provider, model and workspace persist.
+# 9. Automation:
+python3 tools/launch_dsh.py --check --json
+python3 tools/launch_dsh.py --headless --provider deepseek --model deepseek-flash \
+  --dsh-home "$DSH_HOME" "Probe the devnet and summarize readiness"
+```
+
+Steps that require a live model are `not_run` until they are actually executed. A green
+`--check` or a mounted overlay is not evidence that a model answered.

@@ -44,7 +44,9 @@ python3 tools/launch_dsh.py --check --json
 ```
 
 A source build is the fastest way to work on the builder itself. The CLI defaults to
-`registry/` and `templates/dapp/` in the current checkout.
+`registry/` and `templates/dapp/` in the current checkout. Start the studio with
+`python3 tools/launch_dsh.py` and no mode argument; the first start asks for a provider and
+API key if none is configured.
 
 ## Complete release tarball
 
@@ -70,7 +72,7 @@ cd rhobuilder-0.1.0-linux-x86_64
 
 The packaged launcher is the top-level `launch-rhobuilder.sh`, not the source
 `tools/launch_dsh.py`. It sets `RHOBUILDER_REGISTRY` and `RHOBUILDER_TEMPLATES` to the
-package contents before starting the launcher.
+package contents before starting the launcher. Run it with no arguments to open the studio.
 
 ## Environment variables
 
@@ -83,7 +85,9 @@ package contents before starting the launcher.
 | `RHOBUILDER_NODE` | Devnet endpoint; default `http://localhost:40403`. |
 | `RHOBUILDER_CONTAINER` | Devnet container; default `devnet-bootstrap`. |
 | `RHOBUILDER_DEVNET` | Set to `1` for generated-project devnet suites. |
-| `DEEPSEEK_API_KEY` | DSH chat credential; not needed for read-only checks or docs. |
+| `DEEPSEEK_API_KEY` | DeepSeek chat credential; the studio can also store it through the setup dialog. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY` | Optional provider credentials; preloaded endpoints are in `harness.toml`. |
+| `RHOBUILDER_DSH_API_KEY` | Credential ref for a custom gateway. |
 
 ## Upgrade and uninstall
 

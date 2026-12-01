@@ -14,12 +14,18 @@ const React = {
     return [initial, () => {}]
   },
   useEffect() {},
+  useMemo(factory) {
+    return factory()
+  },
+  useSyncExternalStore(_subscribe, getSnapshot) {
+    return getSnapshot()
+  },
 }
 
 function load() {
   let module
   const window = { __ModuleLoader__: { load: (loaded) => (module = loaded) } }
-  vm.runInNewContext(SOURCE, { window, console })
+  vm.runInNewContext(SOURCE, { window, console, URL })
   assert.equal(module.id, 'rhobuilder-dsh-ui')
   const slots = new Map()
   const ctx = {
@@ -75,6 +81,8 @@ function buttons(node, found = []) {
 test('registers the rhobuilder surface', () => {
   const slots = load()
   assert.deepEqual([...slots.keys()], [
+    'shell.overlay',
+    'conversation.input.dock',
     'conversation.hero.frame',
     'conversation.hero.options',
     'sidebar.brand.mark',
@@ -85,6 +93,81 @@ test('registers the rhobuilder surface', () => {
   ])
   assert.equal(slots.get('main').meta.key, 'rhobuilder')
   assert.equal(slots.get('sidebar.panellist').meta.label, 'Rhobuilder')
+  assert.equal(slots.get('shell.overlay').meta.id, 'rhobuilder-provider-setup')
+  assert.equal(slots.get('conversation.input.dock').meta.id, 'rhobuilder-composer-gate')
+})
+
+test('configuration ops fill the provider namespace and endpoint', () => {
+  const { configurationOps } = load().internals
+  const deepseek = {
+    slug: 'deepseek',
+    ns: 'llm-deepseek',
+    path: [],
+    label: 'DeepSeek',
+    ref: 'DEEPSEEK_API_KEY',
+    api: 'openai-completions',
+  }
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(configurationOps(deepseek, 'https://api.deepseek.com/anthropic', ''))),
+    [{ op: 'set', path: ['baseURL'], value: 'https://api.deepseek.com/anthropic' }],
+  )
+  const openai = {
+    slug: 'openai',
+    ns: 'llm-pi-ai',
+    path: ['providers', 'openai'],
+    label: 'OpenAI',
+    ref: 'OPENAI_API_KEY',
+    api: 'openai-completions',
+  }
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        configurationOps(openai, 'https://api.openai.com/v1', '').map((op) => op.path.join('.')),
+      ),
+    ),
+    ['providers.openai.baseURL', 'providers.openai.displayName', 'providers.openai.apiKeyEnv'],
+  )
+})
+
+test('validEndpoint refuses credentials and query strings', () => {
+  const { validEndpoint } = load().internals
+  assert.equal(validEndpoint('https://api.example.com/v1'), true)
+  assert.equal(validEndpoint('http://127.0.0.1:8080'), true)
+  assert.equal(validEndpoint('https://user:pass@example.com'), false)
+  assert.equal(validEndpoint('https://example.com?x=1'), false)
+  assert.equal(validEndpoint('ftp://example.com'), false)
+})
+
+test('the composer gate blocks until a model is routable', () => {
+  const { gateReason, defaultSelection } = load().internals
+  assert.match(gateReason(undefined), /Checking/)
+  assert.match(gateReason({ status: 'ready', routable: false, groups: [] }), /No model provider/)
+  assert.equal(gateReason({ status: 'ready', routable: true, groups: [] }), undefined)
+  assert.match(gateReason({ status: 'ready', routable: false, groups: [{ models: [{}] }] }), /Choose a model/)
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        defaultSelection({
+          status: 'ready',
+          routable: false,
+          groups: [{ id: 'openai', models: [{ id: 'gpt-5.5' }] }],
+        }),
+      ),
+    ),
+    { provider: 'openai', model: 'gpt-5.5' },
+  )
+})
+
+test('the studio panel exposes session, family, skills and provider controls', () => {
+  const { StudioPanel } = load().internals
+  const tree = expand(StudioPanel({ ctx: {}, sessionId: '' }))
+  const words = text(tree)
+  assert.match(words, /Session controls/)
+  assert.match(words, /Agent family/)
+  assert.match(words, /Skills/)
+  assert.match(words, /Providers/)
+  assert.match(words, /Start session/)
+  assert.match(words, /Rebranch/)
 })
 
 test('the hero names rhobuilder, the primitive graph and the key boundary', () => {
@@ -118,7 +201,7 @@ test('the starters fill and submit the composer', () => {
 test('the dashboard exposes readiness, composer, status and CLI sections', () => {
   const dashboard = load().get('main').component
   const words = text(expand(dashboard({})))
-  assert.match(words, /Design save only/)
+  assert.match(words, /Design save \+ skill root/)
   assert.match(words, /Readiness/)
   assert.match(words, /Primitive graph/)
   assert.match(words, /Design composer/)

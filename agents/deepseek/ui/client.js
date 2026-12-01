@@ -169,12 +169,12 @@ function Hero({ hero, children }) {
         h(Badge, { tone: 'ok' }, 'P5 devnet measured'),
         h(Badge, { tone: 'warn' }, 'P6 testnet gated'),
         h(Badge, { tone: 'neutral' }, 'Mainnet refused'),
-        h(Badge, { tone: 'neutral' }, 'Design save only'),
+        h(Badge, { tone: 'neutral' }, 'One launch · no mode lock-in'),
       ),
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '12px 0 0' } },
-        'The stock DeepSeek Harness chat is still underneath. Use the Rhobuilder panel in the sidebar for readiness, networks, primitives and examples.',
+        'On first start, connect a provider in the setup dialog. Use the Studio panel for the model, permission, agent family and skills, and the Rhobuilder panel for readiness, networks, primitives and examples.',
       ),
     ),
     children,
@@ -264,6 +264,11 @@ const FIELD = {
 }
 
 const LABEL = { display: 'block', margin: '9px 0 0', color: MUTED, fontSize: 12 }
+const GRID = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+  gap: 10,
+}
 
 function splitList(value) {
   return String(value ?? '')
@@ -697,6 +702,243 @@ const BUTTON = {
   font: '12px/1.3 system-ui, sans-serif',
 }
 
+// ---------------------------------------------------------------------------------------
+// model providers and the composer gate
+
+const LEGAL_API_KEY = /^[\x21-\x7E]+$/
+const EMPTY_MODEL_STATE = { status: 'idle', routable: null, groups: [] }
+const CHECKING_REASON = 'Checking model providers…'
+const NO_KEY_REASON =
+  'No model provider is configured. Connect one in the setup dialog or Settings → Models.'
+const PICK_MODEL_REASON = 'Choose a model to start.'
+const CATALOG_ERROR_REASON = 'The model catalog could not load. Open Settings → Models.'
+
+let STUDIO_PROVIDERS = []
+let preferredProvider
+const STUDIO_SESSION_TOKENS = new Map()
+
+function validEndpoint(value) {
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    return false
+  }
+  return (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    parsed.search === '' &&
+    parsed.hash === ''
+  )
+}
+
+function configurationOps(provider, endpoint, model) {
+  const path = Array.isArray(provider.path) ? provider.path : []
+  const ops = [{ op: 'set', path: [...path, 'baseURL'], value: endpoint }]
+  if (provider.ns === 'llm-pi-ai') {
+    ops.push({ op: 'set', path: [...path, 'displayName'], value: provider.label })
+    ops.push({ op: 'set', path: [...path, 'apiKeyEnv'], value: provider.ref })
+    if (provider.slug === 'custom') {
+      ops.push({ op: 'set', path: [...path, 'api'], value: provider.api || 'openai-completions' })
+      if (model) ops.push({ op: 'set', path: [...path, 'models'], value: [{ id: model }] })
+    }
+  }
+  return ops
+}
+
+function gateReason(state) {
+  if (!state || state.status === 'idle' || state.status === 'loading') return CHECKING_REASON
+  if (state.status === 'error') return CATALOG_ERROR_REASON
+  if (state.routable === true) return undefined
+  if (!state.groups || state.groups.length === 0) return NO_KEY_REASON
+  return PICK_MODEL_REASON
+}
+
+function defaultSelection(state) {
+  if (!state || state.status !== 'ready' || state.routable !== false) return undefined
+  if (state.pending) return undefined
+  const groups = (state.groups || []).filter((group) => group.models && group.models.length > 0)
+  if (groups.length === 0) return undefined
+  const preferred = [preferredProvider, state.current && state.current.provider]
+  let group
+  for (const id of preferred) {
+    if (!id) continue
+    group = groups.find((item) => item.id === id || item.provider === id)
+    if (group) break
+  }
+  if (!group) group = groups[0]
+  const meta = STUDIO_PROVIDERS.find(
+    (provider) => provider.provider === group.id || provider.slug === group.id,
+  )
+  const wanted = meta && meta.defaultModel
+  const model = (wanted && group.models.find((item) => item.id === wanted)) || group.models[0]
+  if (!model) return undefined
+  return { provider: group.id, model: model.id }
+}
+
+function SetupDialog({
+  providers,
+  provider,
+  keyValue,
+  keyConfigured,
+  endpoint,
+  customEndpoint,
+  model,
+  busy,
+  error,
+  onProvider,
+  onKey,
+  onEndpoint,
+  onToggleEndpoint,
+  onModel,
+  onSubmit,
+}) {
+  return h(
+    'div',
+    {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Connect a model provider',
+      style: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1000,
+        display: 'grid',
+        placeItems: 'center',
+        padding: 18,
+        background: 'rgba(11,18,32,0.48)',
+      },
+    },
+    h(
+      'div',
+      { style: { ...CARD, width: '100%', maxWidth: 540, maxHeight: '90vh', overflow: 'auto' } },
+      h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '6px 0 12px' } },
+        'Choose a provider and paste its API key. The endpoint is filled in; change it only for a proxy or gateway.',
+      ),
+      h(
+        'div',
+        {
+          role: 'group',
+          'aria-label': 'Provider',
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 },
+        },
+        providers.map((item) =>
+          h(
+            'button',
+            {
+              key: item.slug,
+              type: 'button',
+              onClick: () => onProvider(item.slug),
+              style: {
+                ...BUTTON,
+                marginTop: 0,
+                padding: '10px 12px',
+                textAlign: 'left',
+                borderColor: item.slug === provider?.slug ? BRAND : BORDER,
+                background:
+                  item.slug === provider?.slug ? 'rgba(15,118,110,0.08)' : SOFT,
+              },
+            },
+            h('strong', { style: { display: 'block', fontSize: 13 } }, item.label),
+            h('span', { style: { color: MUTED, fontSize: 11 } }, item.defaultModel || 'custom'),
+          ),
+        ),
+      ),
+      h(
+        'label',
+        { style: LABEL },
+        'API key',
+        h('input', {
+          style: FIELD,
+          type: 'password',
+          autoComplete: 'new-password',
+          placeholder: keyConfigured ? 'A key is already stored; leave blank to keep it' : 'Paste the provider key',
+          value: keyValue,
+          onChange: (event) => onKey(event.target.value),
+        }),
+      ),
+      h(
+        'label',
+        { style: LABEL },
+        'Endpoint',
+        customEndpoint || !provider?.baseURL
+          ? h('input', {
+              style: FIELD,
+              value: endpoint,
+              onChange: (event) => onEndpoint(event.target.value),
+              placeholder: 'https://api.example.com/v1',
+            })
+          : h(
+              'div',
+              { style: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 } },
+              h('code', { style: { ...CODE, margin: 0, flex: 1 } }, provider.baseURL),
+              h('button', { type: 'button', style: BUTTON, onClick: onToggleEndpoint }, 'Change'),
+            ),
+      ),
+      provider?.slug === 'custom' &&
+        h(
+          'div',
+          { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
+          h(
+            'label',
+            { style: LABEL },
+            'Model id',
+            h('input', {
+              style: FIELD,
+              value: model,
+              onChange: (event) => onModel(event.target.value),
+              placeholder: 'model-id',
+            }),
+          ),
+          h(
+            'label',
+            { style: LABEL },
+            'API',
+            h(
+              'select',
+              {
+                style: FIELD,
+                value: provider.api || 'openai-completions',
+                onChange: () => {},
+                disabled: true,
+              },
+              h('option', { value: provider.api || 'openai-completions' }, provider.api || 'openai-completions'),
+            ),
+          ),
+        ),
+      error && h('p', { style: { color: '#b42318', fontSize: 12, margin: '10px 0 0' } }, error),
+      h(
+        'button',
+        {
+          type: 'button',
+          style: {
+            ...BUTTON,
+            marginTop: 14,
+            width: '100%',
+            padding: '9px 12px',
+            background: BRAND,
+            color: '#ffffff',
+            borderColor: BRAND,
+            opacity: busy ? 0.6 : 1,
+          },
+          disabled: busy,
+          onClick: onSubmit,
+        },
+        busy ? 'Connecting…' : `Connect ${provider?.label ?? 'provider'}`,
+      ),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
+        'The key goes to the DSH credential store. It is never logged or returned by the studio API.',
+      ),
+    ),
+  )
+}
+
 function ExampleCard({ example }) {
   const [plan, setPlan] = React.useState({ status: 'idle' })
   const planScaffold = () => {
@@ -1034,7 +1276,7 @@ function Dashboard() {
       'div',
       { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 16 } },
       h(Wordmark, { size: 34 }),
-      h(Badge, { tone: 'ok' }, 'Design save only · no signing'),
+      h(Badge, { tone: 'ok' }, 'Design save + skill root · no signing'),
     ),
     h(
       'p',
@@ -1090,6 +1332,478 @@ function Dashboard() {
   )
 }
 
+function useSyncStore(store) {
+  return React.useSyncExternalStore(
+    (notify) => (store ? store.subscribe(notify) : () => {}),
+    () => (store ? store.getSnapshot() : { ids: [], byId: {} }),
+  )
+}
+
+function modelChoices(catalog) {
+  const out = []
+  for (const group of catalog?.groups ?? []) {
+    for (const model of group.models ?? []) {
+      out.push({
+        key: `${group.id}::${model.id}`,
+        provider: group.id,
+        model: model.id,
+        label: `${group.name || group.id} · ${model.name || model.id}`,
+      })
+    }
+  }
+  return out
+}
+
+function splitModelKey(value) {
+  const [provider, model] = String(value ?? '').split('::')
+  return { provider: provider || '', model: model || '' }
+}
+
+function studioToken() {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+async function postStudio(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const value = await response.json().catch(() => ({}))
+  if (!response.ok || value?.ok === false) {
+    throw new Error(value?.error || `HTTP ${response.status}`)
+  }
+  return value
+}
+
+function StudioPanel({ ctx, sessionId }) {
+  const catalog = useApi('/rhobuilder/api/studio/catalog', {
+    providers: [],
+    skills: [],
+    skillProfiles: {},
+    families: {},
+    defaults: {},
+    capabilities: {},
+    workspace: '',
+  })
+  const sessions = useSyncStore(ctx?.sessions?.list)
+  const ids = Array.isArray(sessions?.ids) ? sessions.ids : []
+  const [active, setActive] = React.useState(sessionId || '')
+  const [workspacePath, setWorkspacePath] = React.useState('')
+  const [models, setModels] = React.useState({ groups: [], default: null })
+  const [modelKey, setModelKey] = React.useState('')
+  const [effort, setEffort] = React.useState('')
+  const [permission, setPermission] = React.useState('workspace-write')
+  const [family, setFamily] = React.useState(catalog.value?.defaults?.family || 'team')
+  const [profile, setProfile] = React.useState(catalog.value?.defaults?.skillProfile || 'core')
+  const [skills, setSkills] = React.useState([])
+  const [token, setToken] = React.useState('')
+  const [notice, setNotice] = React.useState('')
+  const [error, setError] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [brief, setBrief] = React.useState('')
+  const [rebranch, setRebranch] = React.useState(false)
+
+  React.useEffect(() => {
+    if (sessionId) setActive(sessionId)
+  }, [sessionId])
+  React.useEffect(() => {
+    if (!active && ids.length > 0) setActive(ids[ids.length - 1])
+  }, [active, ids.length])
+  React.useEffect(() => {
+    setToken(STUDIO_SESSION_TOKENS.get(active) || '')
+  }, [active])
+  React.useEffect(() => {
+    let live = true
+    if (!ctx?.remote?.session?.modelCatalog) return undefined
+    ctx.remote.session
+      .modelCatalog()
+      .then((result) => {
+        if (live && result.ok) setModels(result.value)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  const choices = modelChoices(models)
+  React.useEffect(() => {
+    if (modelKey || choices.length === 0) return
+    const preferred = models.default
+    setModelKey(preferred ? `${preferred.provider}::${preferred.model}` : choices[0].key)
+  }, [modelKey, choices.length])
+  React.useEffect(() => {
+    const next = catalog.value?.defaults?.family
+    if (next) setFamily((current) => current || next)
+  }, [catalog.value?.defaults?.family])
+  React.useEffect(() => {
+    const next = catalog.value?.defaults?.skillProfile
+    if (next) setProfile((current) => current || next)
+  }, [catalog.value?.defaults?.skillProfile])
+  React.useEffect(() => {
+    const names = catalog.value?.skillProfiles?.[profile]
+    if (Array.isArray(names)) setSkills(names)
+  }, [profile, catalog.value])
+
+  const activeSession = Boolean(active)
+  const familyMeta = catalog.value?.families?.[family] || {}
+  const catalogSkills = Array.isArray(catalog.value?.skills) ? catalog.value.skills : []
+
+  const button = (label, onClick, disabled = false, tone = 'plain') =>
+    h(
+      'button',
+      {
+        type: 'button',
+        style: {
+          ...BUTTON,
+          marginTop: 0,
+          opacity: disabled ? 0.5 : 1,
+          ...(tone === 'primary'
+            ? { background: BRAND, color: '#ffffff', borderColor: BRAND }
+            : {}),
+        },
+        disabled: disabled || busy,
+        onClick,
+      },
+      label,
+    )
+
+  const refreshModels = async () => {
+    setError('')
+    try {
+      const result = await ctx.remote.session.modelCatalog()
+      if (!result.ok) throw new Error(result.error?.message || 'model catalog failed')
+      setModels(result.value)
+      setNotice('Model catalog refreshed.')
+    } catch (failure) {
+      setError(failure?.message ?? String(failure))
+    }
+  }
+
+  const applyModel = async () => {
+    setError('')
+    setNotice('')
+    const selection = splitModelKey(modelKey)
+    if (!active || !selection.provider || !selection.model) return
+    setBusy(true)
+    try {
+      const result = await ctx.remote.session.selectModel({
+        sessionId: active,
+        provider: selection.provider,
+        model: selection.model,
+        ...(effort ? { reasoningEffort: effort } : {}),
+      })
+      if (!result.ok) throw new Error(result.error?.message || 'model selection failed')
+      setNotice('Model applies to the next turn.')
+    } catch (failure) {
+      setError(failure?.message ?? String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const applyPermission = async () => {
+    setError('')
+    setNotice('')
+    if (!active) return
+    setBusy(true)
+    try {
+      const binding = ctx.sessions.binding(active)
+      if (!binding) throw new Error('the session is not ready yet')
+      const result = await binding.session.command(`/permission ${permission}`)
+      if (!result.ok) throw new Error(result.error?.message || 'permission change failed')
+      setNotice(`Permission is now ${permission}.`)
+    } catch (failure) {
+      setError(failure?.message ?? String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const applySkills = async () => {
+    setError('')
+    setNotice('')
+    const currentToken = STUDIO_SESSION_TOKENS.get(active) || token
+    if (!currentToken) {
+      setError('Start a Studio session first; skills are scoped to the token it creates.')
+      return
+    }
+    setBusy(true)
+    try {
+      const value = await postStudio('/rhobuilder/api/studio/skills', {
+        token: currentToken,
+        skills,
+      })
+      setNotice(
+        `Skill set saved${value.fallback ? ' (shared family catalog)' : ''}; it applies from the next turn.`,
+      )
+    } catch (failure) {
+      setError(failure?.message ?? String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const startSession = async (continuity = '') => {
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      const freshToken = studioToken()
+      const preset = await postStudio('/rhobuilder/api/studio/preset', {
+        token: freshToken,
+        family,
+        skills,
+      })
+      const request = { agentPreset: preset.agentPreset }
+      const target = (workspacePath || catalog.value?.workspace || '').trim()
+      if (target) request.cwd = target
+      const created = await ctx.remote.session.create(request)
+      if (!created.ok) throw new Error(created.error?.message || 'session creation failed')
+      const newId = created.value.sessionId
+      await postStudio('/rhobuilder/api/studio/bind', {
+        token: freshToken,
+        sessionId: newId,
+      })
+      STUDIO_SESSION_TOKENS.set(newId, freshToken)
+      setToken(freshToken)
+      setActive(newId)
+      if (continuity) {
+        const content = [{ type: 'text', text: continuity }]
+        if (ctx.sessions?.using) {
+          await ctx.sessions.using(
+            newId,
+            { source: 'rhobuilderStudio' },
+            async (reference) => {
+              const session = reference?.binding?.session
+              if (!session) throw new Error('the continuity session is not ready')
+              return session.prompt(content, 'queue')
+            },
+          )
+        } else {
+          const binding = ctx.sessions?.binding?.(newId)
+          if (!binding?.session) throw new Error('the continuity session is not ready')
+          await binding.session.prompt(content, 'queue')
+        }
+      }
+      if (ctx.uiWorkspace?.openSession) ctx.uiWorkspace.openSession(newId)
+      setRebranch(false)
+      setNotice(
+        `Started a ${family} session${preset.fallback ? ' with the shared skill catalog' : ''}.`,
+      )
+    } catch (failure) {
+      setError(failure?.message ?? String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openRebranch = async () => {
+    setError('')
+    setNotice('')
+    setRebranch(true)
+    setBrief(
+      `Continue the rhobuilder work from session ${active || '(none)'}.\n\nObjective: \nDecisions: \nOpen work: \nFiles: design.json and the current project.`,
+    )
+    if (!active || !ctx?.remote?.session?.events) return
+    try {
+      const page = await ctx.remote.session.events({
+        address: { kind: 'session', sessionId: active },
+        maxMessages: 40,
+      })
+      if (!page.ok) return
+      const text = (page.value.records ?? [])
+        .map((record) => record?.data?.text ?? record?.text ?? '')
+        .filter((item) => typeof item === 'string' && item.trim())
+        .join('\n')
+        .slice(-12000)
+      if (text) setBrief(text)
+    } catch {
+      // Keep the default brief; the user can edit it.
+    }
+  }
+
+  const select = (value, onChange, options) =>
+    h(
+      'select',
+      { style: FIELD, value, onChange: (event) => onChange(event.target.value) },
+      options.map(([key, label]) => h('option', { key, value: key }, label)),
+    )
+
+  return h(
+    'div',
+    {
+      style: {
+        maxWidth: 980,
+        margin: '0 auto',
+        padding: '22px 18px',
+        font: '14px/1.5 system-ui, sans-serif',
+      },
+    },
+    h(
+      'div',
+      {
+        style: {
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: 12,
+          alignItems: 'center',
+          marginBottom: 16,
+        },
+      },
+      h(Wordmark, { size: 34 }),
+      h(Badge, { tone: 'ok' }, 'Session controls · no key held'),
+    ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '0 0 16px' } },
+      'Pick the model, permission, agent family and skills for this session. Model and permission change in place; skills apply from the next turn; a family change after the first turn starts a continuity session.',
+    ),
+    h(
+      Card,
+      {
+        title: 'Session',
+        subtitle: activeSession ? `Active session ${active}` : 'No active session yet',
+        aside:
+          ids.length > 1
+            ? select(active, setActive, ids.map((id) => [id, id.slice(0, 12)]))
+            : null,
+      },
+      h('div', { style: GRID },
+        h('label', { style: LABEL }, 'Model', select(modelKey, setModelKey, choices.map((item) => [item.key, item.label]))),
+        h('label', { style: LABEL }, 'Reasoning', select(effort, setEffort, [['', 'default'], ['off', 'off'], ['low', 'low'], ['high', 'high'], ['max', 'max']])),
+        h('label', { style: LABEL }, 'Permission', select(permission, setPermission, [['workspace-write', 'workspace-write'], ['read-only', 'read-only']])),
+        h('label', { style: LABEL }, 'Workspace path', h('input', {
+          style: FIELD,
+          value: workspacePath,
+          placeholder: catalog.value?.workspace || 'the pinned checkout',
+          onChange: (event) => setWorkspacePath(event.target.value),
+        })),
+      ),
+      h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+        button('Apply model', applyModel, !activeSession || choices.length === 0),
+        button('Apply permission', applyPermission, !activeSession),
+        button('Refresh models', refreshModels),
+      ),
+    ),
+    h(
+      Card,
+      {
+        title: 'Agent family',
+        subtitle: `${familyMeta.label || family} · root ${familyMeta.root || '?'} · depth ${familyMeta.maxDepth ?? 0} · tasks ${familyMeta.maxTasks ?? 0}`,
+      },
+      h('div', { style: GRID },
+        h('label', { style: LABEL }, 'Family', select(family, setFamily, Object.entries(catalog.value?.families || {}).map(([key, meta]) => [key, meta.label || key]))),
+      ),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
+        'A session started here runs the planner → leads → specialists tree. Changing the family after the first turn creates a new session with an editable brief; the old session stays intact.',
+      ),
+      h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+        button('Start session', () => startSession(), false, 'primary'),
+        button('Rebranch', openRebranch, !activeSession),
+      ),
+    ),
+    h(
+      Card,
+      {
+        title: 'Skills',
+        subtitle: `${skills.length} of ${catalogSkills.length} catalog skill(s) in this session`,
+      },
+      h('div', { style: GRID },
+        h('label', { style: LABEL }, 'Profile', select(profile, setProfile, Object.keys(catalog.value?.skillProfiles || {}).map((key) => [key, key]))),
+      ),
+      h(
+        'div',
+        { style: { maxHeight: 180, overflow: 'auto', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '6px 10px', marginTop: 10 } },
+        catalogSkills.map((skill) =>
+          h(
+            'label',
+            { key: skill.name, style: { display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0', fontSize: 12 } },
+            h('input', {
+              type: 'checkbox',
+              checked: skills.includes(skill.name),
+              onChange: () =>
+                setSkills((current) =>
+                  current.includes(skill.name)
+                    ? current.filter((name) => name !== skill.name)
+                    : [...current, skill.name],
+                ),
+            }),
+            h('span', null, skill.name),
+          ),
+        ),
+      ),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
+        'The build procedure is always included. A toggle applies from the next turn; it never rewrites the current turn.',
+      ),
+      h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
+        button('Apply skills', applySkills, !activeSession),
+      ),
+    ),
+    h(
+      Card,
+      {
+        title: 'Providers',
+        subtitle: 'Endpoints are preloaded; keys stay in the DSH credential store.',
+      },
+      h(
+        'p',
+        { style: { margin: '8px 0 0', fontSize: 13 } },
+        (catalog.value?.providers || []).map((provider) => provider.label).join(' · ') ||
+          'No providers declared.',
+      ),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
+        'Use the setup dialog on first start, or Settings → Models, to connect or change a provider. The Studio API never returns the key.',
+      ),
+    ),
+    (notice || error) &&
+      h(
+        'p',
+        {
+          style: {
+            margin: '0 0 14px',
+            padding: '9px 12px',
+            borderRadius: 8,
+            border: `1px solid ${BORDER}`,
+            color: error ? '#b42318' : BRAND,
+            background: error ? 'rgba(180,35,24,0.08)' : 'rgba(15,118,110,0.08)',
+            fontSize: 13,
+          },
+        },
+        error || notice,
+      ),
+    rebranch &&
+      h(
+        Card,
+        {
+          title: 'Rebranch',
+          subtitle: 'Edit the continuity brief, then start the new session. The old session remains.',
+          aside: button('Cancel', () => setRebranch(false)),
+        },
+        h('textarea', {
+          style: { ...FIELD, minHeight: 180, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 },
+          value: brief,
+          onChange: (event) => setBrief(event.target.value),
+        }),
+        h('div', { style: { display: 'flex', gap: 8, marginTop: 12 } },
+          button('Create continuity session', () => startSession(brief), false, 'primary'),
+        ),
+      ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, marginTop: 16 } },
+      'The planner hierarchy and the full skill catalog are always mounted; nothing here needs a launcher flag.',
+    ),
+  )
+}
+
 function About() {
   return h(
     Card,
@@ -1110,11 +1824,223 @@ window.__ModuleLoader__.load({
     const react = require('react')
     React = react && react.createElement ? react : react.default
     return {
-      inject: ['slots'],
-      internals: { buildDesignDraft, designReportView, evidenceView },
+      inject: [
+        'slots',
+        'sessions',
+        'uiWorkspace',
+        'modelDirectories',
+        'conversation',
+        'remote',
+        'remote.credentials',
+        'remote.llm',
+        'remote.session',
+        'remote.settings',
+      ],
+      internals: {
+        buildDesignDraft,
+        designReportView,
+        evidenceView,
+        configurationOps,
+        validEndpoint,
+        gateReason,
+        defaultSelection,
+        StudioPanel,
+      },
       apply(ctx) {
+        const useStore = (store) =>
+          React.useSyncExternalStore(
+            (notify) => (store ? store.subscribe(notify) : () => {}),
+            () => (store ? store.getSnapshot() : EMPTY_MODEL_STATE),
+          )
+
+        function directoryFor(sessionId) {
+          if (sessionId === undefined) return undefined
+          try {
+            return ctx.modelDirectories.directoryFor(sessionId)
+          } catch {
+            return undefined
+          }
+        }
+
+        function ComposerGate({ sessionId }) {
+          const directory = React.useMemo(() => directoryFor(sessionId), [sessionId])
+          React.useEffect(() => {
+            if (directory) void directory.load().catch(() => {})
+          }, [directory])
+          const state = useStore(directory && directory.store)
+          const reason = directory ? gateReason(state) : undefined
+          React.useEffect(() => {
+            if (sessionId === undefined) return
+            ctx.conversation.blocks.set(
+              sessionId,
+              reason === undefined ? undefined : { reason },
+            )
+            return () => {
+              ctx.conversation.blocks.set(sessionId, undefined)
+            }
+          }, [sessionId, reason])
+          React.useEffect(() => {
+            if (!directory) return
+            const selection = defaultSelection(state)
+            if (!selection) return
+            void directory.select(selection).catch(() => {})
+          }, [directory, state])
+          return null
+        }
+
+        function SetupGate() {
+          const [providers, setProviders] = React.useState([])
+          const [providerId, setProviderId] = React.useState('')
+          const [keyValue, setKeyValue] = React.useState('')
+          const [url, setUrl] = React.useState('')
+          const [customEndpoint, setCustomEndpoint] = React.useState(false)
+          const [model, setModel] = React.useState('')
+          const [busy, setBusy] = React.useState(false)
+          const [error, setError] = React.useState(undefined)
+          const [visible, setVisible] = React.useState(undefined)
+          const [configuredRefs, setConfiguredRefs] = React.useState([])
+
+          React.useEffect(() => {
+            let live = true
+            void (async () => {
+              try {
+                const response = await fetch('/rhobuilder/api/studio/providers', {
+                  credentials: 'same-origin',
+                })
+                if (!response.ok) throw new Error(`HTTP ${response.status}`)
+                const catalog = await response.json()
+                const list = Array.isArray(catalog.providers) ? catalog.providers : []
+                if (!live) return
+                STUDIO_PROVIDERS = list
+                setProviders(list)
+                if (list.length > 0) {
+                  setProviderId(list[0].slug)
+                  setUrl(list[0].baseURL)
+                  setModel(list[0].defaultModel || '')
+                }
+                const refs = [
+                  ...list.map((item) => item.ref).filter(Boolean),
+                  'RHOBUILDER_DSH_API_KEY',
+                ]
+                const [routes, described, models] = await Promise.all([
+                  ctx.remote.llm.listProviders(),
+                  ctx.remote.credentials.describe(refs),
+                  ctx.remote.session.modelCatalog(),
+                ])
+                if (!live) return
+                if (routes.ok && routes.value.some((route) => route.id === 'rhobuilder-gateway')) {
+                  setVisible(false)
+                  return
+                }
+                if (described.ok) {
+                  setConfiguredRefs(
+                    refs.filter((ref) => described.value[ref] && described.value[ref].configured === true),
+                  )
+                }
+                if (!models.ok) {
+                  setVisible(false)
+                  return
+                }
+                setVisible(models.value.groups.length === 0)
+              } catch {
+                if (live) setVisible(false)
+              }
+            })()
+            return () => {
+              live = false
+            }
+          }, [])
+
+          const provider = providers.find((item) => item.slug === providerId) || providers[0]
+          const chooseProvider = (slug) => {
+            const next = providers.find((item) => item.slug === slug) || providers[0]
+            setProviderId(next.slug)
+            setUrl(next.baseURL)
+            setModel(next.defaultModel || '')
+            setCustomEndpoint(false)
+            setError(undefined)
+          }
+          const submit = async () => {
+            if (!provider) return
+            const key = keyValue.trim()
+            const endpoint = customEndpoint || !provider.baseURL ? url.trim() : provider.baseURL
+            const keyConfigured = configuredRefs.includes(provider.ref)
+            if (!keyConfigured && key.length === 0) {
+              setError('Enter the provider API key.')
+              return
+            }
+            if (key.length > 0 && !LEGAL_API_KEY.test(key)) {
+              setError('The API key contains characters DSH cannot store.')
+              return
+            }
+            if (!validEndpoint(endpoint)) {
+              setError('Enter an http(s) endpoint without credentials, query or fragment.')
+              return
+            }
+            if (provider.slug === 'custom' && !model.trim()) {
+              setError('Enter the gateway model id.')
+              return
+            }
+            setBusy(true)
+            setError(undefined)
+            try {
+              const written = await ctx.remote.settings.mutate(
+                provider.ns,
+                configurationOps(provider, endpoint, model.trim()),
+                undefined,
+              )
+              if (!written.ok) {
+                setError(written.error.message)
+                return
+              }
+              if (key.length > 0) {
+                const stored = await ctx.remote.credentials.set(provider.ref, key)
+                if (!stored.ok) {
+                  setError(stored.error.message)
+                  return
+                }
+              }
+              preferredProvider = provider.provider
+              setKeyValue('')
+              setVisible(false)
+            } catch (failure) {
+              setError(failure && failure.message ? failure.message : 'The provider could not be saved.')
+            } finally {
+              setBusy(false)
+            }
+          }
+
+          if (visible !== true || providers.length === 0) return null
+          return h(SetupDialog, {
+            providers,
+            provider,
+            keyValue,
+            keyConfigured: provider ? configuredRefs.includes(provider.ref) : false,
+            endpoint: customEndpoint || !provider?.baseURL ? url : provider.baseURL,
+            customEndpoint,
+            model,
+            busy,
+            error,
+            onProvider: chooseProvider,
+            onKey: setKeyValue,
+            onEndpoint: setUrl,
+            onToggleEndpoint: () => setCustomEndpoint(true),
+            onModel: setModel,
+            onSubmit: submit,
+          })
+        }
+        SetupGate.Dialog = SetupDialog
+        SetupGate.configurationOps = configurationOps
+        SetupGate.validEndpoint = validEndpoint
+
         const register = (slot, meta, component) =>
           ctx.slots.inject(slot, () => ctx.slots.register(meta, component))
+        register('shell.overlay', { name: 'shell.overlay', id: 'rhobuilder-provider-setup', order: -1000 }, SetupGate)
+        register(
+          'conversation.input.dock',
+          { name: 'conversation.input.dock', id: 'rhobuilder-composer-gate', order: 1000 },
+          ComposerGate,
+        )
         register('conversation.hero.frame', { name: 'conversation.hero.frame', id: 'rhobuilder-hero', order: -100 }, Hero)
         register(
           'conversation.hero.options',
@@ -1124,6 +2050,22 @@ window.__ModuleLoader__.load({
         register('sidebar.brand.mark', { name: 'sidebar.brand.mark' }, BrandMark)
         register('sidebar.brand.name', { name: 'sidebar.brand.name' }, () =>
           h('span', { style: { fontWeight: 700, color: INK } }, 'rhobuilder'),
+        )
+        register(
+          'sidebar.panellist',
+          { name: 'sidebar.panellist', id: 'rhobuilder-studio', order: 9, label: 'Studio' },
+          () =>
+            h('img', {
+              src: '/rhobuilder-ui/rhobuilder-mark.svg',
+              alt: 'Studio',
+              width: 22,
+              height: 22,
+            }),
+        )
+        register(
+          'main',
+          { name: 'main', key: 'rhobuilder-studio' },
+          (props) => h(StudioPanel, { ...props, ctx }),
         )
         register(
           'sidebar.panellist',

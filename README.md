@@ -98,9 +98,10 @@ cd rhobuilder
 python3 tools/launch_dsh.py --check --json
 ```
 
-`setupRequired` is honest. A typical fresh machine shows `api-key` and `devnet`; install
-hints are in the response and in [Troubleshooting](docs/src/troubleshooting.md). A `setup`
-item is not a pass.
+`setupRequired` is honest. A typical fresh machine shows `devnet`; a missing provider key
+is a `warn` for the studio (the setup dialog will ask) and `setup` only for a headless run.
+Install hints are in the response and in [Troubleshooting](docs/src/troubleshooting.md). A
+`setup` item is not a pass.
 
 ```sh
 cargo build -p rhobuilder-cli
@@ -116,14 +117,17 @@ cargo build -p rhobuilder-cli
 }
 ```
 
-Launch the studio (chat needs `DEEPSEEK_API_KEY`; the CLI and docs do not):
+Launch the studio:
 
 ```sh
-python3 tools/launch_dsh.py --with-mcp --port 3081 --no-open web
+python3 tools/launch_dsh.py
 ```
 
-Open the printed token URL. The sidebar has **Rhobuilder** for readiness, networks,
-primitives, examples and the design composer.
+Open the printed token URL. On first start the studio asks for a provider and API key with
+the endpoint prefilled. The **Studio** panel selects the model, permission, agent family
+and skill pack per session and during the session; **Rhobuilder** has readiness, networks,
+primitives, examples and the design composer. The normative contract is
+[Studio contract](docs/src/studio-spec.md).
 
 Validate the worked example and plan a scaffold without writing:
 
@@ -208,8 +212,8 @@ Every command supports `--json`; flags and exit codes are in
 
 ## Security model
 
-- The studio never signs, funds or holds keys. Its only write is a validated `design.json`
-  under a contained path; keys, signing and deploy execution are CLI-only.
+- The studio never signs, funds or holds keys. It writes one validated `design.json` and a
+  contained session skill root; keys, signing and deploy execution are CLI-only.
 - Testnet execution needs an explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding network, genesis and the plan digest.
 - Mainnet is refused before HTTP.
@@ -236,6 +240,7 @@ See [Security model](docs/src/security.md) and [SECURITY.md](SECURITY.md).
 | Part | Entry |
 |---|---|
 | Front | [Install](docs/src/install.md), [Quickstart](docs/src/start.md), [Studio tour](docs/src/ui.md), [Core concepts](docs/src/concepts.md), [Glossary](docs/src/glossary.md) |
+| Studio | [Studio contract](docs/src/studio-spec.md), [DeepSeek Harness](docs/src/dsh.md) |
 | Build loop | [Workflow](docs/src/workflow.md), [Design](docs/src/design.md), [Scaffold](docs/src/scaffold.md), [Formal](docs/src/formal.md), [Registry](docs/src/registry.md), [Testing](docs/src/testing.md) |
 | Operate | [DSH](docs/src/dsh.md), [Devnet](docs/src/devnet.md), [Testnet](docs/src/baseline.md), [MCP](docs/src/mcp.md), [Command reference](docs/src/command-reference.md), [Troubleshooting](docs/src/troubleshooting.md), [FAQ](docs/src/faq.md) |
 | Understand | [Architecture](docs/src/architecture.md), [Security](docs/src/security.md), [Gates](docs/src/gates.md), [Evidence](docs/src/evidence.md) |

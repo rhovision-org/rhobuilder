@@ -21,12 +21,18 @@ primitives, and refuses duplicate commodity primitives.
   and refuses deploys.
 - **No secrets in the tree.** Keys stay in a keystore under the working directory, mode
   600. `.devnet/`, `.testnet/`, `.dsh-home/` and generated manifests are ignored.
-- **DSH is a preview.** Pin the tested version in `agents/deepseek/harness.toml`. Keep all
-  DSH configuration in `tools/launch_dsh.py`; verify with `--dump-config` when a runtime is
-  available. The plugin imports nothing from `@deepseek-ai/*`; its `spawn` is trusted host
-  code, so keep tools narrow and never build a shell string from model input.
-- **Skills are curated.** The DSH skill catalog is model-visible. Critical rules stay
-  inline in `SKILL.md`; `references/` are not auto-read, so name the files to read.
+- **DSH is a preview.** Pin the tested version in `agents/deepseek/harness.toml`. Keep
+  declarative DSH configuration in `tools/launch_dsh.py`; the studio host may register a
+  session-scoped copy of a launcher-defined preset with a substituted skill root, and may
+  write only the contained `.dsh/studio/...` tree. Verify with `--dump-config` when a
+  runtime is available. The plugin imports nothing from `@deepseek-ai/*`; its `spawn` is
+  trusted host code, so keep tools narrow and never build a shell string from model input.
+- **Credentials stay out of host responses.** The studio API returns provider declarations
+  only; a key goes through the DSH credential store and is never logged, returned, put in a
+  URL or persisted in browser storage.
+- **Skills are selected, not accumulated.** `skills.toml` is the catalog and the pack
+  source; a session exports only its active set. Critical rules stay inline in `SKILL.md`;
+  `references/` are not auto-read, so name the files to read.
 - **Honest labels.** `scaffold` < `implemented` < `tested`; `proved-model` is not a
   refinement proof. Never claim a suite ran when it did not; a harness that cannot reach a
   healthy node exits `not_run` (2), never 0.

@@ -2,24 +2,33 @@
 
 DSH is MIT, a 0.2 developer preview, Node/Cordis based. `rhobuilder` targets the 0.2 line
 and keeps every DSH-specific value in `agents/deepseek/harness.toml` and
-`tools/launch_dsh.py`.
+`tools/launch_dsh.py`. The normative studio contract is
+[Studio contract](studio-spec.md).
 
 ## What the launcher does
 
-1. exports the curated skill catalog to `.dsh/skills/<name>/SKILL.md`;
-2. writes a mode-specific overlay to `.dsh/patches/rhobuilder-<mode>.yml`;
-3. starts the shipped `web` or `headless` profile with `--patch`.
+1. pins the checkout (or `--workspace`) as the DSH workspace;
+2. exports the active skill pack to `.dsh/skills/` and the session roots;
+3. writes the overlay to `.dsh/patches/rhobuilder-<mode>.yml`;
+4. starts the shipped `web` profile with `--patch`.
 
 ```sh
-python3 tools/launch_dsh.py --check --json
-python3 tools/launch_dsh.py --print-config headless
-python3 tools/launch_dsh.py web
-python3 tools/launch_dsh.py headless "Design a bookable service"
+python3 tools/launch_dsh.py                 # the studio
+python3 tools/launch_dsh.py --check --json  # read-only checks
+python3 tools/launch_dsh.py --print-config  # overlay only
+python3 tools/launch_dsh.py --dry-run       # overlay and argv; writes nothing
 ```
 
-`--check` and `--print-config` are read-only. A launch writes the skill export and the
-overlay, then runs DSH. The web launch mounts the studio; see [Studio tour](ui.md). Install
-and version compatibility live in [Install](install.md).
+`--check`, `--print-config` and `--dry-run` are read-only. The web launch mounts the
+studio, the native plugin and the read-only MCP server. Headless is an automation lane:
+
+```sh
+python3 tools/launch_dsh.py --headless --provider deepseek --model deepseek-flash \
+  "Design a bookable service"
+```
+
+A headless run needs `--provider` and a key. A web launch starts without one so the setup
+dialog can collect it.
 
 ## The plugin
 
@@ -44,24 +53,46 @@ a signed deploy.
 
 ## Skills and presets
 
-The catalog is capped at 12 entries including the `/rhobuilder-build` procedure. The
-procedure orchestrates probe, design, reuse, scaffold, implement, prove, test and plan.
+`skills.toml` is the catalog and the pack source. Packs (`core`, `formal`, `review`,
+`full`) are named active sets; only the selected set is exported, so the catalog can grow
+without spending prompt space on every skill. `core` is the default and includes the build
+procedure and agent coordination. `rhobuilder-build` is always exported with a selection.
 Critical platform rules stay inline in each `SKILL.md`; DSH does not auto-read
 `references/`.
 
-`--study build` enables Agent Teams and mounts the architect (root), reviewer and prover
-presets. Web and headless compose presets differently: web overwrites
-`agent-preset-registry`; headless inserts it plus the presets.
+The web overlay mounts every agent family so the studio can select one per session:
+
+- `team` — planner → contracts/proof/delivery leads → one specialist per catalog skill →
+  reviewer. Delegation is two deep; the task pool is bounded by
+  `[hierarchy].max_active_subagents`.
+- `pair` — architect → reviewer, one level.
+- `solo` — the base architect persona, no delegation.
+
+A session preset is chosen before the first turn. DSH refuses a preset swap after that; the
+studio offers a continuity **Rebranch** (new session, same workspace, editable brief)
+instead. A session-scoped preset may use a token-scoped skill root; if the runtime cannot
+register it, the studio falls back to a shared family root and says so.
+
+## Providers
+
+`[providers.*]` declares the label, route, endpoint, credential ref, default model and
+model list for DeepSeek, OpenAI, Anthropic, Kimi, MiniMax and a custom gateway. A web launch
+leaves the provider rows unconfigured so the setup dialog and `Settings → Models` own the
+user settings layer. The studio API returns declarations only; the key is written through
+the DSH credential store and never logged or returned. See [Studio tour](ui.md).
 
 ## Permissions and distribution
 
 The launcher sets `DSH_PERMISSION_MODE=workspace-write`, a repo-local `DSH_HOME`, and never
-uses `danger-full-access` or `sdk-minimal`. There is no DSH plugin marketplace; install by
-cloning the repo and launching from it, or mount the dependency-free plugin by absolute path
-in your own overlay. A Claude Code `SKILL.md` export is secondary portability only.
+uses `danger-full-access` or `sdk-minimal`. The session console can switch a session between
+`workspace-write` and `read-only`; it does not offer full access. There is no DSH plugin
+marketplace; install by cloning the repo and launching from it, or mount the
+dependency-free plugin by absolute path in your own overlay. A Claude Code `SKILL.md`
+export is secondary portability only.
 
 ## Read next
 
+- [Studio contract](studio-spec.md) — the normative launch, session and skill model.
 - [Studio tour](ui.md) — what the web launch shows.
 - [Install](install.md) — Node/DSH versions and the release tarball.
 - [MCP server](mcp.md) — the optional read-only/plan lane.
