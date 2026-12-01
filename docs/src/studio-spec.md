@@ -64,7 +64,8 @@ contract.
 - **Recoverable changes.** Switching agent family opens a new session and leaves the old
   one intact. Skill and model changes are reversible.
 - **Contained writes.** Every write has a named root and an explicit refusal path. The
-  studio never writes a key, a contract, a scaffold or a deploy.
+  studio never writes a signing key, a contract, a scaffold or a deploy; a provider key goes
+  only through the DSH credential store.
 - **Honest labels.** A control that applies from the next turn says so. A preset that
   cannot be swapped says so and offers the rebranch instead.
 

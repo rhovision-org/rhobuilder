@@ -46,15 +46,16 @@ idea → design.json → design/reuse gate → scaffold
 
 The studio’s composer calls `design validate --stdin`; a validated save writes only
 `design.json`. The Studio panel writes a contained `.dsh/studio/...` skill root and calls
-DSH’s session, settings and credential APIs; it never writes a key. The dashboard reads
-registry/evidence files and fixed read-only CLI commands. The plugin exposes seven
-CLI-backed tools. MCP exposes a read-only/plan subset.
+DSH’s session, settings and credential APIs; provider keys are written by the browser
+through the DSH credential store, never by the host. The dashboard reads registry/evidence
+files and fixed read-only CLI commands. The plugin exposes seven CLI-backed tools. MCP
+exposes a read-only/plan subset.
 
 ## Trust boundaries
 
 - The CLI owns every decision: validation, identity, plan digests, key checks and signing.
 - The DSH plugin and MCP server can plan/read; they cannot apply a scaffold, sign, fund or
-  write a key.
+  write a CLI signing key. Provider model keys go only through DSH’s credential store.
 - The studio host can serve local files behind DSH’s browser-token fence and write one
   contained `design.json` plus a contained session skill root; it never returns secrets.
 - The executor never edits a sibling repository; it consumes vendored, pinned terms.

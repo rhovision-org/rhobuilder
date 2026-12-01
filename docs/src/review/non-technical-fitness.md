@@ -15,8 +15,8 @@ addresses it.
 
 - Mainnet is refused before HTTP; testnet live actions require `--allow-live` plus an
   identity+plan confirmation token.
-- Keys stay mode 0600, gitignored and unprinted; devnet-named keys are refused on live
-  networks.
+- Signing keys stay mode 0600, gitignored and unprinted; devnet-named keys are refused on
+  live networks. Provider model keys stay in the DSH credential store, never in the tree.
 - Adopt-before-deploy and a partial-root stop prevent duplicate primitives.
 - `not_run` is a first-class result; a throttled devnet never reads as a pass.
 - P5 is measured: five devnet roots, a generated app, and nine behavioural suites.

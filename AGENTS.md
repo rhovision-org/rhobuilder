@@ -23,8 +23,10 @@ primitives, and refuses duplicate commodity primitives.
   (`--dsh-home` > `DSH_HOME` > `~/.dsh`), mode 600. `.devnet/`, `.testnet/`, the legacy
   `.dsh-home/` and generated manifests are ignored. Never copy credential values between
   homes; report ref names and paths only.
-- **DSH is a preview.** Pin the tested version in `agents/deepseek/harness.toml`. Keep
-  declarative DSH configuration in `tools/launch_dsh.py`; the studio host may register a
+- **DSH is a preview.** Pin the tested version in `agents/deepseek/harness.toml`; DSH
+  `0.2.2-rc.5` declares Node 24.9+, so report an older Node as setup and keep CI on Node
+  24. Keep declarative DSH configuration in `tools/launch_dsh.py`; the studio host may
+  register a
   session-scoped copy of a launcher-defined preset with a substituted skill root, and may
   write only the contained `.dsh/studio/...` tree. Provider user settings are written by
   the plugin through DSH's `remote.settings`/`remote.credentials` services; the launcher

@@ -29,9 +29,11 @@ read-only; it does not start the devnet or change the workspace.
 
 Typical results:
 
-- `ok` — Node, DSH, CLI, plugin, UI, registry and templates.
+- `ok` — Node at or above the DSH engine floor, DSH, CLI, plugin, UI, registry and
+  templates.
 - `warn` — npx/network fetch, source-build fallback, missing mdBook.
-- `setup` — API key, Docker/devnet, Lean/lake, unexported skills.
+- `setup` — Node below the DSH `engines.node` floor, API key for a headless run,
+  Docker/devnet, Lean/lake, unexported skills.
 
 See [Troubleshooting](troubleshooting.md) for each setup item.
 

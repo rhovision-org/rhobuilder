@@ -15,7 +15,7 @@ check did not execute.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `warn` for `api-key` | No provider key is exported or stored. A web launch still starts so the setup dialog can collect one. | Choose a provider and paste its key in the setup dialog, or export the provider's key. Read-only checks still work. |
+| `warn` for `api-key` | No provider key is exported or stored. A web launch still starts so the setup dialog can collect one. | Choose a provider in the setup dialog or **Studio → Providers**, or export the provider's key. Read-only checks still work. |
 | `setupRequired` contains `api-key` | A headless run has no key for the selected provider. | Export the provider key or pass `--api-key-env`; headless cannot open the setup dialog. |
 | `warn` for `providers` | The provider table is declared but no key is configured yet. | Connect a provider in the studio; the endpoints are preloaded. |
 | A key that worked before now shows **No key** | The launch is using a different DSH home, often an ambient `DSH_HOME` or a legacy checkout-local `.dsh-home`. | Read `dshHome`/`credentialStore`/`legacyKeyHome` in `--check --json`; re-enter the key in **Studio → Providers**, or relaunch with `--dsh-home <old-home>`. Precedence is `--dsh-home` > `DSH_HOME` > `~/.dsh`. |

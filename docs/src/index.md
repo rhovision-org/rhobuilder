@@ -66,7 +66,8 @@ hints; a `setup` item is not a pass. Continue with [Quickstart](start.md) and th
 
 ## What it targets
 
-- **Runtime:** DeepSeek Harness 0.2.x, native plugin, skills and presets.
+- **Runtime:** DeepSeek Harness 0.2.2-rc.5 on Node 24.9+ (its `engines.node` floor), native
+  plugin, skills and presets.
 - **Chain:** rholo devnet and `https://testnet.rhobot.net`; the mainnet profile refuses.
 - **Primitives:** r-cash, r-sure, r-gen, r-share, r-print, r-bridge and rholo genesis.
 - **Formal:** Lean 4 shallow models; `proved-model` is the ceiling, never a refinement.

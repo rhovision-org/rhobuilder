@@ -52,6 +52,10 @@ Read [Core concepts](docs/src/concepts.md) for the mental model and
 - **P5 is measured on devnet.** Five primitive roots and a generated `bookable-service`
   app root were installed and verified; nine behavioural suites pass. See
   [Evidence](docs/src/evidence.md).
+- **The studio is usable now.** One launch opens the studio; provider onboarding,
+  always-available key replacement, session controls, skill packs, the planner hierarchy,
+  actionable readiness and provider quota/billing guidance are implemented. Live model
+  turns are not part of CI.
 - **P6 is code-complete but live-gated.** The all-five public-testnet plan, dry-run,
   executor, keys, funding and Root verification exist. No signed testnet deploy, faucet
   spend or consolidation has run.
@@ -98,10 +102,10 @@ cd rhobuilder
 python3 tools/launch_dsh.py --check --json
 ```
 
-`setupRequired` is honest. A typical fresh machine shows `devnet`; a missing provider key
-is a `warn` for the studio (the setup dialog will ask) and `setup` only for a headless run.
-Install hints are in the response and in [Troubleshooting](docs/src/troubleshooting.md). A
-`setup` item is not a pass.
+`setupRequired` is honest. A typical fresh machine shows `devnet` and, on Node below the
+DSH engine floor, `node`; a missing provider key is a `warn` for the studio (the setup
+dialog will ask) and `setup` only for a headless run. Install hints are in the response and
+in [Troubleshooting](docs/src/troubleshooting.md). A `setup` item is not a pass.
 
 ```sh
 cargo build -p rhobuilder-cli
@@ -208,20 +212,24 @@ The CLI is the decision surface; the plugin, MCP server and studio call it.
 | `new` | Plan or apply a `full`/`headless` skeleton. |
 
 Tooling: `tools/launch_dsh.py`, `tools/devnet.py`, `tools/package_release.py`,
-`tools/check_registry.py`, `tools/gate_sync.py`, `tools/check_docs.py`.
+`tools/check_registry.py`, `tools/export_skills.py`, `tools/gate_sync.py`,
+`tools/vendor_install.py`, `tools/check_docs.py`.
 
 Every command supports `--json`; flags and exit codes are in
 [Command reference](docs/src/command-reference.md).
 
 ## Security model
 
-- The studio never signs, funds or holds keys. It writes one validated `design.json` and a
-  contained session skill root; keys, signing and deploy execution are CLI-only.
+- The studio never signs, funds or holds signing keys. It writes one validated
+  `design.json`, a contained session skill root, provider settings through DSH settings,
+  and the provider key through DSH’s credential store; signing and deploy execution are
+  CLI-only.
 - Testnet execution needs an explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding network, genesis and the plan digest.
 - Mainnet is refused before HTTP.
-- Keys stay mode 0600, under the working directory, and are never printed. Devnet-named keys
-  are refused on live networks.
+- Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
+  default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
+  under the working directory. Devnet-named keys are refused on live networks.
 - The executor adopts a resolvable root and never deploys a second copy of a primitive; a
   partial install stops.
 - Sibling repositories are read with `git show` only; rhobuilder never edits them.

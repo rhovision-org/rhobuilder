@@ -36,10 +36,11 @@ status and copyable commands.
 
 ## Do I need DeepSeek Harness or an API key?
 
-DSH is the chat/agent shell. The CLI, checks, docs and devnet tool work without an API key.
-The studio starts without one and opens a provider setup dialog; the endpoint is prefilled
-and the key goes to the DSH credential store. A headless run needs a provider key before it
-starts.
+DSH is the chat/agent shell. The pinned DSH `0.2.2-rc.5` requires Node 24.9 or later
+(`engines.node`); the launcher reports an older Node as a setup item. The CLI, checks, docs
+and devnet tool work without an API key. The studio starts without one and opens a provider
+setup dialog; the endpoint is prefilled and the key goes to the DSH credential store. A
+headless run needs a provider key before it starts.
 
 ## Where do I update or replace my API key?
 

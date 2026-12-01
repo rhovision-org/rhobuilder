@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Integrate the studio: one launch with provider onboarding, an always-available provider
+  key dialog, session console, skill packs, planner → leads → specialists hierarchy and
+  rebranch, with the full skill catalog mounted.
+- Make readiness actionable, add provider key replacement and billing links, and replace
+  DSH's generic `QUOTA` toast with rhobuilder provider-quota guidance.
+- Use one authoritative DSH home (`--dsh-home` > `DSH_HOME` > `~/.dsh`), detect a legacy
+  checkout-local `.dsh-home` without copying secrets, and restrict skill pruning to
+  `rhobuilder-*` directories.
+- Follow the DSH light/dark theme with label, state, link and layer tokens instead of a
+  fixed ink colour.
+- Correct the DSH Node requirement to 24.9+ for `0.2.2-rc.5`, report an older Node as
+  `setup`, and move CI to Node 24.
 - Add the vendored all-five install plans and `rcash-sdk` executor with write-ahead op
   cache, finality wait, root capture and signed Root verification.
 - Add `baseline keygen|fund|plan|run|verify`, `deploy plan|execute`, `chain call`,

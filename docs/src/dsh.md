@@ -90,7 +90,11 @@ The notice links the provider's billing/usage declaration and offers key replace
 rhobuilder; the project does not fork DSH to move them. With the default `~/.dsh` home,
 credentials and the exported skills root are shared with other DSH sessions in that home.
 
-## Permissions and distribution
+## Runtime and permissions
+
+The pinned DSH `0.2.2-rc.5` declares `engines.node >=24.9.0`; the launcher reports an older
+Node as a `setup` item and warns at launch, but may still start it unsupported. DSH
+`0.2.3-alpha.2` declares `^24.22.3` or `>=26.13.1`.
 
 The launcher sets `DSH_PERMISSION_MODE=workspace-write`, one authoritative `DSH_HOME`
 (`--dsh-home` > `DSH_HOME` > `~/.dsh`), and never uses `danger-full-access` or

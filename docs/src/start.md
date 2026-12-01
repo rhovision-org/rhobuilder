@@ -11,8 +11,9 @@ python3 tools/launch_dsh.py --check --json
 ```
 
 Read `setupRequired` and each `hint`. A `setup` item is not a pass. The common items are
-devnet (Docker plus a healthy local node), `lake` (formal checks) and mdBook (docs only). A
-missing provider key is a `warn` for the studio: the setup dialog will ask for one. See
+`node` below the DSH `engines.node` floor (use Node 24.9+ for DSH 0.2.2-rc.5), devnet
+(Docker plus a healthy local node), `lake` (formal checks) and mdBook (docs only). A missing
+provider key is a `warn` for the studio: the setup dialog will ask for one. See
 [Troubleshooting](troubleshooting.md).
 
 ## 2. Build and launch
