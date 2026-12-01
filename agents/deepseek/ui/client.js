@@ -1148,6 +1148,10 @@ function SetupDialog({
   )
 }
 
+function SettingsTitle() {
+  return 'DeepSeek Settings'
+}
+
 function ExampleCard({ example }) {
   const [plan, setPlan] = React.useState({ status: 'idle' })
   const planScaffold = () => {
@@ -2514,6 +2518,7 @@ window.__ModuleLoader__.load({
         StudioPanel,
         Readiness,
         About,
+        SettingsTitle,
         QuotaNotice,
         quotaSelector,
         DocsButton,
@@ -2796,6 +2801,18 @@ window.__ModuleLoader__.load({
           { name: 'conversation.hero.options', id: 'rhobuilder-starters', order: 100, label: 'Rhobuilder starters' },
           Starters,
         )
+        // DSH's General entry owns the default Settings title at priority 0; a lower
+        // priority shadows it through the supported slot without replacing the shell.
+        try {
+          ctx.slots.inject('settings.header', () =>
+            ctx.slots.register(
+              { name: 'settings.header', priority: -10 },
+              SettingsTitle,
+            ),
+          )
+        } catch {
+          // A build without the settings shell keeps its own title.
+        }
         register('sidebar.brand.mark', { name: 'sidebar.brand.mark' }, BrandMark)
         register('sidebar.brand.name', { name: 'sidebar.brand.name' }, () =>
           h('span', { style: { fontWeight: 700, color: INK } }, 'rhobuilder'),
