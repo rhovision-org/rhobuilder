@@ -2353,14 +2353,6 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     if rhobuilder is None:
         print("launch_dsh: no rhobuilder CLI and no cargo", file=sys.stderr)
         return 1
-    plugin_check = _probe_plugin(args, full=False)
-    if plugin_check.status == "fail":
-        print(f"launch_dsh: plugin: {plugin_check.detail}", file=sys.stderr)
-        return 1
-    mcp_check = _probe_mcp_binary(args, config)
-    if mcp_check is not None and mcp_check.status == "fail":
-        print(f"launch_dsh: mcp: {mcp_check.detail}", file=sys.stderr)
-        return 1
     node_check = _probe_node(args, config)
     if node_check.status == "fail":
         print(f"launch_dsh: {node_check.detail}", file=sys.stderr)
@@ -2370,6 +2362,14 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
             f"launch_dsh: {node_check.detail}; {node_check.hint}",
             file=sys.stderr,
         )
+    plugin_check = _probe_plugin(args, full=False)
+    if plugin_check.status == "fail":
+        print(f"launch_dsh: plugin: {plugin_check.detail}", file=sys.stderr)
+        return 1
+    mcp_check = _probe_mcp_binary(args, config)
+    if mcp_check is not None and mcp_check.status == "fail":
+        print(f"launch_dsh: mcp: {mcp_check.detail}", file=sys.stderr)
+        return 1
 
     home = home_path(args)
     target = workspace_path(args)
