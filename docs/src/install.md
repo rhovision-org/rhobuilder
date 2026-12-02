@@ -106,6 +106,7 @@ package contents before starting the launcher. Run it with no arguments to open 
 | `RHOBUILDER_CONTAINER` | Devnet container; default `devnet-bootstrap`. |
 | `RHOBUILDER_DEVNET` | Set to `1` for generated-project devnet suites. |
 | `DSH_HOME` | DSH home for credentials, sessions, skills and the workspace pin. The launcher uses `--dsh-home`, else `DSH_HOME`, else `~/.dsh`. |
+| `RHOBUILDER_WALLET` | Optional deploy wallet path; default `<workspace>/.ops/wallet/wallet.json`. |
 | `DEEPSEEK_API_KEY` | DeepSeek chat credential; the studio can also store it through the setup dialog. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY` | Optional provider credentials; preloaded endpoints are in `harness.toml`. |
 | `RHOBUILDER_DSH_API_KEY` | Credential ref for a custom gateway. |

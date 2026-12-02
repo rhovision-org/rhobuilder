@@ -23,8 +23,10 @@ cargo build -p rhobuilder-cli
 python3 tools/launch_dsh.py
 ```
 
-Open the printed token URL. On first start the studio asks for a provider and API key with
-the endpoint prefilled. The **Studio** panel chooses the mode, model, permission, agent
+Open the printed token URL. On first start the studio asks for a provider API key (endpoint
+prefilled) and a local REV deploy wallet; create one or import an RWallet/MetaMask keystore
+or private key. The wallet is encrypted locally and its password is only held for the
+session. The **Studio** panel chooses the mode, model, permission, agent
 family and skill pack per session and during the session; **Rhobuilder** has readiness,
 networks, primitives, examples, the design composer, project status and testnet preflight.
 Use **Studio → Providers** to replace a key later; a `Request quota exhausted` notice means
@@ -91,9 +93,11 @@ after explicit consent, removes stopped devnet containers and keeps their volume
 deploys, signs or onboards. `onboard` reuses keygen, funding, the baseline install and deep
 verify under explicit `--execute`. See [Local devnet](devnet.md).
 
-Signing, funding, deploy execute, testnet baseline run and deep verify are deliberately
-CLI-only. Use the copyable commands in the dashboard. Mainnet is refused; testnet needs a
-separate approval and funded key. See [Public testnet](baseline.md) and
+The **Deploy wallet** card can create/import the local wallet, read the REV balance,
+request the testnet faucet, and run a planned, explicitly confirmed `deploy execute` through
+the CLI live gate. Baseline runs and deep verify remain CLI-only; use the copyable commands
+in the dashboard. Mainnet is refused; testnet needs the confirmation token and a funded
+address. See [Wallet and deploys](wallet.md), [Public testnet](baseline.md) and
 [Security model](security.md).
 
 ## What is real

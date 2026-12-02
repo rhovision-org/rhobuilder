@@ -17,6 +17,14 @@ permitted by the "or later" option.
 Theorem statements are unchanged; only the namespace and imports were generalized. Each
 file carries an origin notice.
 
+## Wallet keystore
+
+`crates/rhobuilder-chain/src/wallet.rs` ports the Web3 Secret Storage v3 encryption from
+r-cash's `crates/rcash-wasm/src/keystore.rs` at pinned commit `49b441d` (AGPL-3.0-only):
+scrypt, AES-128-CTR and a keccak MAC. The wallet UX (create/import, address, balance,
+faucet) follows the `r-wallet` project. The ported code remains under rhobuilder's
+AGPL-3.0-only licence.
+
 ## Sibling rhovision repositories
 
 The registry references r-cash, r-sure, r-gen, r-share, r-print and r-bridge by pinned

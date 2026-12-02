@@ -242,10 +242,10 @@ Every command supports `--json`; flags and exit codes are in
 
 ## Security model
 
-- The studio never signs, funds or holds signing keys. It writes one validated
-  `design.json`, a contained session skill root, provider settings through DSH settings,
-  and the provider key through DSH’s credential store; signing and deploy execution are
-  CLI-only.
+- The studio never holds a plaintext signing key. It writes one validated `design.json`, a
+  contained session skill root, provider settings through DSH settings, and the provider key
+  through DSH’s credential store. The local deploy wallet is encrypted; the CLI decrypts it
+  and owns signing. A UI deploy needs a read-only plan and a separate confirmation.
 - Testnet execution needs an explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding network, genesis and the plan digest.
 - Mainnet is refused before HTTP.
@@ -256,6 +256,10 @@ Every command supports `--json`; flags and exit codes are in
 - Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
   default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
   under the working directory. Devnet-named keys are refused on live networks.
+- The deploy wallet is an encrypted V3-style bundle at `<workspace>/.ops/wallet/wallet.json`
+  (0600). The password is memory-only and the CLI decrypts the key in its own process;
+  deploys need a read-only plan plus a separate confirmation. See
+  [Wallet and deploys](docs/src/wallet.md).
 - A hosted deployment is one user per process and DSH home, with the key only in that
   user's own `0600` store; `--hosted` strips server-wide provider keys from the child
   environment. See [Hosting on a server](docs/src/hosting.md).
@@ -281,7 +285,7 @@ See [Security model](docs/src/security.md) and [SECURITY.md](SECURITY.md).
 |---|---|
 | User manual | [User manual](docs/src/manual.md), [Modes](docs/src/modes.md) |
 | Front | [Install](docs/src/install.md), [Quickstart](docs/src/start.md), [Studio tour](docs/src/ui.md), [Core concepts](docs/src/concepts.md), [Glossary](docs/src/glossary.md) |
-| Studio | [Studio contract](docs/src/studio-spec.md), [DeepSeek Harness](docs/src/dsh.md) |
+| Studio | [Studio contract](docs/src/studio-spec.md), [Wallet and deploys](docs/src/wallet.md), [DeepSeek Harness](docs/src/dsh.md) |
 | Build loop | [Workflow](docs/src/workflow.md), [Design](docs/src/design.md), [Scaffold](docs/src/scaffold.md), [Formal](docs/src/formal.md), [Registry](docs/src/registry.md), [Testing](docs/src/testing.md) |
 | Operate | [DSH](docs/src/dsh.md), [Hosting on a server](docs/src/hosting.md), [Devnet](docs/src/devnet.md), [Testnet](docs/src/baseline.md), [MCP](docs/src/mcp.md), [Command reference](docs/src/command-reference.md), [Troubleshooting](docs/src/troubleshooting.md), [FAQ](docs/src/faq.md) |
 | Understand | [Architecture](docs/src/architecture.md), [Security](docs/src/security.md), [Gates](docs/src/gates.md), [Evidence](docs/src/evidence.md) |

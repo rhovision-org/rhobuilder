@@ -21,9 +21,12 @@ a pass. See [Install](install.md) for versions and packaged installs.
 python3 tools/launch_dsh.py
 ```
 
-Open the printed token URL. The first start asks for a model provider and API key. The key
-is stored in the DSH credential store, not in this repository. On later starts, replace it
-from **Studio → Providers** or **Settings → Rhobuilder settings**.
+Open the printed token URL. The first start asks for a model provider API key and a local
+REV deploy wallet. The API key is stored in the DSH credential store, not in this
+repository; the wallet is encrypted at `.ops/wallet/wallet.json` and its password is only
+held for the session. Create or import the wallet in the same dialog. On later starts,
+replace the key from **Studio → Providers** and unlock the wallet from **Studio → Deploy
+wallet**.
 
 ## 3. Choose a mode
 
@@ -72,9 +75,11 @@ how to run `make docs`; a release tarball ships the built manual.
 
 ## 7. Deploy safety
 
-The studio never signs, funds or holds signing keys. A demo project refuses `deploy plan`
-and `deploy execute`. Signing, funding and live execution are CLI-only and gated. Mainnet
-is refused before HTTP.
+The studio never holds a plaintext signing key. The deploy wallet is encrypted locally; the
+CLI decrypts it in its own process and owns signing. A deploy needs a read-only plan and a
+separate confirmation. Funding is limited to the configured testnet faucet or devnet
+validator. A demo project refuses `deploy plan` and `deploy execute`. Mainnet is refused
+before HTTP. See [Wallet and deploys](wallet.md).
 
 ## Where to go next
 

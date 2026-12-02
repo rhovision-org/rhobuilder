@@ -40,6 +40,12 @@ primitives, and refuses duplicate commodity primitives.
   a home-relative store path and ref names only; a key goes through the DSH credential
   store and is never logged, returned (not even masked), put in a URL or persisted in
   browser storage.
+- **The deploy wallet is encrypted and local.** It lives at
+  `<workspace>/.ops/wallet/wallet.json` (0600) as a scrypt/AES-CTR/keccak V3-style bundle;
+  the plaintext key is never written. The password stays only in the host process memory,
+  is passed to the fixed CLI on stdin and is never logged, returned, put in a URL or
+  persisted. The host never decrypts the key; the CLI owns signing and the live gate.
+  Deploy requires a plan and a separate confirmation. See `docs/src/wallet.md`.
 - **A hosted deployment is one user per process and `DSH_HOME`.** `--hosted` requires
   explicit `--dsh-home` and `--workspace`, removes every declared provider key ref from
   the child environment, and never inspects another user's home. Never run two users under

@@ -1,11 +1,12 @@
 // Rhobuilder host half: brand the DSH index and expose dashboard data.
 //
 // The browser half is client.js. This file runs in Node as a DSH plugin row. It never
-// signs, funds or reads a key; it shells to fixed CLI surfaces, serves local
-// registry/evidence files behind DSH's browser-token fence, and may write one validated
-// design.json under a contained path.
+// signs, decrypts a wallet or reads a provider key; it shells to fixed CLI surfaces,
+// serves local registry/evidence files behind DSH's browser-token fence, and may write one
+// validated design.json under a contained path. The deploy-wallet password is held only in
+// this process's memory and passed to the CLI on stdin.
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -71,6 +72,177 @@ function bridgeConfig(config) {
     timeoutMs: 20_000,
     maxOutputBytes: 1_000_000,
     registry: config?.registry || join(ROOT, 'registry'),
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// local deploy wallet
+//
+// The CLI owns the encrypted wallet and the deploy gate. This process only keeps the
+// password in memory for the current session; it never writes, logs or returns it, and it
+// never decrypts the key itself.
+
+const walletSession = { password: null, address: '', configured: null }
+const walletPlans = new Map()
+const WALLET_PLAN_TTL = 10 * 60 * 1000
+
+function walletPath(config) {
+  return config?.wallet?.pathAbsolute || join(workspaceRoot(config), '.ops', 'wallet', 'wallet.json')
+}
+
+function releaseWallet() {
+  if (walletSession.password) walletSession.password.fill(0)
+  walletSession.password = null
+  walletSession.address = ''
+}
+
+function rememberWallet(password, address) {
+  releaseWallet()
+  walletSession.password = Buffer.from(String(password), 'utf8')
+  walletSession.address = typeof address === 'string' ? address : ''
+  walletSession.configured = true
+}
+
+function walletConfig(config) {
+  const bridge = bridgeConfig(config)
+  return {
+    command: bridge.command,
+    args: bridge.args,
+    registry: bridge.registry,
+    cwd: workspaceRoot(config),
+  }
+}
+
+function runWalletProcess(command, argv, { cwd, input, timeoutMs }) {
+  return new Promise((resolveProcess) => {
+    const child = spawn(command, argv, {
+      cwd,
+      env: process.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, timeoutMs)
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolveProcess({ code: 1, stdout, stderr, error: error.message, timedOut })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolveProcess({ code, stdout, stderr, error: '', timedOut })
+    })
+    child.stdin.on('error', () => {
+      // The CLI may exit before reading; the close/error handler reports the real reason.
+    })
+    // The password/key goes only over stdin, never argv or the environment.
+    child.stdin.end(input === undefined ? '' : input)
+  })
+}
+
+async function runWalletCli(config, args, { input, timeoutMs = 60_000 } = {}) {
+  const wallet = walletConfig(config)
+  const argv = [
+    ...(wallet.args || []),
+    '--json',
+    '--registry',
+    wallet.registry,
+    ...args,
+  ]
+  const result = await runWalletProcess(wallet.command, argv, {
+    cwd: wallet.cwd,
+    input,
+    timeoutMs,
+  })
+  const stdout = typeof result.stdout === 'string' ? result.stdout.trim() : ''
+  if (stdout.startsWith('{')) {
+    try {
+      return JSON.parse(stdout)
+    } catch {
+      // Fall through to the transport error.
+    }
+  }
+  return {
+    schema: 'rhobuilder.wallet-error/v1',
+    ok: false,
+    error: {
+      type: 'Wallet',
+      message: result.timedOut
+        ? 'wallet command timed out'
+        : result.error || 'wallet command did not return JSON',
+    },
+  }
+}
+
+function walletNetworks(config) {
+  const registry = config?.registry || join(ROOT, 'registry')
+  const out = []
+  for (const name of ['devnet', 'testnet', 'mainnet']) {
+    const profile = readJson(join(registry, 'networks', `${name}.json`), null)
+    if (!profile || typeof profile !== 'object') continue
+    out.push({
+      name,
+      status: typeof profile.status === 'string' ? profile.status : 'unknown',
+      deploy: typeof profile.deploy === 'string' ? profile.deploy : 'refused',
+      reason: typeof profile.refuseReason === 'string' ? profile.refuseReason : '',
+      faucet: Boolean(profile.faucet),
+    })
+  }
+  return out
+}
+
+function containedProject(config, requested) {
+  const workspace = workspaceRoot(config)
+  if (typeof requested !== 'string' || requested.length === 0) {
+    throw Object.assign(new Error('a project path is required'), { status: 400 })
+  }
+  const candidate = resolve(workspace, requested)
+  if (!within(workspace, candidate)) {
+    throw Object.assign(new Error('project must stay inside the workspace'), { status: 400 })
+  }
+  let real
+  try {
+    real = realpathSync(candidate)
+  } catch {
+    throw Object.assign(new Error('project does not exist'), { status: 404 })
+  }
+  if (!within(realpathSync(workspace), real) || !statSync(real).isDirectory()) {
+    throw Object.assign(new Error('project must stay inside the workspace'), { status: 400 })
+  }
+  return real
+}
+
+function walletFailure(res, value) {
+  const message =
+    typeof value?.error?.message === 'string' ? value.error.message : 'wallet command failed'
+  const kind = typeof value?.error?.type === 'string' ? value.error.type : 'Wallet'
+  const status =
+    kind === 'WrongPassword' ? 401 : kind === 'WalletExists' ? 409 : kind === 'LiveExecutionGated' ? 409 : 400
+  sendJson(res, status, { ok: false, error: message, kind })
+}
+
+function walletPublic(config) {
+  const configured =
+    walletSession.configured === true || Boolean(config?.wallet?.configured)
+  // The address is public only after a password-verified unlock; the file's sidecar is
+  // not authenticated, so a locked wallet must not advertise it.
+  const address =
+    walletSession.password !== null
+      ? walletSession.address || config?.wallet?.address || ''
+      : ''
+  return {
+    path: config?.wallet?.path || '',
+    configured,
+    ...(configured && address ? { address } : {}),
   }
 }
 
@@ -243,6 +415,7 @@ function studioCatalog(ctx, config) {
     defaults: config?.defaults || {},
     lastMode: readPreferences(config).lastMode,
     hosted: Boolean(config?.hosted),
+    wallet: walletPublic(config),
     dshHome: config?.dshHome || '',
     credentialStore: config?.credentialStore || '',
     storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
@@ -940,6 +1113,13 @@ async function apiHandler(req, res, ctx, config) {
     '/studio/skills',
     '/studio/bind',
     '/studio/devnet',
+    '/wallet/create',
+    '/wallet/import',
+    '/wallet/unlock',
+    '/wallet/lock',
+    '/wallet/fund',
+    '/wallet/deploy-plan',
+    '/wallet/deploy',
   ])
   if (path === '/studio/preset' && method === 'DELETE') {
     const token = target.searchParams.get('token') || ''
@@ -969,6 +1149,289 @@ async function apiHandler(req, res, ctx, config) {
     return
   }
   try {
+    if (path === '/wallet') {
+      const network = target.searchParams.get('network') || 'testnet'
+      let status = { ok: true, configured: false }
+      try {
+        status = await runWalletCli(config, [
+          'wallet',
+          'status',
+          '--out',
+          walletPath(config),
+        ])
+      } catch {
+        status = { ok: true, configured: false }
+      }
+      if (status.configured === true) walletSession.configured = true
+      let balance
+      let balanceError = ''
+      if (walletSession.password && target.searchParams.get('balance') === '1') {
+        try {
+          const result = await runWalletCli(
+            config,
+            [
+              'wallet',
+              'balance',
+              '--network',
+              network,
+              '--out',
+              walletPath(config),
+              '--password-stdin',
+            ],
+            { input: walletSession.password },
+          )
+          if (result.ok) {
+            balance = {
+              network,
+              address: result.address,
+              balanceDrops: result.balanceDrops,
+              balanceRev: result.balanceRev,
+            }
+          } else {
+            balanceError =
+              typeof result.error?.message === 'string'
+                ? result.error.message
+                : 'balance unavailable'
+          }
+        } catch {
+          balanceError = 'balance unavailable'
+        }
+      }
+      sendJson(res, 200, {
+        schema: 'rhobuilder.wallet/v1',
+        ok: true,
+        path: walletPublic(config).path,
+        configured: status.configured === true || walletPublic(config).configured,
+        locked: walletSession.password === null,
+        address: walletSession.password === null ? '' : walletSession.address || '',
+        networks: walletNetworks(config),
+        ...(balance ? { balance } : {}),
+        ...(balanceError ? { balanceError } : {}),
+      })
+      return
+    }
+    if (path === '/wallet/create') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const password = typeof body.password === 'string' ? body.password : ''
+      if (password.length < 8) {
+        sendJson(res, 400, { ok: false, error: 'wallet password must be at least 8 characters' })
+        return
+      }
+      const result = await runWalletCli(
+        config,
+        ['wallet', 'create', '--out', walletPath(config), '--password-stdin'],
+        { input: password },
+      )
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      rememberWallet(password, result.address)
+      sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
+      return
+    }
+    if (path === '/wallet/import') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const password = typeof body.password === 'string' ? body.password : ''
+      if (!password) {
+        sendJson(res, 400, { ok: false, error: 'a wallet password is required' })
+        return
+      }
+      if (body.keystore === undefined && typeof body.privateKey !== 'string') {
+        sendJson(res, 400, { ok: false, error: 'provide a keystore or a private key' })
+        return
+      }
+      if (body.keystore === undefined && password.length < 8) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'use at least 8 characters for a new wallet password',
+        })
+        return
+      }
+      const input = JSON.stringify(
+        body.keystore !== undefined
+          ? { password, keystore: body.keystore }
+          : { password, secret: body.privateKey },
+      )
+      const result = await runWalletCli(
+        config,
+        ['wallet', 'import', '--out', walletPath(config), '--stdin'],
+        { input },
+      )
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      rememberWallet(password, result.address)
+      sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
+      return
+    }
+    if (path === '/wallet/unlock') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const password = typeof body.password === 'string' ? body.password : ''
+      if (!password) {
+        sendJson(res, 400, { ok: false, error: 'a wallet password is required' })
+        return
+      }
+      const result = await runWalletCli(
+        config,
+        ['wallet', 'unlock', '--out', walletPath(config), '--password-stdin'],
+        { input: password },
+      )
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      rememberWallet(password, result.address)
+      sendJson(res, 200, {
+        ok: true,
+        address: result.address,
+        ethAddress: result.ethAddress,
+      })
+      return
+    }
+    if (path === '/wallet/lock') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      releaseWallet()
+      sendJson(res, 200, { ok: true, locked: true })
+      return
+    }
+    if (path === '/wallet/fund') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      if (body.confirm !== true) {
+        sendJson(res, 400, { ok: false, error: 'confirm the faucet request first' })
+        return
+      }
+      if (walletSession.password === null) {
+        sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
+        return
+      }
+      const network = typeof body.network === 'string' ? body.network : 'testnet'
+      if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
+        sendJson(res, 400, { ok: false, error: 'unknown network' })
+        return
+      }
+      const base = [
+        'wallet',
+        'fund',
+        '--network',
+        network,
+        '--out',
+        walletPath(config),
+        '--password-stdin',
+      ]
+      const planned = await runWalletCli(config, [...base, '--plan'], {
+        input: walletSession.password,
+      })
+      if (!planned.ok) {
+        walletFailure(res, planned)
+        return
+      }
+      const executeArgs = [...base, '--execute']
+      if (network !== 'devnet') {
+        executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
+      }
+      const funded = await runWalletCli(config, executeArgs, {
+        input: walletSession.password,
+      })
+      if (!funded.ok) {
+        walletFailure(res, funded)
+        return
+      }
+      sendJson(res, 200, sanitize(funded))
+      return
+    }
+    if (path === '/wallet/deploy-plan') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      let project
+      try {
+        project = containedProject(config, body.project)
+      } catch (error) {
+        sendJson(res, error.status || 400, { ok: false, error: error.message })
+        return
+      }
+      const network = typeof body.network === 'string' ? body.network : 'testnet'
+      if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
+        sendJson(res, 400, { ok: false, error: 'unknown network' })
+        return
+      }
+      const plan = await runWalletCli(config, [
+        'deploy',
+        'plan',
+        '--project',
+        project,
+        '--network',
+        network,
+      ])
+      if (!plan.ok) {
+        walletFailure(res, plan)
+        return
+      }
+      walletPlans.set(`${network}:${project}`, {
+        at: Date.now(),
+        confirmation: String(plan.confirmation || ''),
+      })
+      sendJson(res, 200, sanitize(plan))
+      return
+    }
+    if (path === '/wallet/deploy') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      if (body.confirm !== true) {
+        sendJson(res, 400, { ok: false, error: 'confirm the deploy first' })
+        return
+      }
+      if (walletSession.password === null) {
+        sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
+        return
+      }
+      let project
+      try {
+        project = containedProject(config, body.project)
+      } catch (error) {
+        sendJson(res, error.status || 400, { ok: false, error: error.message })
+        return
+      }
+      const network = typeof body.network === 'string' ? body.network : 'testnet'
+      if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
+        sendJson(res, 400, { ok: false, error: 'unknown network' })
+        return
+      }
+      const entry = walletPlans.get(`${network}:${project}`)
+      if (!entry || Date.now() - entry.at > WALLET_PLAN_TTL) {
+        sendJson(res, 409, { ok: false, error: 'plan the deploy again before executing' })
+        return
+      }
+      const args = [
+        'deploy',
+        'execute',
+        '--project',
+        project,
+        '--network',
+        network,
+        '--wallet',
+        walletPath(config),
+        '--password-stdin',
+        '--execute',
+      ]
+      if (network !== 'devnet') {
+        args.push('--allow-live', '--confirm', entry.confirmation)
+      }
+      const result = await runWalletCli(config, args, { input: walletSession.password })
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      walletPlans.delete(`${network}:${project}`)
+      sendJson(res, 200, sanitize(result))
+      return
+    }
     if (path === '/design-validate') {
       if (!isJson(req)) {
         sendJson(res, 400, { ok: false, error: 'content-type must be application/json' })

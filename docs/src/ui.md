@@ -106,6 +106,17 @@ docs URLs. A web launch deliberately does not write provider rows into the overl
 an overlay config would shadow later settings writes. The studio API returns declarations
 only: label, route, endpoint, model list, billing/docs URLs and the credential ref name.
 
+## Deploy wallet
+
+The first-run dialog also asks for a REV deploy wallet. Create one with a password, or
+import an RWallet/MetaMask v3 keystore or a private key. The wallet is stored encrypted at
+`<workspace>/.ops/wallet/wallet.json` (mode 0600); the password is held only in the studio
+host process for the session. The **Deploy wallet** card shows the public address and REV
+balance per network, offers the testnet faucet (one 0.3 REV drip) or the devnet validator,
+and runs a separate **Plan deploy** / **Execute deploy** pair. Locking the wallet clears the
+password. Mainnet is shown unavailable until a live profile exists. See
+[Wallet and deploys](wallet.md).
+
 ## What belongs to DSH
 
 The bottom-left **More** menu, its **Feedback** link, the **credits/top-up** account view
@@ -158,11 +169,14 @@ write exists.
 
 ## Safety boundary
 
-The UI never signs, funds or holds keys. Signed operations stay in the terminal with
-explicit gates. Custom routes use DSH’s connection admission fence and return 401 without
-the browser cookie. See [Security model](security.md) and
-[Architecture](architecture.md). For a shared server, run one process per user behind a
-TLS reverse proxy that preserves `Host`; see [Hosting on a server](hosting.md).
+The UI never signs or holds a plaintext key. The deploy wallet is an encrypted local file;
+the CLI decrypts it in its own process, and a deploy needs a read-only plan plus a separate
+confirmation. Funding is limited to the configured testnet faucet or devnet validator. The
+wallet password is memory-only. Custom routes use DSH’s connection admission fence and
+return 401 without the browser cookie. See [Wallet and deploys](wallet.md),
+[Security model](security.md) and [Architecture](architecture.md). For a shared server, run
+one process per user behind a TLS reverse proxy that preserves `Host`; see
+[Hosting on a server](hosting.md).
 
 ## Branding
 

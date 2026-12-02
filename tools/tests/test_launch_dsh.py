@@ -37,6 +37,7 @@ def args_for(**overrides):
         "provider": None,
         "preset": None,
         "workspace": None,
+        "wallet": None,
         "with_mcp": False,
         "no_mcp": True,
         "headless": False,
@@ -338,6 +339,66 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(deepseek["docsURL"].startswith("https://"))
         custom = next(row for row in rows if row["slug"] == "custom")
         self.assertEqual(custom["billingURL"], "")
+
+
+class WalletTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def _wallet(self, address: str = "1111wallet") -> Path:
+        path = self.workspace / ".ops" / "wallet" / "wallet.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema": "rhobuilder.wallet/v1", "address": address}),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_wallet_path_defaults_to_the_workspace(self) -> None:
+        args = args_for(workspace=str(self.workspace))
+        self.assertEqual(
+            launch_dsh.wallet_path(args),
+            (self.workspace / ".ops" / "wallet" / "wallet.json").resolve(),
+        )
+
+    def test_wallet_path_honors_the_flag_and_environment(self) -> None:
+        explicit = self.root / "explicit.json"
+        args = args_for(wallet=str(explicit))
+        self.assertEqual(launch_dsh.wallet_path(args), explicit.resolve())
+        with mock.patch.dict(os.environ, {"RHOBUILDER_WALLET": str(explicit)}, clear=False):
+            self.assertEqual(
+                launch_dsh.wallet_path(args_for()), explicit.resolve()
+            )
+
+    def test_wallet_probe_reports_only_the_public_address(self) -> None:
+        args = args_for(workspace=str(self.workspace))
+        missing = launch_dsh._probe_wallet(args)
+        self.assertEqual(missing.status, "warn")
+        self._wallet("1111public")
+        present = launch_dsh._probe_wallet(args)
+        self.assertEqual(present.status, "ok")
+        self.assertIn("configured", present.detail)
+        self.assertNotIn("1111public", present.detail)
+        self.assertNotIn("secret", present.detail)
+
+    def test_ui_row_passes_public_wallet_state(self) -> None:
+        self._wallet("1111public")
+        row = launch_dsh._ui_row(
+            args_for(mode="web", workspace=str(self.workspace)),
+            launch_dsh.Command(["/usr/bin/rhobuilder"], "binary"),
+            launch_dsh.load_config(),
+        )
+        wallet = row["config"]["wallet"]
+        self.assertTrue(wallet["configured"])
+        self.assertEqual(wallet["address"], "1111public")
+        self.assertIn(".ops/wallet/wallet.json", wallet["path"])
+        self.assertNotIn("ciphertext", json.dumps(wallet))
 
 
 class NodeTests(unittest.TestCase):

@@ -1576,15 +1576,21 @@ dependencies = [
 name = "rhobuilder-chain"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "ctr",
+ "getrandom 0.4.3",
  "rcash-sdk",
  "reqwest",
  "rhobuilder-core",
+ "scrypt",
  "serde",
  "serde_json",
  "sha2",
+ "sha3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

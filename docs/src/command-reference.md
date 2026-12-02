@@ -32,6 +32,23 @@ Read-only except the explicitly gated `call`.
 | `deploy-status` | `--network`, `--deploy-id` | Read one deploy by id. |
 | `call` | `--network`, `--keys`, `--file`/`--term`, `--execute`, `--allow-live`, `--confirm` | Signed term for local suites; CLI-only. |
 
+### `wallet`
+
+The local deploy wallet. The file is an encrypted V3-style bundle; the password is read
+from stdin, never argv. `status` is public.
+
+| Command | Key flags | Purpose |
+|---|---|---|
+| `create` | `--out`, `--password-stdin`, `--force` | Generate the full ops key set and encrypt it locally. |
+| `import` | `--out`, `--stdin`, `--force` | Import an RWallet/MetaMask v3 keystore or a private key (stdin JSON). |
+| `status` | `--out` | Public address; no password. |
+| `unlock` | `--out`, `--password-stdin` | Verify the password (no signing). |
+| `balance` | `--network`, `--out`, `--password-stdin` | Native REV balance; read-only. |
+| `fund` | `--network`, `--out`, `--password-stdin`, `--plan`/`--execute`, `--allow-live`, `--confirm` | Testnet faucet or devnet validator. |
+
+`deploy execute` accepts `--wallet <path> --password-stdin` instead of `--keys`; the wallet
+is decrypted in-process and the deploy gate is unchanged. See [Wallet and deploys](wallet.md).
+
 ### `registry`
 
 | Command | Key flags | Purpose |
@@ -82,7 +99,7 @@ A refusal or invalid design exits 2. The envelope includes `validation`, `reuse`
 | Command | Key flags | Purpose |
 |---|---|---|
 | `plan` | `--project`, `--network` | Read-only app plan; refuses duplicates, missing dependencies, identity mismatch and mainnet. |
-| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; CLI-only. |
+| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. |
 
 ### `project status`
 
@@ -176,8 +193,8 @@ instead of the error envelope.
 `python3 tools/launch_dsh.py --check --json` reports `dshHome` and its source (`flag`, `env`,
 `legacy` or `default`), a home-relative `credentialStore`, `storedKeyRefs` (names only, never
 values), `hosted` and, under `--hosted`, `hostedScrubbedRefs` (the provider ref names removed
-from the environment, never values), and `legacyKeyHome` when a key lives only in an older
-checkout-local store. The
+from the environment, never values), `wallet` (path, configured, address only), and
+`legacyKeyHome` when a key lives only in an older checkout-local store. The
 `checks[]` entries include `hint` where a remedy exists and `requiredFor` for mode-only
 checks. `modes` reports each work mode’s `available`, `missing`, `requires`, `recommends`,
 `family`, `skillProfile` and `hint`; `selectedMode` defaults to Vibe and `modeNotice`

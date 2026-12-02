@@ -67,6 +67,10 @@ check did not execute.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Exit 6 / `unsafe_key` | Key path outside the allowed location, wrong mode, or a devnet key used live. | Use a mode-0600 key under the project/installation; never paste a key into chat. |
+| `WrongPassword` | The wallet password does not decrypt the local keystore. | Re-enter it in the startup dialog or **Studio → Deploy wallet**; it is never stored. |
+| `NoFaucet` / `NoEndpoint` | The network has no public faucet or no live endpoint (mainnet today). | Fund the address by transfer, or wait for a live profile. |
+| `WalletExists` | Creating/importing would replace an existing wallet. | Reuse the existing wallet or pass `--force` from the CLI after backing it up. |
+| Wallet says no key after import | The encrypted wallet is present but locked. | Unlock with the wallet password; the address alone is public. |
 | Exit 5 on `--execute` | Missing `--allow-live`, funded key or confirmation token. | Run the dry-run, get approval, then pass the exact token. |
 | Testnet preflight has blockers | r-cash account-factory unverified, missing roots, TBD pins. | Resolve pins/candidates; do not execute a partial campaign. |
 | Mainnet refused | No live rhovision mainnet. | Read-only profile only. |

@@ -104,7 +104,14 @@ pub fn assert_safe_for(path: &Path, network: &str) -> Result<(), KeystoreError> 
             "a devnet-named keystore cannot be used on a live network".to_string(),
         ));
     }
-    let keys = load(path)?;
+    assert_safe_values(&load(path)?, network)
+}
+
+/// Check decrypted keys before a live use; the wallet has no devnet-looking filename.
+pub fn assert_safe_values(keys: &DevnetKeys, network: &str) -> Result<(), KeystoreError> {
+    if network == "devnet" {
+        return Ok(());
+    }
     for (name, key) in &keys.keys {
         let digest = Sha256::digest(key.secret.to_ascii_lowercase().as_bytes());
         if rhobuilder_core::hex(&digest) == PUBLIC_DEVNET_SECRET_SHA256 {

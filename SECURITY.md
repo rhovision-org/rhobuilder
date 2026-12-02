@@ -11,8 +11,12 @@ bodies in a public issue.
 ## Operational rules
 
 - Keystores stay under the working directory, mode 0600, gitignored and untracked.
-- No command prints, logs or serialises a secret. `baseline keygen` prints only public
-  addresses.
+- The studio deploy wallet is an encrypted V3-style bundle at
+  `<workspace>/.ops/wallet/wallet.json` (0600). The plaintext key is never written. The
+  wallet password is held only in the per-user studio process memory, passed to the fixed
+  CLI on stdin, and never logged, returned or persisted. The host never decrypts the key.
+- No command prints, logs or serialises a secret. `baseline keygen` and `wallet status`
+  print only public addresses.
 - `mainnet` is unavailable and every deploy path refuses it.
 - Public-testnet execution requires an explicit campaign approval, `--allow-live`, a
   funded key and a confirmation token binding the observed identity and plan digest.

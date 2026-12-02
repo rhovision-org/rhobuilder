@@ -38,8 +38,9 @@ semantics. Those remain authoritative in [Design and reuse](design.md),
 4. **Mid-session change where the runtime allows it.** Model, reasoning effort, permission
    and skills change in place. Agent family changes through a one-click, context-preserving
    rebranch. Nothing pretends to be a hot swap when it is not.
-5. **Provider onboarding at launch.** When no route can serve a request, the studio asks for
-   a provider and API key on start, with the provider endpoints preloaded.
+5. **Two-key onboarding at launch.** The start dialog asks for the provider API key (with
+   endpoints preloaded) and the local REV deploy wallet; either may be skipped with an
+   honest readiness warning.
 6. **One coordination model.** The default agent roster is a planner, domain leads,
    per-skill specialists and a reviewer. Solo and pair profiles remain available so a user
    can downshift without relaunching.
@@ -48,12 +49,15 @@ semantics. Those remain authoritative in [Design and reuse](design.md),
 
 ## Non-goals
 
-The studio MUST NOT sign, fund, deploy, hold key material, or display a credential value.
-It MUST NOT offer mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH
-web front end. A hosted deployment is supported only as one user per process and
-`DSH_HOME`, behind a TLS reverse proxy ([Hosting](hosting.md)). It MUST NOT replace the
-CLI's explicit live gates or the MCP server's read-only contract. It MUST NOT silently
-rewrite a project, a sibling repository or a generated contract.
+The studio MUST NOT sign, hold plaintext key material, display a credential value, or move
+value without an explicit plan and confirmation. It MAY keep an encrypted local deploy
+wallet and invoke the CLI's existing live gate for a confirmed testnet deploy
+([Wallet](wallet.md)); the private key never leaves the CLI process. It MUST NOT offer
+mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH web front end. A
+hosted deployment is supported only as one user per process and `DSH_HOME`, behind a TLS
+reverse proxy ([Hosting](hosting.md)). It MUST NOT replace the CLI's explicit live gates or
+the MCP server's read-only contract. It MUST NOT silently rewrite a project, a sibling
+repository or a generated contract.
 
 ## UX principles
 
@@ -257,6 +261,29 @@ Secrets:
 - `credentials.describe` returns configured/unconfigured state, never values.
 - The key input MUST be a password field and MUST be cleared on success.
 
+## Wallet and deploys
+
+The deploy wallet is local and encrypted; it is not a second provider credential.
+
+- The wallet file is a password-encrypted bundle of the ops keys under
+  `<workspace>/.ops/wallet/wallet.json`, mode 0600. The public deployer address is stored
+  beside the ciphertext; the plaintext keys are never written to disk.
+- The startup dialog requests the provider API key and the wallet together. A user MAY
+  create a wallet, import an RWallet/MetaMask v3 keystore, or import a private key; the key
+  becomes the deployer and the remaining ops roles are generated locally.
+- The wallet password is entered at startup, held only in the studio host process memory,
+  and is never written, logged, returned in a response or placed in a URL. Lock (or process
+  exit) clears it. The host never decrypts the private key; it passes the password to the
+  fixed CLI on stdin.
+- Address and REV balance are public reads. Testnet funding is the public faucet (one drip
+  per address); devnet funding uses the local validator. Mainnet funding/deploy is refused
+  until a live mainnet profile exists.
+- A deploy MUST first return a read-only plan and its confirmation token. Execution MUST be
+  a separate explicit confirmation, use the host's stored plan token (not a client-supplied
+  one), and run `deploy execute --wallet` with fixed flags. The CLI owns signing and the
+  live gate; the host does not sign.
+- No arbitrary REV transfer, staking or history surface is offered in this scope.
+
 ## Agent coordination model
 
 The default family is **team**: planner → domain leads → per-skill specialists → reviewer.
@@ -335,8 +362,9 @@ The UX findings and dispositions behind these rules are recorded in
 | Surface | May write | Must not write |
 |---|---|---|
 | Launcher | `.dsh/patches/*.yml`, `.dsh/skills`, `.dsh/studio/...`, `$DSH_HOME/skills`, the workspace store | Arbitrary workspace files; keys in logs |
-| Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots and `preferences.json`; the in-memory preset registry | Credential values; arbitrary paths; another session's root |
-| Browser | DSH settings, credentials, prompts and commands through the supported APIs | Keys in logs, storage, URLs or design files |
+| Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots and `preferences.json`; the in-memory preset registry; the wallet password in memory only; fixed `wallet`/`deploy execute` CLI calls | Plaintext keys, keystore ciphertext, credential values in responses; arbitrary paths; another session's root |
+| Browser | DSH settings, credentials, prompts, commands and wallet setup through the supported APIs | Keys or passwords in logs, storage, URLs or design files |
+| Wallet CLI | The encrypted `.ops/wallet/wallet.json` and its public address | A plaintext key on disk; a key in stdout, logs or argv |
 | Plugin / MCP | Read and plan CLI calls | Signing, funding, applying a scaffold without confirmation |
 
 Every studio route MUST pass DSH's connection admission fence. A token-scoped skill root
@@ -349,9 +377,10 @@ return a build hint when `docs/book/index.html` is missing. The launcher SHOULD 
 book at web launch when mdBook is available and MAY be skipped with `--no-docs-build`; the
 release tarball MUST ship `docs/book`.
 
-The studio MUST NOT return keystores, private keys, funded addresses, environment values
-or provider credentials. The existing `sanitize()` strip remains in force; the stronger
-control is that credential values never enter the host.
+The studio MUST NOT return keystores, keystore ciphertext, private keys, wallet passwords,
+environment values or provider credentials. It MAY return the public deployer REV address
+and balance. The existing `sanitize()` strip remains in force; the stronger control is that
+the host never decrypts the wallet and never holds a provider key.
 
 ## Data shapes
 
@@ -416,6 +445,19 @@ Studio routes, all under `/rhobuilder/api/studio`:
 
 Tokens MUST match `^[a-z0-9][a-z0-9-]{0,63}$`.
 
+Wallet routes, all under `/rhobuilder/api/wallet`, pass the same admission fence:
+
+| Method | Path | Envelope |
+|---|---|---|
+| GET | `/` | `rhobuilder.wallet/v1` — public state, networks, optional balance; never a password or key |
+| POST | `/create` | `{password}` → public address; fixed `wallet create` argv |
+| POST | `/import` | `{password, keystore?|privateKey?}` → public address; the key is passed on stdin, never echoed |
+| POST | `/unlock` | `{password}` → public address; the password stays in host memory |
+| POST | `/lock` | clears the in-memory password |
+| POST | `/fund` | `{network, confirm:true}` — testnet faucet or devnet validator; fixed argv |
+| POST | `/deploy-plan` | `{project, network}` → read-only plan and confirmation token; project must be inside the workspace |
+| POST | `/deploy` | `{project, network, confirm:true}` — executes the stored plan with `deploy execute --wallet`; fixed argv |
+
 ## Status vocabulary
 
 | Term | Meaning |
@@ -479,6 +521,14 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store. | Launcher tests + hosted check JSON. |
 | AC43 | `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key` are forwarded to DSH, and a wildcard bind is refused with a clear error. | Launcher tests. |
 | AC44 | The hosting guide, systemd template, nginx example and launch-token wrapper document the proxy `Host`/`--trusted-host` requirement and the one-account-per-user rule. | Docs check + deploy files. |
+| AC45 | The startup dialog requests the provider API key and the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. | Client test + manual step 1. |
+| AC46 | Creating or importing a wallet writes only an encrypted V3-style keystore (mode 0600) and a public address; no plaintext secret is written. | Rust tests + manual check. |
+| AC47 | The wallet password is never logged, returned in a response, placed in a URL or persisted; lock clears it. | Host tests + manual check. |
+| AC48 | Address and REV balance are available per network; testnet faucet and devnet funding are explicit actions; mainnet shows the profile refusal. | CLI/host tests + manual step 3. |
+| AC49 | A deploy requires a read-only plan and a separate confirmation; the host uses its stored plan token and fixed `deploy execute --wallet` argv. | Host test + manual step 3. |
+| AC50 | The host never decrypts the wallet; the CLI owns signing and the live gate. | Code review + host tests. |
+| AC51 | Imported RWallet/MetaMask v3 keystores and raw private keys are supported; unsupported KDFs/ciphers are refused. | Rust tests. |
+| AC52 | The wallet guide, security model, notices and command reference describe the local encrypted wallet and the one-user-per-process rule. | Docs check. |
 
 ## Compatibility and evolution
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Ask for both local keys on first run: the model-provider API key and an encrypted REV
+  deploy wallet. Add `rhobuilder wallet create|import|status|unlock|balance|fund` and
+  `deploy execute --wallet --password-stdin`; the wallet is a scrypt/AES-CTR/keccak
+  V3-style bundle at `.ops/wallet/wallet.json` (0600), the password is memory-only, and the
+  CLI owns decryption, signing and the live gate. The studio adds a plan + confirmation
+  deploy path, testnet faucet/devnet funding, and a disabled mainnet profile. See
+  [Wallet and deploys](docs/src/wallet.md).
 - Add supported server hosting as one user per process and `DSH_HOME`. The launcher now
   forwards DSH's `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key`;
   `--hosted` requires an explicit per-user home and workspace, rejects wildcard binds and

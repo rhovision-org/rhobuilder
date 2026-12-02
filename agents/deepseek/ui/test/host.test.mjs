@@ -20,6 +20,41 @@ let input = ''
 process.stdin.on('data', (chunk) => { input += chunk })
 process.stdin.on('end', () => {
   const argv = process.argv.join(' ')
+  const parts = process.argv.slice(2)
+  const walletAt = parts.indexOf('wallet')
+  if (walletAt >= 0) {
+    const action = parts[walletAt + 1]
+    const value = {
+      schema: 'rhobuilder.wallet-' + action + '/v1',
+      ok: true,
+      path: 'wallet.json',
+      address: '1111test',
+      ethAddress: 'eth-test',
+    }
+    if (action === 'status') value.configured = false
+    if (action === 'fund') value.confirmation = 'faucet-token'
+    process.stdout.write(JSON.stringify(value))
+    process.exit(0)
+  }
+  if (parts.includes('deploy') && parts.includes('plan')) {
+    process.stdout.write(JSON.stringify({
+      schema: 'rhobuilder.deploy-plan/v1',
+      ok: true,
+      planDigest: 'plan-digest',
+      confirmation: 'deploy-token',
+      app: 'test-app',
+    }))
+    process.exit(0)
+  }
+  if (parts.includes('deploy') && parts.includes('execute')) {
+    process.stdout.write(JSON.stringify({
+      schema: 'rhobuilder.deploy-execute/v1',
+      ok: true,
+      status: 'executed',
+      app: 'test-app',
+    }))
+    process.exit(0)
+  }
   if (argv.includes('baseline') && argv.includes('preflight')) {
     process.stdout.write(JSON.stringify({
       schema: 'rhobuilder.baseline-preflight/v1',
@@ -80,6 +115,7 @@ function harness({
   readiness = null,
   docsRoot = '',
   hosted = false,
+  wallet = { path: '', configured: false },
 } = {}) {
   const routes = []
   let tap
@@ -112,6 +148,7 @@ function harness({
     storedKeyRefs,
     legacyKeyHome,
     hosted,
+    wallet,
     modes,
     ...(readiness ? { readiness } : {}),
     ...(docsRoot ? { docsRoot } : {}),
@@ -612,6 +649,80 @@ test('scaffold-plan refuses traversal before invoking the CLI', async () => {
     '/rhobuilder/api/scaffold-plan?design=../escape.json&template=headless',
   )
   assert.equal(result.status, 400)
+})
+
+test('the wallet route reports public state only', async () => {
+  const { api } = designApi({
+    wallet: { path: 'wallet.json', configured: true, address: '1111test' },
+  })
+  const res = await call(api, '/rhobuilder/api/wallet?network=testnet')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.configured, true)
+  assert.equal(value.locked, true)
+  assert.equal(value.address, '')
+  assert.ok(Array.isArray(value.networks))
+  assert.doesNotMatch(res.body, /password|secret|keystore|ciphertext/i)
+  const unlocked = await post(api, '/rhobuilder/api/wallet/unlock', {
+    password: 'correct horse',
+  })
+  assert.equal(unlocked.status, 200)
+  const after = await call(api, '/rhobuilder/api/wallet?network=testnet')
+  assert.equal(JSON.parse(after.body).address, '1111test')
+})
+
+test('wallet create and lock keep the password out of the response', async () => {
+  const { api } = designApi()
+  const created = await post(api, '/rhobuilder/api/wallet/create', {
+    password: 'correct horse',
+  })
+  assert.equal(created.status, 200)
+  assert.equal(JSON.parse(created.body).address, '1111test')
+  assert.doesNotMatch(created.body, /correct horse|password/i)
+  const locked = await post(api, '/rhobuilder/api/wallet/lock', {})
+  assert.equal(locked.status, 200)
+  assert.equal(JSON.parse(locked.body).locked, true)
+})
+
+test('wallet import accepts a keystore but requires a longer new password for a raw key', async () => {
+  const { api } = designApi()
+  const shortKey = await post(api, '/rhobuilder/api/wallet/import', {
+    password: 'short',
+    privateKey: '11'.repeat(32),
+  })
+  assert.equal(shortKey.status, 400)
+  const keystore = await post(api, '/rhobuilder/api/wallet/import', {
+    password: 'short',
+    keystore: { version: 3, crypto: {} },
+  })
+  assert.equal(keystore.status, 200)
+  assert.doesNotMatch(keystore.body, /short/)
+})
+
+test('wallet deploy requires a plan, a contained project and a supported network', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-wallet-'))
+  mkdirSync(join(workspace, 'project'))
+  const { api } = designApi({
+    workspace,
+    wallet: { path: 'wallet.json', configured: true, address: '1111test' },
+  })
+  const noPlan = await post(api, '/rhobuilder/api/wallet/deploy', {
+    project: 'project',
+    network: 'testnet',
+    confirm: true,
+  })
+  assert.equal(noPlan.status, 409)
+  const traversal = await post(api, '/rhobuilder/api/wallet/deploy-plan', {
+    project: '../escape',
+    network: 'testnet',
+  })
+  assert.equal(traversal.status, 400)
+  const mainnet = await post(api, '/rhobuilder/api/wallet/deploy', {
+    project: 'project',
+    network: 'mainnet',
+    confirm: true,
+  })
+  assert.equal(mainnet.status, 409)
 })
 
 const BOOKING = JSON.parse(

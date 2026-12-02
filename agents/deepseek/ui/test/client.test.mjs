@@ -262,6 +262,17 @@ test('the studio panel exposes session, family, skills and provider controls', (
   assert.match(words, /Open dashboard/)
 })
 
+test('the deploy wallet card offers local create and import', () => {
+  const { WalletCard } = load().internals
+  const tree = expand(WalletCard({ ctx: {}, compact: true }))
+  const words = text(tree)
+  assert.match(words, /Deploy wallet/)
+  assert.match(words, /Create wallet/)
+  assert.match(words, /Import wallet/)
+  assert.match(words, /encrypted/)
+  assert.match(words, /password is held only in this session|never written/i)
+})
+
 test('readiness rows expose fixes and provider setup', () => {
   const { Readiness } = load().internals
   const tree = expand(

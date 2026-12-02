@@ -112,7 +112,9 @@ network failover, limits and operations.
 
 ## What this deployment does not do
 
-It does not sign, fund, deploy, or hold signing keys. It does not share one provider key
-between users. It does not expose a wildcard bind, a public `/docs` file server or a
-multi-tenant process. See [Security model](security.md) and
+It does not hold a plaintext signing key or share one provider key between users. The
+per-user deploy wallet is encrypted inside that user's workspace; the CLI decrypts it and
+owns signing, and a deploy needs a plan plus a separate confirmation. It does not expose a
+wildcard bind, a public `/docs` file server or a multi-tenant process. See
+[Wallet and deploys](wallet.md), [Security model](security.md) and
 [Studio contract](studio-spec.md).

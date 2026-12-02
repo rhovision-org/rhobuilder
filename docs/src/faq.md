@@ -127,6 +127,12 @@ and return 401 without the browser cookie. The default bind is loopback. For a s
 server, run one process per user behind a TLS reverse proxy that preserves `Host`; see
 [Hosting on a server](hosting.md).
 
+## Where is my deploy wallet stored?
+
+At `<workspace>/.ops/wallet/wallet.json`, encrypted with your wallet password (mode 0600).
+The private key is never written in plaintext and the password is held only in the studio
+host process for the session. See [Wallet and deploys](wallet.md).
+
 ## Where do I start?
 
 - Non-technical author: [Quickstart](start.md) → [Studio tour](ui.md).

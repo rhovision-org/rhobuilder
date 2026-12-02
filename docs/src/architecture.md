@@ -57,12 +57,14 @@ with path and symlink containment.
 
 ## Trust boundaries
 
-- The CLI owns every decision: validation, identity, plan digests, key checks and signing.
+- The CLI owns every decision: validation, identity, plan digests, key checks, wallet
+  decryption and signing.
 - The DSH plugin and MCP server can plan/read; they cannot apply a scaffold, sign, fund or
   write a CLI signing key. Provider model keys go only through DSH’s credential store.
-- The studio host can serve local files behind DSH’s browser-token fence and write one
-  contained `design.json`, a contained session skill root and the last-mode preference; it
-  never returns secrets.
+- The studio host can serve local files behind DSH’s browser-token fence, write one
+  contained `design.json`, a contained session skill root and the last-mode preference, and
+  invoke the fixed wallet/deploy CLI with the wallet password on stdin. It never decrypts
+  the wallet and never returns secrets.
 - The demo marker is a scaffold/deploy guardrail, not a proof. `make demo-check` and the
   deploy refusal enforce the normal path; they do not make unverified code safe.
 - The executor never edits a sibling repository; it consumes vendored, pinned terms.

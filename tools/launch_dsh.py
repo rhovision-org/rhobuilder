@@ -344,6 +344,28 @@ def workspace_path(args: argparse.Namespace) -> Path | None:
     return Path(value).expanduser() if value else None
 
 
+def wallet_path(args: argparse.Namespace) -> Path:
+    """The local deploy wallet: --wallet > RHOBUILDER_WALLET > <workspace>/.ops/wallet."""
+    value = getattr(args, "wallet", None) or os.environ.get("RHOBUILDER_WALLET")
+    if value:
+        return Path(value).expanduser().resolve()
+    workspace = workspace_path(args) or ROOT
+    return (workspace / ".ops" / "wallet" / "wallet.json").resolve()
+
+
+def wallet_public(args: argparse.Namespace) -> tuple[bool, str]:
+    """Read only the public address fields of the wallet; never the ciphertext."""
+    path = wallet_path(args)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False, ""
+    if not isinstance(data, dict) or data.get("schema") != "rhobuilder.wallet/v1":
+        return False, ""
+    address = data.get("address")
+    return (isinstance(address, str) and bool(address), address if isinstance(address, str) else "")
+
+
 def _provider_meta(config: dict[str, Any], slug: str) -> dict[str, Any]:
     providers = config.get("providers", {})
     meta = providers.get(slug) if isinstance(providers, dict) else None
@@ -1194,6 +1216,8 @@ def _ui_row(
     workspace = workspace_path(args)
     home = home_path(args)
     legacy = other_key_homes(args, config, home)
+    wallet = wallet_path(args)
+    wallet_configured, wallet_address = wallet_public(args)
     return {
         "id": "rhobuilder-ui",
         "name": str(ui.resolve()),
@@ -1214,6 +1238,12 @@ def _ui_row(
             "dshHomePath": str(home),
             "credentialStore": display_path(home / ".credentials.yaml"),
             "storedKeyRefs": sorted(stored_key_refs(home)),
+            "wallet": {
+                "path": display_path(wallet),
+                "pathAbsolute": str(wallet),
+                "configured": wallet_configured,
+                **({"address": wallet_address} if wallet_configured else {}),
+            },
             **({"legacyKeyHome": display_path(legacy[0])} if legacy else {}),
             "docsRoot": str((ROOT / "docs" / "book").resolve()),
             "defaults": {
@@ -2029,6 +2059,18 @@ def _probe_key(
     )
 
 
+def _probe_wallet(args: argparse.Namespace) -> Check:
+    configured, _address = wallet_public(args)
+    if configured:
+        return Check("wallet-key", "ok", "deploy wallet configured; unlock in the studio")
+    return Check(
+        "wallet-key",
+        "warn",
+        "no deploy wallet yet; the studio setup dialog will ask",
+        "Create or import a wallet in the studio setup dialog; it is stored locally and encrypted",
+    )
+
+
 def run_checks(args: argparse.Namespace, config: dict[str, Any]) -> list[Check]:
     home = home_path(args)
     checks = [
@@ -2062,6 +2104,7 @@ def run_checks(args: argparse.Namespace, config: dict[str, Any]) -> list[Check]:
     if mcp is not None:
         checks.append(mcp)
     checks.append(_probe_key(args, config, home))
+    checks.append(_probe_wallet(args))
     return checks
 
 
@@ -2330,6 +2373,14 @@ def parser() -> argparse.ArgumentParser:
         help="DSH home (default: $DSH_HOME, else ~/.dsh; legacy .dsh-home is detected)",
     )
     p.add_argument("--workspace", default=None, help="workspace to open; created when absent")
+    p.add_argument(
+        "--wallet",
+        default=None,
+        help=(
+            "deploy wallet path (default: $RHOBUILDER_WALLET or "
+            "<workspace>/.ops/wallet/wallet.json)"
+        ),
+    )
     p.add_argument("--provider", default=None, help="provider slug for a headless run")
     p.add_argument("--model", default=None)
     p.add_argument("--base-url", default=None)
@@ -2567,6 +2618,15 @@ def main(argv: list[str] | None = None) -> int:
                         "dshHomeSource": args.dsh_home_source,
                         "credentialStore": display_path(home / ".credentials.yaml"),
                         "storedKeyRefs": sorted(stored_key_refs(home)),
+                        "wallet": {
+                            "path": display_path(wallet_path(args)),
+                            "configured": wallet_public(args)[0],
+                            **(
+                                {"address": wallet_public(args)[1]}
+                                if wallet_public(args)[0]
+                                else {}
+                            ),
+                        },
                         **(
                             {"legacyKeyHome": display_path(legacy_homes[0])}
                             if legacy_homes

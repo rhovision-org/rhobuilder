@@ -26,7 +26,7 @@ The main risks are:
 | Surface | May do | Must not do |
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
-| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH | Sign, fund, hold signing keys, apply a scaffold, execute a deploy |
+| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate | Hold a plaintext key, sign directly, transfer REV, apply a scaffold, bypass the deploy plan/confirmation |
 | DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
@@ -35,6 +35,12 @@ The main risks are:
 
 - CLI signing/funding keystores stay under the working directory, mode 0600, gitignored and
   untracked.
+- The deploy wallet is a password-encrypted V3-style bundle at
+  `<workspace>/.ops/wallet/wallet.json`, mode 0600. The plaintext key is never written; the
+  public deployer address is stored beside the ciphertext. The wallet password is held only
+  in the studio host process memory and is never logged, returned, placed in a URL or
+  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. See
+  [Wallet and deploys](wallet.md).
 - Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
   `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
   path, never the key or a masked preview.

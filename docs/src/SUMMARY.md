@@ -17,6 +17,7 @@
 # Studio
 
 - [Studio contract](studio-spec.md)
+- [Wallet and deploys](wallet.md)
 
 # Build loop
 

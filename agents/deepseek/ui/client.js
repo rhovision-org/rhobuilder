@@ -669,6 +669,9 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
     (check) =>
       (check.name === 'api-key' || check.name === 'providers') && check.status !== 'ok',
   )
+  const needsWallet = checks.some(
+    (check) => check.name === 'wallet-key' && check.status !== 'ok',
+  )
   return h(
     Card,
     {
@@ -706,6 +709,16 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
             onClick: () => openProviderSetup(),
           },
           'Set up provider',
+        ),
+      needsWallet &&
+        h(
+          'button',
+          {
+            type: 'button',
+            style: BUTTON,
+            onClick: () => openProviderSetup(),
+          },
+          'Set up wallet',
         ),
     ),
     readiness.error && h('p', { style: { color: ERROR } }, readiness.error),
@@ -1050,7 +1063,453 @@ function defaultSelection(state) {
   return { provider: group.id, model: model.id }
 }
 
+function walletPost(path, body) {
+  return fetch(`/rhobuilder/api${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then(async (response) => {
+    const value = await response.json().catch(() => ({}))
+    if (!response.ok || value?.ok === false) {
+      throw new Error(value?.error || `wallet request failed (${response.status})`)
+    }
+    return value
+  })
+}
+
+function loadWallet(network, balance = true) {
+  const query = `network=${encodeURIComponent(network)}${balance ? '&balance=1' : ''}`
+  return fetch(`/rhobuilder/api/wallet?${query}`, { credentials: 'same-origin' }).then(
+    async (response) => {
+      const value = await response.json().catch(() => ({}))
+      if (!response.ok || value?.ok === false) {
+        throw new Error(value?.error || `wallet is unavailable (${response.status})`)
+      }
+      return value
+    },
+  )
+}
+
+const WALLET_EMPTY = {
+  configured: false,
+  locked: true,
+  address: '',
+  networks: [],
+  balance: null,
+}
+
+function WalletCard({ ctx, compact = false, onChanged }) {
+  const [wallet, setWallet] = React.useState(WALLET_EMPTY)
+  const [network, setNetwork] = React.useState('testnet')
+  const [mode, setMode] = React.useState('unlock')
+  const [password, setPassword] = React.useState('')
+  const [confirmPassword, setConfirmPassword] = React.useState('')
+  const [keystore, setKeystore] = React.useState('')
+  const [privateKey, setPrivateKey] = React.useState('')
+  const [project, setProject] = React.useState('')
+  const [plan, setPlan] = React.useState(null)
+  const [result, setResult] = React.useState(null)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(undefined)
+  const [notice, setNotice] = React.useState('')
+
+  const refresh = async () => {
+    try {
+      const value = await loadWallet(network)
+      setWallet({ ...WALLET_EMPTY, ...value })
+      setError(undefined)
+    } catch (failure) {
+      setError(failure?.message || 'The wallet is unavailable.')
+    }
+  }
+
+  React.useEffect(() => {
+    void refresh()
+  }, [network])
+
+  const run = async (action, success) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await action()
+      setNotice(success)
+      setPassword('')
+      setConfirmPassword('')
+      setPrivateKey('')
+      setKeystore('')
+      await refresh()
+      if (onChanged) onChanged()
+    } catch (failure) {
+      setError(failure?.message || 'The wallet action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const create = () => {
+    if (password.length < 8) {
+      setError('Use at least 8 characters for the wallet password.')
+      return
+    }
+    if (password !== confirmPassword) {
+      setError('The wallet passwords do not match.')
+      return
+    }
+    return run(
+      () => walletPost('/wallet/create', { password }),
+      'Wallet created. Back up the local wallet file; the password is not stored.',
+    )
+  }
+
+  const importWallet = () => {
+    if (!password) {
+      setError('Enter the password that will protect the wallet.')
+      return
+    }
+    const body = { password }
+    if (keystore.trim()) {
+      try {
+        body.keystore = JSON.parse(keystore)
+      } catch {
+        setError('The keystore is not valid JSON.')
+        return
+      }
+    } else if (privateKey.trim()) {
+      body.privateKey = privateKey.trim()
+    } else {
+      setError('Choose a keystore file or paste a private key.')
+      return
+    }
+    return run(
+      () => walletPost('/wallet/import', body),
+      'Wallet imported and encrypted locally.',
+    )
+  }
+
+  const unlock = () => {
+    if (!password) {
+      setError('Enter the wallet password.')
+      return
+    }
+    return run(() => walletPost('/wallet/unlock', { password }), 'Wallet unlocked for this session.')
+  }
+
+  const lock = () => run(() => walletPost('/wallet/lock', {}), 'Wallet locked.')
+  const fund = () =>
+    run(
+      () => walletPost('/wallet/fund', { network, confirm: true }),
+      'Faucet request submitted. Refresh the balance in a moment.',
+    )
+  const planDeploy = () => {
+    if (!project.trim()) {
+      setError('Enter the project path inside the workspace.')
+      return
+    }
+    setPlan(null)
+    setResult(null)
+    return run(async () => {
+      const value = await walletPost('/wallet/deploy-plan', { project: project.trim(), network })
+      setPlan(value)
+    }, 'Deploy plan ready. Review it before executing.')
+  }
+  const executeDeploy = () => {
+    if (!plan) {
+      setError('Plan the deploy first.')
+      return
+    }
+    return run(async () => {
+      const value = await walletPost('/wallet/deploy', {
+        project: project.trim(),
+        network,
+        confirm: true,
+      })
+      setResult(value)
+      setPlan(null)
+    }, 'Deploy submitted. Track it in the CLI or on-chain.')
+  }
+
+  const selected = wallet.networks?.find((item) => item.name === network)
+  const disabledNetwork = selected && (selected.deploy === 'refused' || selected.status === 'unavailable')
+  const unlocked = wallet.configured && !wallet.locked
+  const field = {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '8px 10px',
+    borderRadius: 8,
+    border: `1px solid ${BORDER}`,
+    background: 'transparent',
+    color: 'inherit',
+    fontSize: 13,
+  }
+  const action = (label, onClick, primary = false, disabled = false) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        disabled: disabled || busy,
+        onClick,
+        style: {
+          ...BUTTON,
+          ...(primary ? { background: BRAND, color: '#ffffff', borderColor: BRAND } : {}),
+          opacity: disabled || busy ? 0.6 : 1,
+        },
+      },
+      label,
+    )
+
+  return h(
+    Card,
+    {
+      title: 'Deploy wallet',
+      subtitle: compact
+        ? 'Your REV wallet stays encrypted on this machine; the password is only held for this session.'
+        : 'REV for testnet deploys. The encrypted wallet stays local; the password is never stored.',
+    },
+    error &&
+      h('p', { style: { color: ERROR, margin: '6px 0 0', fontSize: 13 } }, error),
+    notice &&
+      h('p', { style: { color: OK, margin: '6px 0 0', fontSize: 13 } }, notice),
+    wallet.configured
+      ? h(
+          'div',
+          { style: { display: 'grid', gap: 8, marginTop: 8 } },
+          h(
+            'div',
+            { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h(Badge, { tone: unlocked ? 'ok' : 'warn' }, unlocked ? 'Unlocked' : 'Locked'),
+            unlocked &&
+              h('code', { style: { fontSize: 12, wordBreak: 'break-all' } }, wallet.address),
+            unlocked &&
+              wallet.address &&
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...BUTTON, padding: '4px 8px', fontSize: 12 },
+                  onClick: () => navigator.clipboard?.writeText(wallet.address).catch(() => {}),
+                },
+                'Copy address',
+              ),
+          ),
+          wallet.locked &&
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: 0, fontSize: 12 } },
+              'Unlock to verify and display the deployer address.',
+            ),
+          wallet.locked &&
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+              h('input', {
+                type: 'password',
+                autoComplete: 'current-password',
+                placeholder: 'Wallet password',
+                value: password,
+                onChange: (event) => setPassword(event.target.value),
+                style: { ...field, flex: '1 1 180px' },
+              }),
+              action('Unlock', unlock, true),
+            ),
+          unlocked &&
+            h(
+              'div',
+              { style: { display: 'grid', gap: 8 } },
+              h(
+                'div',
+                { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+                h(
+                  'select',
+                  {
+                    value: network,
+                    onChange: (event) => {
+                      setNetwork(event.target.value)
+                      setPlan(null)
+                      setResult(null)
+                    },
+                    style: { ...field, flex: '0 1 160px' },
+                  },
+                  (wallet.networks || []).map((item) =>
+                    h(
+                      'option',
+                      {
+                        key: item.name,
+                        value: item.name,
+                        disabled: item.deploy === 'refused' || item.status === 'unavailable',
+                      },
+                      `${item.name}${item.status === 'unavailable' ? ' (unavailable)' : ''}`,
+                    ),
+                  ),
+                ),
+                h(
+                  'strong',
+                  { style: { fontSize: 14 } },
+                  wallet.balance
+                    ? `${wallet.balance.balanceRev} REV`
+                    : disabledNetwork
+                      ? selected.reason || 'Unavailable'
+                      : wallet.balanceError || 'Balance unavailable',
+                ),
+                action('Refresh balance', () => refresh()),
+                action('Lock', lock),
+              ),
+              !disabledNetwork &&
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                  action(
+                    network === 'devnet' ? 'Fund from devnet validator' : 'Request testnet faucet',
+                    fund,
+                    false,
+                    busy,
+                  ),
+                  h(
+                    'span',
+                    { style: { ...MUTED_TEXT, fontSize: 12, alignSelf: 'center' } },
+                    network === 'devnet'
+                      ? '10 REV from the local validator.'
+                      : 'One public faucet drip (0.3 REV) per address.',
+                  ),
+                ),
+              !disabledNetwork &&
+                !compact &&
+                h(
+                  'div',
+                  { style: { display: 'grid', gap: 8, marginTop: 4 } },
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                    h('input', {
+                      type: 'text',
+                      placeholder: 'Project path inside the workspace (for example designs/booking)',
+                      value: project,
+                      onChange: (event) => {
+                        setProject(event.target.value)
+                        setPlan(null)
+                        setResult(null)
+                      },
+                      style: { ...field, flex: '1 1 260px' },
+                    }),
+                    action('Plan deploy', planDeploy),
+                    action('Execute deploy', executeDeploy, true, !plan),
+                  ),
+                  plan &&
+                    h(
+                      'div',
+                      { style: { display: 'grid', gap: 4 } },
+                      h(
+                        'p',
+                        { style: { ...MUTED_TEXT, margin: 0, fontSize: 12 } },
+                        plan.schema
+                          ? `Plan ${plan.planDigest || ''} ready for ${network}. Review the plan before executing.`
+                          : 'Plan ready.',
+                      ),
+                      h(
+                        'pre',
+                        {
+                          style: {
+                            margin: 0,
+                            maxHeight: 160,
+                            overflow: 'auto',
+                            padding: 8,
+                            borderRadius: 8,
+                            border: `1px solid ${BORDER}`,
+                            fontSize: 11,
+                          },
+                        },
+                        JSON.stringify(plan.preview || plan, null, 2),
+                      ),
+                    ),
+                  result &&
+                    h(
+                      'p',
+                      { style: { color: OK, margin: 0, fontSize: 12 } },
+                      result.status ? `Deploy ${result.status}.` : 'Deploy submitted.',
+                    ),
+                ),
+            ),
+        )
+      : h(
+          'div',
+          { style: { display: 'grid', gap: 8, marginTop: 8 } },
+          h(
+            'div',
+            { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            action('Create wallet', () => setMode('create')),
+            action('Import wallet', () => setMode('import')),
+          ),
+          mode === 'create' &&
+            h(
+              'div',
+              { style: { display: 'grid', gap: 8 } },
+              h('input', {
+                type: 'password',
+                autoComplete: 'new-password',
+                placeholder: 'Password (at least 8 characters)',
+                value: password,
+                onChange: (event) => setPassword(event.target.value),
+                style: field,
+              }),
+              h('input', {
+                type: 'password',
+                autoComplete: 'new-password',
+                placeholder: 'Confirm password',
+                value: confirmPassword,
+                onChange: (event) => setConfirmPassword(event.target.value),
+                style: field,
+              }),
+              action('Create encrypted wallet', create, true),
+            ),
+          mode === 'import' &&
+            h(
+              'div',
+              { style: { display: 'grid', gap: 8 } },
+              h('input', {
+                type: 'file',
+                accept: '.json,application/json',
+                onChange: (event) => {
+                  const file = event.target.files && event.target.files[0]
+                  if (file) void file.text().then(setKeystore).catch(() => {})
+                },
+                style: { fontSize: 12 },
+              }),
+              h('textarea', {
+                rows: 3,
+                placeholder: 'Or paste an RWallet/MetaMask v3 keystore JSON',
+                value: keystore,
+                onChange: (event) => setKeystore(event.target.value),
+                style: { ...field, fontFamily: 'monospace', fontSize: 11 },
+              }),
+              h('input', {
+                type: 'password',
+                autoComplete: 'off',
+                placeholder: 'Or paste a private key (hex)',
+                value: privateKey,
+                onChange: (event) => setPrivateKey(event.target.value),
+                style: field,
+              }),
+              h('input', {
+                type: 'password',
+                autoComplete: 'off',
+                placeholder: 'Keystore password (also protects the local wallet)',
+                value: password,
+                onChange: (event) => setPassword(event.target.value),
+                style: field,
+              }),
+              action('Import and encrypt', importWallet, true),
+            ),
+        ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
+      'The wallet is stored encrypted (mode 0600) under the workspace. The password is held only in this session and is never written, logged or returned.',
+    ),
+  )
+}
+
 function SetupDialog({
+  ctx,
   providers,
   provider,
   keyValue,
@@ -1067,13 +1526,14 @@ function SetupDialog({
   onModel,
   onSubmit,
   onClose,
+  onWalletChanged,
 }) {
   return h(
     'div',
     {
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Connect a model provider',
+      'aria-label': 'Set up rhobuilder',
       style: {
         position: 'fixed',
         inset: 0,
@@ -1086,7 +1546,10 @@ function SetupDialog({
     },
     h(
       'div',
-      { style: { ...CARD, width: '100%', maxWidth: 540, maxHeight: '90vh', overflow: 'auto' } },
+      { style: { display: 'grid', gap: 12, width: '100%', maxWidth: 560, maxHeight: '90vh', overflow: 'auto' } },
+      h(
+        'div',
+        { style: CARD },
       h(
         'div',
         { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'start' } },
@@ -1223,6 +1686,8 @@ function SetupDialog({
         { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
         'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
       ),
+      ),
+      h(WalletCard, { ctx, compact: true, onChanged: onWalletChanged }),
     ),
   )
 }
@@ -3135,6 +3600,7 @@ function StudioPanel({ ctx, sessionId }) {
         'Quota exhausted? That is the provider account limit, not a rhobuilder limit. Use Billing / usage, or replace the key here.',
       ),
     ),
+    h(WalletCard, { ctx }),
     (notice || error) &&
       h(
         'p',
@@ -3423,6 +3889,7 @@ window.__ModuleLoader__.load({
         providerRefs,
         billingLinks,
         hostedKeyCopy,
+        WalletCard,
         safeLink,
       },
       apply(ctx) {
@@ -3480,6 +3947,7 @@ window.__ModuleLoader__.load({
           const [firstRun, setFirstRun] = React.useState(undefined)
           const [configuredRefs, setConfiguredRefs] = React.useState([])
           const [saved, setSaved] = React.useState(false)
+          const [walletNeedsSetup, setWalletNeedsSetup] = React.useState(undefined)
           const manualOpen = useProviderSetupOpen()
 
           React.useEffect(() => {
@@ -3503,14 +3971,17 @@ window.__ModuleLoader__.load({
                   setCustomEndpoint(false)
                 }
                 const refs = providerRefs(list)
-                const [routes, described, models] = await Promise.all([
+                const [routes, described, models, wallet] = await Promise.all([
                   ctx.remote.llm.listProviders(),
                   refs.length ? ctx.remote.credentials.describe(refs) : { ok: false },
                   ctx.remote.session.modelCatalog(),
+                  loadWallet('testnet', false).catch(() => null),
                 ])
                 if (!live) return
+                const walletPending = !wallet || wallet.configured !== true || wallet.locked !== false
+                setWalletNeedsSetup(walletPending)
                 if (routes.ok && routes.value.some((route) => route.id === 'rhobuilder-gateway')) {
-                  setFirstRun(false)
+                  setFirstRun(walletPending)
                   return
                 }
                 if (described.ok) {
@@ -3519,11 +3990,11 @@ window.__ModuleLoader__.load({
                   )
                 }
                 if (!models.ok) {
-                  setFirstRun(false)
+                  setFirstRun(walletPending)
                   if (manualOpen) setError('The model catalog could not load.')
                   return
                 }
-                setFirstRun(saved ? false : models.value.groups.length === 0)
+                setFirstRun(saved ? walletPending : models.value.groups.length === 0 || walletPending)
               } catch (failure) {
                 if (!live) return
                 setFirstRun(saved ? false : manualOpen !== true)
@@ -3591,9 +4062,12 @@ window.__ModuleLoader__.load({
               preferredProvider = provider.provider
               setKeyValue('')
               setSaved(true)
-              setFirstRun(false)
+              const wallet = await loadWallet('testnet', false).catch(() => null)
+              const pending = !wallet || wallet.configured !== true || wallet.locked !== false
+              setWalletNeedsSetup(pending)
+              setFirstRun(pending)
               bumpProviderSetupVersion()
-              closeProviderSetup()
+              if (!pending) closeProviderSetup()
               void ctx.remote.session.modelCatalog().catch(() => {})
             } catch (failure) {
               setError(failure && failure.message ? failure.message : 'The provider could not be saved.')
@@ -3643,6 +4117,7 @@ window.__ModuleLoader__.load({
             )
           }
           return h(SetupDialog, {
+            ctx,
             providers,
             provider,
             keyValue,
@@ -3658,13 +4133,16 @@ window.__ModuleLoader__.load({
             onToggleEndpoint: () => setCustomEndpoint(true),
             onModel: setModel,
             onSubmit: submit,
-            onClose: manualOpen
-              ? () => {
-                  closeProviderSetup()
-                  setError(undefined)
-                  setKeyValue('')
-                }
-              : undefined,
+            onClose: () => {
+              setFirstRun(false)
+              closeProviderSetup()
+              setError(undefined)
+              setKeyValue('')
+            },
+            onWalletChanged: async () => {
+              const wallet = await loadWallet('testnet', false).catch(() => null)
+              setWalletNeedsSetup(!wallet || wallet.configured !== true || wallet.locked !== false)
+            },
           })
         }
         SetupGate.Dialog = SetupDialog

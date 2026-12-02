@@ -5,8 +5,8 @@ new. `rhobuilder` is a DeepSeek Harness (DSH) app builder over the existing rhov
 primitive graph: r-cash, r-sure, r-gen, r-share, r-print and r-bridge.
 
 It guides the author through the design and reuse gate, scaffolds the standard skeleton,
-runs static/formal/devnet checks, and produces a deploy plan. Signing stays in the CLI with
-explicit gates.
+runs static/formal/devnet checks, and produces a deploy plan. The deploy wallet is encrypted
+locally; the CLI decrypts it and signs under explicit gates.
 
 ## Status
 

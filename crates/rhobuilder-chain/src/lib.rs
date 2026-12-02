@@ -15,6 +15,7 @@ pub mod executor;
 pub mod funding;
 pub mod keystore;
 pub mod root;
+pub mod wallet;
 
 /// A committed network profile (`registry/networks/<network>.json`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
