@@ -19,6 +19,18 @@ on a remote machine, and `--workspace` opens another registered workspace. `--wo
 vibe|sysdev|end-to-end` changes the default mode for the launch; the Studio selector is
 the normal route.
 
+Behind a reverse proxy or tunnel, name the browser-visible authority with
+`--trusted-host` and advertise it with `--public-url`:
+
+```sh
+python3 tools/launch_dsh.py --no-open --trusted-host build.example.org \
+  --public-url https://build.example.org/
+```
+
+The DSH Host/Origin fence admits loopback, the listener's own bind address, and each
+declared trusted host. An undeclared public Host gets 403 from every API call even when
+the proxy is correct. `--public-url` is display only; it does not admit the authority.
+
 Automation uses `--check --json`, `--print-config`, `--dry-run` and
 `--headless --provider <slug> --model <id> "…"`. These are documented as escape hatches,
 not as the normal start path.

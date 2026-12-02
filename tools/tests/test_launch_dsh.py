@@ -155,6 +155,22 @@ class OverlayTests(unittest.TestCase):
         argv = launch_dsh._launch_argv(args, dsh, Path("/tmp/patch.yml"), None)
         self.assertEqual(argv[-3:], ["--port", "3082", "--no-open"])
 
+    def test_web_launch_argv_passes_public_deployment_trust(self) -> None:
+        args = args_for(
+            mode="web",
+            port=3082,
+            no_open=True,
+            trusted_host=["build.rholo.org"],
+            public_url="https://build.rholo.org/",
+        )
+        dsh = launch_dsh.Command(["dsh"], "binary")
+        argv = launch_dsh._launch_argv(args, dsh, Path("/tmp/patch.yml"), None)
+        self.assertIn("--trusted-host", argv)
+        self.assertEqual(argv[argv.index("--trusted-host") + 1], "build.rholo.org")
+        self.assertIn("--public-url", argv)
+        self.assertEqual(argv[argv.index("--public-url") + 1], "https://build.rholo.org/")
+        self.assertEqual(argv[-3:], ["--port", "3082", "--no-open"])
+
     def test_devnet_probe_uses_the_shared_status_and_keeps_a_hint(self) -> None:
         healthy = {
             "node": {"reachable": True, "healthy": True, "latestBlockNumber": 9},

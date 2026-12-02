@@ -2000,6 +2000,10 @@ def _launch_argv(
 ) -> list[str]:
     argv = [*dsh.argv, "--profile", args.mode, "--patch", str(patch)]
     if args.mode == "web":
+        for host in getattr(args, "trusted_host", None) or []:
+            argv.extend(["--trusted-host", host])
+        if getattr(args, "public_url", None):
+            argv.extend(["--public-url", args.public_url])
         if getattr(args, "port", None) is not None:
             argv.extend(["--port", str(args.port)])
         if getattr(args, "no_open", False):
@@ -2174,6 +2178,17 @@ def parser() -> argparse.ArgumentParser:
         help="do not build the mdBook manual at web launch",
     )
     p.add_argument("--port", type=int, default=None, help="web UI port (default: DSH 3080)")
+    p.add_argument(
+        "--trusted-host",
+        action="append",
+        default=[],
+        help="browser-visible authority the DSH Host/Origin fence admits (repeatable)",
+    )
+    p.add_argument(
+        "--public-url",
+        default=None,
+        help="public URL the DSH web server advertises (display only; pair it with --trusted-host)",
+    )
     p.add_argument("--no-open", action="store_true", help="do not open the web UI in a browser")
     p.add_argument("--check", action="store_true", help="run read-only checks")
     p.add_argument("--print-config", action="store_true", help="print the overlay only")
