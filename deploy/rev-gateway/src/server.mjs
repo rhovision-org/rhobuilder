@@ -264,6 +264,43 @@ async function registryRead(network, uri) {
   return { nonce: Number(value[0]), valueBase64: String(value[1]) };
 }
 
+async function registryAtBlock(network, uri, blockHash) {
+  const bases = [...new Set([network.exploreUrl, network.url].filter(Boolean))];
+  const body = JSON.stringify({
+    term: W.registryReadTerm(uri),
+    blockHash,
+    usePreStateHash: false,
+  });
+  for (const base of bases) {
+    for (const suffix of [
+      "/api/v1/explore-deploy-by-block-hash",
+      "/api/explore-deploy-by-block-hash",
+    ]) {
+      const res = await fetch(base + suffix, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      if (res.status === 404) continue;
+      const raw = await res.text();
+      if (/Can not find block/i.test(raw)) return null;
+      if (/execution budget exhausted/i.test(raw)) continue;
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error(raw.slice(0, 200) || `block read HTTP ${res.status}`);
+      }
+      if (typeof data === "string") throw new Error(data);
+      const value = exprValue(data.expr?.[0]);
+      if (Array.isArray(value) && value.length === 2) {
+        return { nonce: Number(value[0]), valueBase64: String(value[1]) };
+      }
+      return null;
+    }
+  }
+  return null;
+}
 async function submitDeploy(network, deployData, deployer, signature) {
   const res = await fetch(`${network.deployUrl || network.url}/api/deploy`, {
     method: "POST",
@@ -773,8 +810,32 @@ async function handleApi(req, res, url) {
     try {
       const network = networks[s.network];
       const block = await submitDeploy(network, plan.deployData, deployer, signature);
+      const blockHash = block?.block?.blockHash;
+      if (!blockHash) throw new Error("the node did not return the inclusion block");
+      // ProcessedWithSuccess only says the deploy ran. Confirm the signed slot
+      // actually advanced at the inclusion block; a stale nonce or a rejected
+      // insert would otherwise look like a successful save.
+      const registry = W.registryUriOfPublicKey(s.publicKey);
+      let confirmed = null;
+      for (let i = 0; i < 20; i++) {
+        confirmed = await registryAtBlock(network, registry, blockHash);
+        if (confirmed?.nonce === plan.nonce && confirmed.valueBase64 === plan.valueBase64) break;
+        await sleep(1000);
+      }
+      if (confirmed && confirmed.nonce !== plan.nonce) {
+        throw new Error("another save advanced this registry slot first; refresh and retry");
+      }
+      const verified = Boolean(
+        confirmed &&
+          confirmed.nonce === plan.nonce &&
+          confirmed.valueBase64 === plan.valueBase64,
+      );
       return json(res, 200, {
         ok: true,
+        verified,
+        warning: verified
+          ? undefined
+          : "the deploy was included; the readable node has not confirmed the slot yet",
         deployId: signature,
         block: block?.block || null,
         nonce: plan.nonce,

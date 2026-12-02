@@ -158,7 +158,8 @@
       });
       const block = result.block?.blockNumber;
       const saved = result.paths || paths;
-      status(`Saved ${saved.length === 1 ? saved[0] : `${saved.length} files`} at nonce ${result.nonce}${block ? ` in block ${block}` : ""}.`);
+      const pending = result.verified === false ? " On-chain confirmation is still pending." : "";
+      status(`Saved ${saved.length === 1 ? saved[0] : `${saved.length} files`} at nonce ${result.nonce}${block ? ` in block ${block}` : ""}.${pending}`);
       await refresh();
     } catch (err) {
       error(err.message);
