@@ -4,6 +4,7 @@
   let session = null;
   let selectedWorkspace = null;
   let selectedVault = null;
+  let workspacePaths = [];
 
   const error = (message) => { $("vault-error").textContent = message || ""; };
   const status = (message) => { $("vault-status").textContent = message || ""; };
@@ -40,6 +41,7 @@
 
   const renderWorkspace = (files) => {
     const list = $("workspace-files");
+    workspacePaths = files.map((file) => file.path);
     list.textContent = "";
     if (!files.length) {
       const li = document.createElement("li");
@@ -128,20 +130,19 @@
 
   $("refresh").addEventListener("click", refresh);
 
-  $("save-file").addEventListener("click", async () => {
+  const savePaths = async (paths, button, label) => {
     error("");
     status("");
     const loaded = showKey();
     if (!loaded) return error("Unlock the vault with the signing key first.");
-    if (!selectedWorkspace) return error("Select a workspace file first.");
-    const button = $("save-file");
+    if (!paths.length) return error("Select a workspace file first.");
     button.disabled = true;
     button.textContent = "Preparing…";
     try {
       const prepared = await api("/api/vault/prepare", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ path: selectedWorkspace }),
+        body: JSON.stringify(paths.length === 1 ? { path: paths[0] } : { paths }),
       });
       button.textContent = "Sign in your browser…";
       const signed = RBWallet.signDeployData(prepared.deployData, loaded.secret);
@@ -156,14 +157,25 @@
         }),
       });
       const block = result.block?.blockNumber;
-      status(`Saved ${result.path} at nonce ${result.nonce}${block ? ` in block ${block}` : ""}.`);
+      const saved = result.paths || paths;
+      status(`Saved ${saved.length === 1 ? saved[0] : `${saved.length} files`} at nonce ${result.nonce}${block ? ` in block ${block}` : ""}.`);
       await refresh();
     } catch (err) {
       error(err.message);
     } finally {
       button.disabled = false;
-      button.textContent = "Save selected to rholo";
+      button.textContent = label;
     }
+  };
+
+  $("save-file").addEventListener("click", () => {
+    if (!selectedWorkspace) return error("Select a workspace file first.");
+    return savePaths([selectedWorkspace], $("save-file"), "Save selected to rholo");
+  });
+
+  $("save-all").addEventListener("click", () => {
+    if (!workspacePaths.length) return error("There are no workspace files to save.");
+    return savePaths(workspacePaths, $("save-all"), "Save all workspace files");
   });
 
   $("load-file").addEventListener("click", async () => {

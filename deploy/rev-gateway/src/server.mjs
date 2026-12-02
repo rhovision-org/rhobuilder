@@ -696,17 +696,24 @@ async function handleApi(req, res, url) {
     if (!record) return json(res, 404, { ok: false, error: "tenant not found" });
     try {
       const body = await readJson(req, 4096);
+      const requested = Array.isArray(body.paths) ? body.paths : [body.path];
+      if (!requested.length || requested.length > 100) throw new Error("select between 1 and 100 files");
       const root = workspaceFor(record);
-      const file = safeWorkspacePath(root, body.path);
-      const contentText = await fsp.readFile(file, "utf8");
-      if (Buffer.byteLength(contentText) > VAULT_FILE_MAX) throw new Error("file is too large for the vault");
       const state = await vaultState(s);
       const files = { ...state.vault.files };
-      files[body.path] = {
-        sha256: W.contentHash(contentText),
-        content: contentText,
-        updatedAt: Date.now(),
-      };
+      let total = 0;
+      for (const relative of requested) {
+        const file = safeWorkspacePath(root, relative);
+        const contentText = await fsp.readFile(file, "utf8");
+        if (Buffer.byteLength(contentText) > VAULT_FILE_MAX) throw new Error(`${relative} is too large for the vault`);
+        total += Buffer.byteLength(contentText);
+        files[relative] = {
+          sha256: W.contentHash(contentText),
+          content: contentText,
+          updatedAt: Date.now(),
+        };
+      }
+      if (total > VAULT_TOTAL_MAX) throw new Error("the selected files exceed the vault size cap");
       const vault = {
         format: "rhobuilder.vault/v1",
         network: s.network,
@@ -733,10 +740,11 @@ async function handleApi(req, res, url) {
         deployData,
         valueBase64,
         nonce,
-        path: body.path,
+        paths: requested,
+        path: requested[0],
         expires: Date.now() + 10 * 60 * 1000,
       });
-      return json(res, 200, { ok: true, token, deployData, nonce });
+      return json(res, 200, { ok: true, token, deployData, nonce, paths: requested });
     } catch (error) {
       return json(res, 400, { ok: false, error: error.message });
     }
@@ -769,6 +777,7 @@ async function handleApi(req, res, url) {
         deployId: signature,
         block: block?.block || null,
         nonce: plan.nonce,
+        paths: plan.paths || [plan.path],
         path: plan.path,
       });
     } catch (error) {
