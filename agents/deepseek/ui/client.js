@@ -669,9 +669,14 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
     (check) =>
       (check.name === 'api-key' || check.name === 'providers') && check.status !== 'ok',
   )
-  const needsWallet = checks.some(
-    (check) => check.name === 'wallet-key' && check.status !== 'ok',
-  )
+  const walletCheck = checks.find((check) => check.name === 'wallet-key')
+  const walletAction = !walletCheck
+    ? null
+    : walletCheck.status !== 'ok'
+      ? { label: 'Set up wallet', focus: 'wallet' }
+      : /unlock/i.test(String(walletCheck.detail || ''))
+        ? { label: 'Unlock wallet', focus: 'wallet' }
+        : null
   return h(
     Card,
     {
@@ -710,15 +715,15 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
           },
           'Set up provider',
         ),
-      needsWallet &&
+      walletAction &&
         h(
           'button',
           {
             type: 'button',
             style: BUTTON,
-            onClick: () => openProviderSetup(),
+            onClick: () => openProviderSetup({ focus: walletAction.focus }),
           },
-          'Set up wallet',
+          walletAction.label,
         ),
     ),
     readiness.error && h('p', { style: { color: ERROR } }, readiness.error),
@@ -906,6 +911,7 @@ const STUDIO_SESSION_TOKENS = new Map()
 let providerCatalogPromise
 let providerSetupOpen = false
 let providerSetupSlug = ''
+let providerSetupFocus = 'provider'
 let providerSetupVersion = 0
 const providerSetupListeners = new Set()
 
@@ -918,8 +924,10 @@ function subscribeProviderSetup(listener) {
   return () => providerSetupListeners.delete(listener)
 }
 
-function openProviderSetup(slug = '') {
-  providerSetupSlug = slug || ''
+function openProviderSetup(options = {}) {
+  const next = typeof options === 'string' ? { slug: options } : options || {}
+  providerSetupSlug = next.slug || ''
+  providerSetupFocus = next.focus === 'wallet' ? 'wallet' : 'provider'
   providerSetupOpen = true
   notifyProviderSetup()
 }
@@ -927,6 +935,7 @@ function openProviderSetup(slug = '') {
 function closeProviderSetup() {
   providerSetupOpen = false
   providerSetupSlug = ''
+  providerSetupFocus = 'provider'
   notifyProviderSetup()
 }
 
@@ -939,16 +948,74 @@ function useProviderSetupOpen() {
   return React.useSyncExternalStore(subscribeProviderSetup, () => providerSetupOpen)
 }
 
+function useProviderSetupFocus() {
+  return React.useSyncExternalStore(subscribeProviderSetup, () => providerSetupFocus)
+}
+
 function useProviderSetupVersion() {
   return React.useSyncExternalStore(subscribeProviderSetup, () => providerSetupVersion)
 }
 
-function loadProviderCatalog(force = false) {
+const SETUP_PROBE_TIMEOUT_MS = 8000
+
+function withTimeout(value, ms, label, timers = { setTimeout, clearTimeout }) {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = timers.setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error(`${label} did not answer within ${Math.round(ms / 1000)} seconds.`))
+    }, ms)
+    Promise.resolve(value).then(
+      (result) => {
+        if (settled) return
+        settled = true
+        timers.clearTimeout(timer)
+        resolve(result)
+      },
+      (failure) => {
+        if (settled) return
+        settled = true
+        timers.clearTimeout(timer)
+        reject(failure)
+      },
+    )
+  })
+}
+
+function callWithin(
+  target,
+  method,
+  label,
+  args = [],
+  timeoutMs = SETUP_PROBE_TIMEOUT_MS,
+) {
+  if (!target || typeof target[method] !== 'function') {
+    return Promise.resolve({
+      ok: false,
+      error: { message: `This DSH build does not expose ${label}.` },
+    })
+  }
+  try {
+    return withTimeout(target[method](...args), timeoutMs, label)
+  } catch (failure) {
+    return Promise.resolve({
+      ok: false,
+      error: { message: failure?.message || `${label} failed.` },
+    })
+  }
+}
+
+function loadProviderCatalog(force = false, timeoutMs = SETUP_PROBE_TIMEOUT_MS) {
   if (!force && STUDIO_PROVIDERS.length > 0) return Promise.resolve(STUDIO_PROVIDERS)
   if (!force && providerCatalogPromise) return providerCatalogPromise
-  providerCatalogPromise = fetch('/rhobuilder/api/studio/providers', {
-    credentials: 'same-origin',
-  })
+  providerCatalogPromise = withTimeout(
+    fetch('/rhobuilder/api/studio/providers', {
+      credentials: 'same-origin',
+    }),
+    timeoutMs,
+    'Provider declarations',
+  )
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       return response.json()
@@ -1019,22 +1086,161 @@ function validEndpoint(value) {
   )
 }
 
+function providerModels(provider, model) {
+  const declared = (Array.isArray(provider?.models) ? provider.models : [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.id))
+    .filter(Boolean)
+  const chosen = String(model ?? '').trim()
+  if (provider?.slug === 'custom') return chosen ? [{ id: chosen }] : []
+  const ids = chosen && !declared.includes(chosen) ? [chosen, ...declared] : declared
+  return ids.map((id) => ({ id }))
+}
+
 function configurationOps(provider, endpoint, model) {
   const path = Array.isArray(provider.path) ? provider.path : []
   const ops = [{ op: 'set', path: [...path, 'baseURL'], value: endpoint }]
+  const ref = String(provider.ref ?? '').trim()
+  if (provider.ns === 'llm-deepseek') {
+    // `dsh-llm-deepseek` defaults this to DEEPSEEK_API_KEY, but write it explicitly so a
+    // declaration rename cannot silently point at the wrong credential.
+    if (ref) ops.push({ op: 'set', path: [...path, 'apiKeyEnv'], value: ref })
+    // DeepSeek resolves an id-only model list as a custom catalog and stops following
+    // the official /models listing. Only pass through full model entries.
+    const detailed = (Array.isArray(provider.models) ? provider.models : []).filter(
+      (entry) => entry && typeof entry === 'object',
+    )
+    if (detailed.length) ops.push({ op: 'set', path: [...path, 'models'], value: detailed })
+    return ops
+  }
   if (provider.ns === 'llm-pi-ai') {
-    ops.push({ op: 'set', path: [...path, 'displayName'], value: provider.label })
-    ops.push({ op: 'set', path: [...path, 'apiKeyEnv'], value: provider.ref })
-    if (provider.slug === 'custom') {
-      ops.push({ op: 'set', path: [...path, 'api'], value: provider.api || 'openai-completions' })
-      if (model) ops.push({ op: 'set', path: [...path, 'models'], value: [{ id: model }] })
+    if (provider.label) {
+      ops.push({ op: 'set', path: [...path, 'displayName'], value: provider.label })
     }
+    if (ref) ops.push({ op: 'set', path: [...path, 'apiKeyEnv'], value: ref })
+    ops.push({ op: 'set', path: [...path, 'api'], value: provider.api || 'openai-completions' })
+    const models = providerModels(provider, model)
+    if (models.length) ops.push({ op: 'set', path: [...path, 'models'], value: models })
   }
   return ops
 }
 
-function gateReason(state) {
-  if (!state || state.status === 'idle' || state.status === 'loading') return CHECKING_REASON
+function walletMissing(wallet) {
+  return !wallet || wallet.incoming === true || wallet.configured !== true
+}
+
+function walletLocked(wallet) {
+  return (
+    Boolean(wallet) &&
+    wallet.configured === true &&
+    wallet.incoming !== true &&
+    wallet.locked !== false
+  )
+}
+
+function setupNeeds(input = {}) {
+  const {
+    manualOpen = false,
+    dismissed = false,
+    walletDismissed = false,
+    focus = 'provider',
+    probeReady = false,
+    providersCount = 0,
+    gatewayConfigured = false,
+    modelsOk = false,
+    modelGroups = 0,
+    catalogError = false,
+    wallet,
+  } = input
+  const missingWallet = walletMissing(wallet)
+  const providerNeeded =
+    probeReady === true &&
+    (providersCount === 0 ||
+      (!gatewayConfigured && (catalogError === true || modelsOk !== true || modelGroups === 0)))
+  const open =
+    manualOpen === true ||
+    (dismissed !== true && probeReady === true && (providerNeeded || missingWallet))
+  const providerVisible = open && (manualOpen === true || providerNeeded)
+  const walletVisible =
+    open && (manualOpen === true || missingWallet) && walletDismissed !== true
+  const order = focus === 'wallet' ? ['wallet', 'provider'] : ['provider', 'wallet']
+  const sections = order.filter((section) =>
+    section === 'provider' ? providerVisible : walletVisible,
+  )
+  const complete = probeReady === true && providerNeeded === false && missingWallet === false
+  let title = 'Provider and deploy wallet'
+  if (providerNeeded && missingWallet) title = 'Finish studio setup'
+  else if (providerNeeded) title = 'Connect a model provider'
+  else if (missingWallet) title = 'Set up deploy wallet'
+  let subtitle =
+    'Manage the provider key and the local deploy wallet. A configured but locked wallet never blocks chat.'
+  if (providerNeeded && missingWallet) {
+    subtitle =
+      'Step 1: connect a model provider. Step 2: create a local deploy wallet. You can skip either; readiness stays honest.'
+  } else if (providerNeeded) {
+    subtitle =
+      'The composer stays blocked until a model is available. You can skip for now.'
+  } else if (missingWallet) {
+    subtitle =
+      'Chat works without a wallet. Create one to plan and sign testnet deploys.'
+  }
+  return {
+    open,
+    providerNeeded,
+    walletMissing: missingWallet,
+    walletLocked: walletLocked(wallet),
+    complete,
+    sections,
+    title,
+    subtitle,
+  }
+}
+
+function providerActionLabel(provider, keyConfigured, busy = false) {
+  if (busy) return 'Saving…'
+  const label = provider?.label ?? 'provider'
+  return keyConfigured ? `Save ${label} settings` : `Connect ${label}`
+}
+
+function providerSaveNotice(provider, options = {}) {
+  const {
+    storedKey = false,
+    keptKey = false,
+    modelsOk = true,
+    walletMissing: pendingWallet = false,
+  } = options
+  const label = provider?.label ?? 'The provider'
+  if (modelsOk !== true) {
+    return `${label} settings were saved, but no model catalog appeared yet. Retry in a moment, or check the endpoint and key.`
+  }
+  const key = storedKey
+    ? ' The key was stored.'
+    : keptKey
+      ? ' The stored key was kept.'
+      : ''
+  const wallet = pendingWallet
+    ? ' Next: create the local deploy wallet below, or skip it for now.'
+    : ''
+  return `${label} is connected.${key}${wallet}`
+}
+
+function modelApplyBlocker({ active, provider, model } = {}) {
+  if (!active) return 'Start or select a session first.'
+  if (!provider || !model) return 'Choose a model to start.'
+  return undefined
+}
+
+function sessionCreateBlocker(ctx) {
+  if (!ctx?.remote?.session || typeof ctx.remote.session.create !== 'function') {
+    return 'This DSH build does not expose session creation. Open a new session from the DSH sidebar, then return to Studio.'
+  }
+  return undefined
+}
+
+function gateReason(state, options = {}) {
+  const { stalled = false } = options
+  if (!state || state.status === 'idle' || state.status === 'loading') {
+    return stalled ? CATALOG_ERROR_REASON : CHECKING_REASON
+  }
   if (state.status === 'error') return CATALOG_ERROR_REASON
   if (state.routable === true) return undefined
   if (!state.groups || state.groups.length === 0) return NO_KEY_REASON
@@ -1101,10 +1307,10 @@ const WALLET_EMPTY = {
   tenant: {},
 }
 
-function WalletCard({ ctx, compact = false, onChanged, initial }) {
+function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provider' }) {
   const [wallet, setWallet] = React.useState({ ...WALLET_EMPTY, ...(initial || {}) })
   const [network, setNetwork] = React.useState('testnet')
-  const [mode, setMode] = React.useState('unlock')
+  const [mode, setMode] = React.useState(focus === 'wallet' ? 'create' : 'unlock')
   const [password, setPassword] = React.useState('')
   const [confirmPassword, setConfirmPassword] = React.useState('')
   const [keystore, setKeystore] = React.useState('')
@@ -1119,10 +1325,13 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
   const refresh = async () => {
     try {
       const value = await loadWallet(network)
-      setWallet({ ...WALLET_EMPTY, ...value })
+      const next = { ...WALLET_EMPTY, ...value }
+      setWallet(next)
       setError(undefined)
+      return next
     } catch (failure) {
       setError(failure?.message || 'The wallet is unavailable.')
+      return undefined
     }
   }
 
@@ -1147,8 +1356,8 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
       setConfirmPassword('')
       setPrivateKey('')
       setKeystore('')
-      await refresh()
-      if (onChanged) onChanged()
+      const next = await refresh()
+      if (onChanged) onChanged(next)
     } catch (failure) {
       setError(failure?.message || 'The wallet action failed.')
     } finally {
@@ -1330,6 +1539,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
           h('input', {
             type: 'password',
             autoComplete: 'current-password',
+            autoFocus: focus === 'wallet',
             placeholder: 'Studio wallet password',
             value: password,
             onChange: (event) => setPassword(event.target.value),
@@ -1378,6 +1588,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
               h('input', {
                 type: 'password',
                 autoComplete: 'current-password',
+                autoFocus: focus === 'wallet',
                 placeholder: 'Wallet password',
                 value: password,
                 onChange: (event) => setPassword(event.target.value),
@@ -1410,6 +1621,12 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
                         key: item.name,
                         value: item.name,
                         disabled: item.deploy === 'refused' || item.status === 'unavailable',
+                        title:
+                          item.deploy === 'refused'
+                            ? 'Deploys are refused on this network.'
+                            : item.status === 'unavailable'
+                              ? 'This network is unavailable in the current profile.'
+                              : undefined,
                       },
                       `${item.name}${item.status === 'unavailable' ? ' (unavailable)' : ''}`,
                     ),
@@ -1519,6 +1736,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
               h('input', {
                 type: 'password',
                 autoComplete: 'new-password',
+                autoFocus: focus === 'wallet',
                 placeholder: 'Password (at least 8 characters)',
                 value: password,
                 onChange: (event) => setPassword(event.target.value),
@@ -1543,7 +1761,12 @@ function WalletCard({ ctx, compact = false, onChanged, initial }) {
                 accept: '.json,application/json',
                 onChange: (event) => {
                   const file = event.target.files && event.target.files[0]
-                  if (file) void file.text().then(setKeystore).catch(() => {})
+                  if (file) {
+                    void file
+                      .text()
+                      .then(setKeystore)
+                      .catch(() => setError('The keystore file could not be read.'))
+                  }
                 },
                 style: { fontSize: 12 },
               }),
@@ -1592,6 +1815,15 @@ function SetupDialog({
   model,
   busy,
   error,
+  notice,
+  title = 'Connect a model provider',
+  subtitle,
+  sections = ['provider', 'wallet'],
+  probeError,
+  describeError,
+  wallet,
+  walletMissing: pendingWallet = false,
+  focus = 'provider',
   onProvider,
   onKey,
   onEndpoint,
@@ -1599,14 +1831,19 @@ function SetupDialog({
   onModel,
   onSubmit,
   onClose,
+  onRetry,
+  onSkip,
+  onSkipWallet,
   onWalletChanged,
 }) {
+  const providerVisible = sections.includes('provider')
+  const walletVisible = sections.includes('wallet')
   return h(
     'div',
     {
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Set up rhobuilder',
+      'aria-label': title,
       style: {
         position: 'fixed',
         inset: 0,
@@ -1623,144 +1860,200 @@ function SetupDialog({
       h(
         'div',
         { style: CARD },
-      h(
-        'div',
-        { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'start' } },
-        h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
-        onClose &&
-          h(
-            'button',
-            { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: onClose },
-            'Close',
-          ),
-      ),
-      h(
-        'p',
-        { style: { ...MUTED_TEXT, margin: '6px 0 12px' } },
-        'Choose a provider and paste its API key. The endpoint is filled in; change it only for a proxy or gateway.',
-      ),
-      h(
-        'div',
-        {
-          role: 'group',
-          'aria-label': 'Provider',
-          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 },
-        },
-        providers.map((item) =>
-          h(
-            'button',
-            {
-              key: item.slug,
-              type: 'button',
-              onClick: () => onProvider(item.slug),
-              style: {
-                ...BUTTON,
-                marginTop: 0,
-                padding: '10px 12px',
-                textAlign: 'left',
-                borderColor: item.slug === provider?.slug ? BRAND : BORDER,
-                background:
-                  item.slug === provider?.slug ? 'rgba(15,118,110,0.08)' : SOFT,
-              },
-            },
-            h('strong', { style: { display: 'block', fontSize: 13 } }, item.label),
-            h('span', { style: { color: MUTED, fontSize: 11 } }, item.defaultModel || 'custom'),
-          ),
-        ),
-      ),
-      h(
-        'label',
-        { style: LABEL },
-        'API key',
-        error === KEY_REQUIRED_ERROR &&
-          h('span', { style: { display: 'block', color: ERROR, fontSize: 12, marginTop: 2 } }, error),
-        h('input', {
-          style: FIELD,
-          type: 'password',
-          autoComplete: 'new-password',
-          placeholder: keyConfigured ? 'A key is already stored; leave blank to keep it' : 'Paste the provider key',
-          value: keyValue,
-          onChange: (event) => onKey(event.target.value),
-        }),
-      ),
-      h(
-        'label',
-        { style: LABEL },
-        'Endpoint',
-        customEndpoint || !provider?.baseURL
-          ? h('input', {
-              style: FIELD,
-              value: endpoint,
-              onChange: (event) => onEndpoint(event.target.value),
-              placeholder: 'https://api.example.com/v1',
-            })
-          : h(
-              'div',
-              { style: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 } },
-              h('code', { style: { ...CODE, margin: 0, flex: 1 } }, provider.baseURL),
-              h('button', { type: 'button', style: BUTTON, onClick: onToggleEndpoint }, 'Change'),
-            ),
-      ),
-      provider?.slug === 'custom' &&
         h(
           'div',
-          { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
-          h(
-            'label',
-            { style: LABEL },
-            'Model id',
-            h('input', {
-              style: FIELD,
-              value: model,
-              onChange: (event) => onModel(event.target.value),
-              placeholder: 'model-id',
-            }),
-          ),
-          h(
-            'label',
-            { style: LABEL },
-            'API',
+          { style: { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'start' } },
+          h('h2', { style: { margin: 0, fontSize: 18 } }, title),
+          onClose &&
             h(
-              'select',
+              'button',
+              { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: onClose },
+              'Close',
+            ),
+        ),
+        subtitle &&
+          h('p', { style: { ...MUTED_TEXT, margin: '6px 0 12px' } }, subtitle),
+        notice &&
+          h(
+            'p',
+            { role: 'status', style: { color: OK, fontSize: 12, margin: '0 0 12px' } },
+            notice,
+          ),
+        probeError &&
+          h(
+            'p',
+            { style: { color: ERROR, fontSize: 12, margin: '0 0 12px' } },
+            probeError,
+            ' ',
+            onRetry &&
+              h(
+                'button',
+                { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: onRetry },
+                'Retry',
+              ),
+          ),
+        providerVisible &&
+          h(
+            'div',
+            { style: { display: 'grid', gap: 0 } },
+            h(
+              'div',
               {
-                style: FIELD,
-                value: provider.api || 'openai-completions',
-                onChange: () => {},
-                disabled: true,
+                role: 'group',
+                'aria-label': 'Provider',
+                style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 },
               },
-              h('option', { value: provider.api || 'openai-completions' }, provider.api || 'openai-completions'),
+              providers.map((item) =>
+                h(
+                  'button',
+                  {
+                    key: item.slug,
+                    type: 'button',
+                    onClick: () => onProvider(item.slug),
+                    style: {
+                      ...BUTTON,
+                      marginTop: 0,
+                      padding: '10px 12px',
+                      textAlign: 'left',
+                      borderColor: item.slug === provider?.slug ? BRAND : BORDER,
+                      background:
+                        item.slug === provider?.slug ? 'rgba(15,118,110,0.08)' : SOFT,
+                    },
+                  },
+                  h('strong', { style: { display: 'block', fontSize: 13 } }, item.label),
+                  h('span', { style: { color: MUTED, fontSize: 11 } }, item.defaultModel || 'custom'),
+                ),
+              ),
+            ),
+            h(
+              'label',
+              { style: LABEL },
+              'API key',
+              error === KEY_REQUIRED_ERROR &&
+                h('span', { style: { display: 'block', color: ERROR, fontSize: 12, marginTop: 2 } }, error),
+              h('input', {
+                style: FIELD,
+                type: 'password',
+                autoComplete: 'new-password',
+                placeholder: keyConfigured ? 'A key is already stored; leave blank to keep it' : 'Paste the provider key',
+                value: keyValue,
+                onChange: (event) => onKey(event.target.value),
+              }),
+            ),
+            describeError &&
+              h(
+                'p',
+                { style: { color: WARN, fontSize: 12, margin: '6px 0 0' } },
+                describeError,
+              ),
+            h(
+              'label',
+              { style: LABEL },
+              'Endpoint',
+              customEndpoint || !provider?.baseURL
+                ? h('input', {
+                    style: FIELD,
+                    value: endpoint,
+                    onChange: (event) => onEndpoint(event.target.value),
+                    placeholder: 'https://api.example.com/v1',
+                  })
+                : h(
+                    'div',
+                    { style: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 } },
+                    h('code', { style: { ...CODE, margin: 0, flex: 1 } }, provider.baseURL),
+                    h('button', { type: 'button', style: BUTTON, onClick: onToggleEndpoint }, 'Change'),
+                  ),
+            ),
+            provider?.slug === 'custom' &&
+              h(
+                'div',
+                { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
+                h(
+                  'label',
+                  { style: LABEL },
+                  'Model id',
+                  h('input', {
+                    style: FIELD,
+                    value: model,
+                    onChange: (event) => onModel(event.target.value),
+                    placeholder: 'model-id',
+                  }),
+                ),
+                h(
+                  'label',
+                  { style: LABEL },
+                  'API',
+                  h(
+                    'select',
+                    {
+                      style: FIELD,
+                      value: provider.api || 'openai-completions',
+                      onChange: () => {},
+                      disabled: true,
+                    },
+                    h('option', { value: provider.api || 'openai-completions' }, provider.api || 'openai-completions'),
+                  ),
+                ),
+              ),
+            error &&
+              error !== KEY_REQUIRED_ERROR &&
+              h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
+            h(
+              'button',
+              {
+                type: 'button',
+                style: {
+                  ...BUTTON,
+                  marginTop: 14,
+                  width: '100%',
+                  padding: '9px 12px',
+                  background: BRAND,
+                  color: '#ffffff',
+                  borderColor: BRAND,
+                  opacity: busy ? 0.6 : 1,
+                },
+                disabled: busy,
+                onClick: onSubmit,
+              },
+              providerActionLabel(provider, keyConfigured, busy),
+            ),
+            onSkip &&
+              h(
+                'button',
+                { type: 'button', style: { ...BUTTON, marginTop: 8 }, onClick: onSkip },
+                'Skip for now',
+              ),
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
+              'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
             ),
           ),
+      ),
+      walletVisible &&
+        h(
+          'div',
+          { style: { display: 'grid', gap: 8 } },
+          h(WalletCard, {
+            ctx,
+            compact: true,
+            initial: wallet,
+            focus,
+            onChanged: onWalletChanged,
+          }),
+          onSkipWallet &&
+            h(
+              'button',
+              { type: 'button', style: BUTTON, onClick: onSkipWallet },
+              'Skip wallet for now',
+            ),
+          pendingWallet &&
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
+              'Deploy is optional now; readiness keeps a wallet warning until one exists.',
+            ),
         ),
-      error &&
-        error !== KEY_REQUIRED_ERROR &&
-        h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
-      h(
-        'button',
-        {
-          type: 'button',
-          style: {
-            ...BUTTON,
-            marginTop: 14,
-            width: '100%',
-            padding: '9px 12px',
-            background: BRAND,
-            color: '#ffffff',
-            borderColor: BRAND,
-            opacity: busy ? 0.6 : 1,
-          },
-          disabled: busy,
-          onClick: onSubmit,
-        },
-        busy ? 'Connecting…' : `Connect ${provider?.label ?? 'provider'}`,
-      ),
-      h(
-        'p',
-        { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
-        'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
-      ),
-      ),
-      h(WalletCard, { ctx, compact: true, onChanged: onWalletChanged }),
     ),
   )
 }
@@ -3146,7 +3439,7 @@ function StudioPanel({ ctx, sessionId }) {
     }
   }
 
-  const button = (label, onClick, disabled = false, tone = 'plain') =>
+  const button = (label, onClick, disabled = false, tone = 'plain', title) =>
     h(
       'button',
       {
@@ -3160,6 +3453,7 @@ function StudioPanel({ ctx, sessionId }) {
             : {}),
         },
         disabled: disabled || busy,
+        ...(title ? { title } : {}),
         onClick,
       },
       label,
@@ -3181,7 +3475,15 @@ function StudioPanel({ ctx, sessionId }) {
     setError('')
     setNotice('')
     const selection = splitModelKey(modelKey)
-    if (!active || !selection.provider || !selection.model) return
+    const blocker = modelApplyBlocker({
+      active,
+      provider: selection.provider,
+      model: selection.model,
+    })
+    if (blocker) {
+      setError(blocker)
+      return
+    }
     setBusy(true)
     try {
       const result = await ctx.remote.session.selectModel({
@@ -3202,7 +3504,10 @@ function StudioPanel({ ctx, sessionId }) {
   const applyPermission = async () => {
     setError('')
     setNotice('')
-    if (!active) return
+    if (!active) {
+      setError('Start or select a session first.')
+      return
+    }
     setBusy(true)
     try {
       const binding = ctx.sessions.binding(active)
@@ -3270,6 +3575,11 @@ function StudioPanel({ ctx, sessionId }) {
   const startSession = async (continuity = '') => {
     setError('')
     setNotice('')
+    const blocker = sessionCreateBlocker(ctx)
+    if (blocker) {
+      setError(blocker)
+      return
+    }
     setBusy(true)
     try {
       const freshToken = studioToken()
@@ -3476,8 +3786,24 @@ function StudioPanel({ ctx, sessionId }) {
         })),
       ),
       h('div', { style: { display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' } },
-        button('Apply model', applyModel, !activeSession || choices.length === 0),
-        button('Apply permission', applyPermission, !activeSession),
+        button(
+          'Apply model',
+          applyModel,
+          !activeSession || choices.length === 0,
+          'plain',
+          !activeSession
+            ? 'Start or select a session first.'
+            : choices.length === 0
+              ? 'Connect a provider or refresh the model catalog first.'
+              : undefined,
+        ),
+        button(
+          'Apply permission',
+          applyPermission,
+          !activeSession,
+          'plain',
+          !activeSession ? 'Start or select a session first.' : undefined,
+        ),
         button('Refresh models', refreshModels),
       ),
     ),
@@ -3932,6 +4258,17 @@ window.__ModuleLoader__.load({
         designReportView,
         evidenceView,
         configurationOps,
+        providerModels,
+        setupNeeds,
+        walletMissing,
+        walletLocked,
+        providerActionLabel,
+        providerSaveNotice,
+        modelApplyBlocker,
+        sessionCreateBlocker,
+        withTimeout,
+        callWithin,
+        SetupDialog,
         validEndpoint,
         gateReason,
         defaultSelection,
@@ -3959,6 +4296,7 @@ window.__ModuleLoader__.load({
         SIDEBAR_PATHS,
         openProviderSetup,
         closeProviderSetup,
+        useProviderSetupFocus,
         providerRefs,
         billingLinks,
         hostedKeyCopy,
@@ -3988,7 +4326,16 @@ window.__ModuleLoader__.load({
             if (directory) void directory.load().catch(() => {})
           }, [directory, setupVersion])
           const state = useStore(directory && directory.store)
-          const reason = directory ? gateReason(state) : undefined
+          const [stalled, setStalled] = React.useState(false)
+          React.useEffect(() => {
+            if (state?.status !== 'idle' && state?.status !== 'loading') {
+              setStalled(false)
+              return undefined
+            }
+            const timer = setTimeout(() => setStalled(true), SETUP_PROBE_TIMEOUT_MS)
+            return () => clearTimeout(timer)
+          }, [state?.status, setupVersion, sessionId])
+          const reason = directory ? gateReason(state, { stalled }) : undefined
           React.useEffect(() => {
             if (sessionId === undefined) return
             ctx.conversation.blocks.set(
@@ -4017,84 +4364,166 @@ window.__ModuleLoader__.load({
           const [model, setModel] = React.useState('')
           const [busy, setBusy] = React.useState(false)
           const [error, setError] = React.useState(undefined)
-          const [firstRun, setFirstRun] = React.useState(undefined)
+          const [notice, setNotice] = React.useState('')
+          const [probe, setProbe] = React.useState({
+            status: 'loading',
+            routes: null,
+            described: null,
+            models: null,
+            wallet: null,
+            error: '',
+          })
           const [configuredRefs, setConfiguredRefs] = React.useState([])
-          const [saved, setSaved] = React.useState(false)
-          const [walletNeedsSetup, setWalletNeedsSetup] = React.useState(undefined)
+          const [describeError, setDescribeError] = React.useState('')
+          const [dismissed, setDismissed] = React.useState(false)
+          const [walletDismissed, setWalletDismissed] = React.useState(false)
+          const [probeNonce, setProbeNonce] = React.useState(0)
           const manualOpen = useProviderSetupOpen()
+          const focus = useProviderSetupFocus()
 
           React.useEffect(() => {
             let live = true
-            if (saved && manualOpen !== true) return undefined
+            if (manualOpen) {
+              setDismissed(false)
+              setWalletDismissed(false)
+              setError(undefined)
+              setKeyValue('')
+            }
+            setProbe((current) => ({ ...current, status: 'loading', error: '' }))
             void (async () => {
+              let list
               try {
-                if (manualOpen) {
-                  setError(undefined)
-                  setKeyValue('')
-                }
-                const list = await loadProviderCatalog(manualOpen === true)
-                if (!live) return
-                setProviders(list)
-                if (list.length > 0) {
-                  const wanted =
-                    list.find((item) => item.slug === providerSetupSlug) || list[0]
-                  setProviderId(wanted.slug)
-                  setUrl(wanted.baseURL)
-                  setModel(wanted.defaultModel || '')
-                  setCustomEndpoint(false)
-                }
-                const refs = providerRefs(list)
-                const [routes, described, models, wallet] = await Promise.all([
-                  ctx.remote.llm.listProviders(),
-                  refs.length ? ctx.remote.credentials.describe(refs) : { ok: false },
-                  ctx.remote.session.modelCatalog(),
-                  loadWallet('testnet', false).catch(() => null),
-                ])
-                if (!live) return
-                const walletPending =
-                  !wallet || wallet.incoming === true || wallet.configured !== true || wallet.locked !== false
-                setWalletNeedsSetup(walletPending)
-                if (routes.ok && routes.value.some((route) => route.id === 'rhobuilder-gateway')) {
-                  setFirstRun(walletPending)
-                  return
-                }
-                if (described.ok) {
-                  setConfiguredRefs(
-                    refs.filter((ref) => described.value?.[ref]?.configured === true),
-                  )
-                }
-                if (!models.ok) {
-                  setFirstRun(walletPending)
-                  if (manualOpen) setError('The model catalog could not load.')
-                  return
-                }
-                setFirstRun(saved ? walletPending : models.value.groups.length === 0 || walletPending)
+                list = await loadProviderCatalog(manualOpen === true || providers.length === 0)
               } catch (failure) {
                 if (!live) return
-                setFirstRun(saved ? false : manualOpen !== true)
-                setError(
-                  failure?.message
+                setProviders([])
+                setProbe({
+                  status: 'error',
+                  routes: null,
+                  described: null,
+                  models: null,
+                  wallet: null,
+                  error: failure?.message
                     ? `Provider declarations could not load: ${failure.message}`
                     : 'Provider declarations could not load.',
+                })
+                return
+              }
+              if (!live) return
+              setProviders(list)
+              if (list.length > 0) {
+                const wanted =
+                  list.find((item) => item.slug === providerSetupSlug) || list[0]
+                setProviderId(wanted.slug)
+                setUrl(wanted.baseURL)
+                setModel(wanted.defaultModel || '')
+                setCustomEndpoint(false)
+              }
+              const refs = providerRefs(list)
+              const results = await Promise.allSettled([
+                callWithin(ctx?.remote?.llm, 'listProviders', 'provider routes'),
+                refs.length
+                  ? callWithin(ctx?.remote?.credentials, 'describe', 'credential status', [refs])
+                  : Promise.resolve({ ok: false }),
+                callWithin(ctx?.remote?.session, 'modelCatalog', 'the model catalog'),
+                loadWallet('testnet', false).catch(() => null),
+              ])
+              if (!live) return
+              const settled = (index, label) =>
+                results[index].status === 'fulfilled'
+                  ? results[index].value
+                  : {
+                      ok: false,
+                      error: {
+                        message: results[index].reason?.message || `${label} failed.`,
+                      },
+                    }
+              const routes = settled(0, 'Provider routes')
+              const described = settled(1, 'Credential status')
+              const models = settled(2, 'The model catalog')
+              const wallet = results[3].status === 'fulfilled' ? results[3].value : null
+              if (described.ok) {
+                setConfiguredRefs(
+                  refs.filter((ref) => described.value?.[ref]?.configured === true),
+                )
+                setDescribeError('')
+              } else {
+                setDescribeError(
+                  described.error?.message || 'Stored-key status is unavailable.',
                 )
               }
+              setProbe({
+                status: 'ready',
+                routes,
+                described,
+                models,
+                wallet,
+                error: models.ok
+                  ? ''
+                  : models.error?.message || 'The model catalog could not load.',
+              })
             })()
             return () => {
               live = false
             }
-          }, [manualOpen, saved])
+          }, [manualOpen, probeNonce])
 
           const provider = providers.find((item) => item.slug === providerId) || providers[0]
           const chooseProvider = (slug) => {
             const next = providers.find((item) => item.slug === slug) || providers[0]
+            if (!next) return
             setProviderId(next.slug)
             setUrl(next.baseURL)
             setModel(next.defaultModel || '')
             setCustomEndpoint(false)
             setError(undefined)
           }
+
+          const modelsOk = probe.models?.ok === true
+          const modelGroups = modelsOk ? (probe.models.value?.groups ?? []).length : 0
+          const gatewayConfigured =
+            probe.routes?.ok === true &&
+            Array.isArray(probe.routes.value) &&
+            probe.routes.value.some((route) => route?.id === 'rhobuilder-gateway')
+          const catalogError =
+            probe.status === 'error' || (probe.status === 'ready' && probe.models?.ok !== true)
+          const needsArgs = {
+            manualOpen,
+            dismissed,
+            walletDismissed,
+            focus,
+            probeReady: probe.status === 'ready' || probe.status === 'error',
+            providersCount: providers.length,
+            gatewayConfigured,
+            modelsOk,
+            modelGroups,
+            catalogError,
+            wallet: probe.wallet,
+          }
+          const needs = setupNeeds(needsArgs)
+
+          const retry = () => setProbeNonce((value) => value + 1)
+          const skip = () => {
+            setDismissed(true)
+            setWalletDismissed(false)
+            setNotice('')
+            closeProviderSetup()
+          }
+          const skipWallet = () => {
+            setWalletDismissed(true)
+            if (!needs.providerNeeded) {
+              setDismissed(true)
+              closeProviderSetup()
+            } else {
+              setNotice('Wallet skipped for now; readiness keeps a warning until one exists.')
+            }
+          }
+
           const submit = async () => {
-            if (!provider) return
+            if (!provider) {
+              setError('Provider declarations are unavailable. Retry first.')
+              return
+            }
             const key = keyValue.trim()
             const endpoint = customEndpoint || !provider.baseURL ? url.trim() : provider.baseURL
             const keyConfigured = configuredRefs.includes(provider.ref)
@@ -4116,6 +4545,7 @@ window.__ModuleLoader__.load({
             }
             setBusy(true)
             setError(undefined)
+            setNotice('')
             try {
               const written = await ctx.remote.settings.mutate(
                 provider.ns,
@@ -4123,27 +4553,54 @@ window.__ModuleLoader__.load({
                 undefined,
               )
               if (!written.ok) {
-                setError(written.error.message)
+                setError(written.error?.message || 'The provider could not be saved.')
                 return
               }
               if (key.length > 0) {
                 const stored = await ctx.remote.credentials.set(provider.ref, key)
                 if (!stored.ok) {
-                  setError(stored.error.message)
+                  setError(stored.error?.message || 'The key could not be stored.')
                   return
                 }
               }
               preferredProvider = provider.provider
               setKeyValue('')
-              setSaved(true)
-              const wallet = await loadWallet('testnet', false).catch(() => null)
-              const pending =
-                !wallet || wallet.incoming === true || wallet.configured !== true || wallet.locked !== false
-              setWalletNeedsSetup(pending)
-              setFirstRun(pending)
+              const [models, wallet] = await Promise.all([
+                callWithin(ctx?.remote?.session, 'modelCatalog', 'the model catalog'),
+                loadWallet('testnet', false).catch(() => null),
+              ])
+              const savedModelsOk = models?.ok === true
+              const savedGroups = savedModelsOk ? (models.value?.groups ?? []).length : 0
+              const next = setupNeeds({
+                ...needsArgs,
+                probeReady: true,
+                modelsOk: savedModelsOk,
+                modelGroups: savedGroups,
+                catalogError: !savedModelsOk,
+                wallet,
+              })
+              setProbe((current) => ({
+                ...current,
+                status: 'ready',
+                models,
+                wallet,
+                error: savedModelsOk
+                  ? ''
+                  : models?.error?.message || 'The model catalog could not load.',
+              }))
+              if (key.length > 0) {
+                setConfiguredRefs((current) => [...new Set([...current, provider.ref])])
+              }
+              setNotice(
+                providerSaveNotice(provider, {
+                  storedKey: key.length > 0,
+                  keptKey: key.length === 0 && keyConfigured,
+                  modelsOk: savedModelsOk,
+                  walletMissing: next.walletMissing,
+                }),
+              )
               bumpProviderSetupVersion()
-              if (!pending) closeProviderSetup()
-              void ctx.remote.session.modelCatalog().catch(() => {})
+              if (next.complete && !manualOpen) closeProviderSetup()
             } catch (failure) {
               setError(failure && failure.message ? failure.message : 'The provider could not be saved.')
             } finally {
@@ -4151,8 +4608,33 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const visible = firstRun === true || manualOpen
-          if (!visible) return null
+          const onWalletChanged = (nextWallet) => {
+            const wallet = nextWallet ?? probe.wallet
+            setProbe((current) => ({ ...current, wallet }))
+            const next = setupNeeds({ ...needsArgs, wallet })
+            if (next.complete) {
+              setNotice('Provider and wallet are ready.')
+              setDismissed(false)
+              setWalletDismissed(false)
+              if (!manualOpen) closeProviderSetup()
+              return
+            }
+            if (next.walletMissing) {
+              setNotice('')
+              return
+            }
+            setNotice(
+              next.providerNeeded
+                ? 'Wallet ready. Connect a model provider above to finish.'
+                : 'Wallet ready for deploy planning.',
+            )
+            if (!next.providerNeeded) {
+              setDismissed(true)
+              closeProviderSetup()
+            }
+          }
+
+          if (!needs.open) return null
           if (providers.length === 0) {
             return h(
               'div',
@@ -4176,17 +4658,15 @@ window.__ModuleLoader__.load({
                 h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
                 h(
                   'p',
-                  { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
-                  error || 'Provider declarations could not load.',
+                  { style: { ...MUTED_TEXT, margin: '8px 0 12px' } },
+                  probe.error || error || 'Provider declarations could not load.',
                 ),
                 h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: { ...BUTTON, marginTop: 12 },
-                    onClick: () => closeProviderSetup(),
-                  },
-                  'Close',
+                  'div',
+                  { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                  h('button', { type: 'button', style: BUTTON, onClick: retry }, 'Retry'),
+                  h('button', { type: 'button', style: BUTTON, onClick: skip }, 'Skip setup'),
+                  h('button', { type: 'button', style: BUTTON, onClick: skip }, 'Close'),
                 ),
               ),
             )
@@ -4202,27 +4682,26 @@ window.__ModuleLoader__.load({
             model,
             busy,
             error,
+            notice,
+            title: needs.title,
+            subtitle: needs.subtitle,
+            sections: needs.sections,
+            probeError: probe.error,
+            describeError,
+            wallet: probe.wallet,
+            walletMissing: needs.walletMissing,
+            focus,
             onProvider: chooseProvider,
             onKey: setKeyValue,
             onEndpoint: setUrl,
             onToggleEndpoint: () => setCustomEndpoint(true),
             onModel: setModel,
             onSubmit: submit,
-            onClose: () => {
-              setFirstRun(false)
-              closeProviderSetup()
-              setError(undefined)
-              setKeyValue('')
-            },
-            onWalletChanged: async () => {
-              const wallet = await loadWallet('testnet', false).catch(() => null)
-              setWalletNeedsSetup(
-                !wallet ||
-                  wallet.incoming === true ||
-                  wallet.configured !== true ||
-                  wallet.locked !== false,
-              )
-            },
+            onClose: skip,
+            onRetry: retry,
+            onSkip: skip,
+            onSkipWallet: needs.walletMissing ? skipWallet : undefined,
+            onWalletChanged,
           })
         }
         SetupGate.Dialog = SetupDialog

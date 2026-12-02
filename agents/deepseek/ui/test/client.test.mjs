@@ -187,7 +187,7 @@ test('registers the rhobuilder surface', () => {
   assert.deepEqual(mains.map((entry) => entry.meta.key).sort(), ['rhobuilder', 'rhobuilder-studio'])
 })
 
-test('configuration ops fill the provider namespace and endpoint', () => {
+test('configuration ops bind the DeepSeek key without flattening its model catalog', () => {
   const { configurationOps } = load().internals
   const deepseek = {
     slug: 'deepseek',
@@ -196,11 +196,32 @@ test('configuration ops fill the provider namespace and endpoint', () => {
     label: 'DeepSeek',
     ref: 'DEEPSEEK_API_KEY',
     api: 'openai-completions',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
   }
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(configurationOps(deepseek, 'https://api.deepseek.com/anthropic', ''))),
-    [{ op: 'set', path: ['baseURL'], value: 'https://api.deepseek.com/anthropic' }],
+  const ops = JSON.parse(
+    JSON.stringify(configurationOps(deepseek, 'https://api.deepseek.com/anthropic', '')),
   )
+  assert.deepEqual(
+    ops.map((op) => op.path.join('.')),
+    ['baseURL', 'apiKeyEnv'],
+  )
+  assert.equal(ops[1].value, 'DEEPSEEK_API_KEY')
+
+  const detailed = [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }]
+  const withModels = configurationOps(
+    { ...deepseek, models: detailed },
+    'https://api.deepseek.com/anthropic',
+    '',
+  )
+  assert.deepEqual(JSON.parse(JSON.stringify(withModels.at(-1))), {
+    op: 'set',
+    path: ['models'],
+    value: detailed,
+  })
+})
+
+test('configuration ops write the pi-ai api and declared models', () => {
+  const { configurationOps } = load().internals
   const openai = {
     slug: 'openai',
     ns: 'llm-pi-ai',
@@ -208,15 +229,232 @@ test('configuration ops fill the provider namespace and endpoint', () => {
     label: 'OpenAI',
     ref: 'OPENAI_API_KEY',
     api: 'openai-completions',
+    models: ['gpt-5.5', 'gpt-5.5-pro'],
   }
-  assert.deepEqual(
-    JSON.parse(
-      JSON.stringify(
-        configurationOps(openai, 'https://api.openai.com/v1', '').map((op) => op.path.join('.')),
-      ),
-    ),
-    ['providers.openai.baseURL', 'providers.openai.displayName', 'providers.openai.apiKeyEnv'],
+  const ops = JSON.parse(
+    JSON.stringify(configurationOps(openai, 'https://api.openai.com/v1', '')),
   )
+  assert.deepEqual(
+    ops.map((op) => op.path.join('.')),
+    [
+      'providers.openai.baseURL',
+      'providers.openai.displayName',
+      'providers.openai.apiKeyEnv',
+      'providers.openai.api',
+      'providers.openai.models',
+    ],
+  )
+  assert.equal(ops[3].value, 'openai-completions')
+  assert.deepEqual(ops[4].value, [{ id: 'gpt-5.5' }, { id: 'gpt-5.5-pro' }])
+})
+
+test('configuration ops keep the custom gateway model id', () => {
+  const { configurationOps } = load().internals
+  const custom = {
+    slug: 'custom',
+    ns: 'llm-pi-ai',
+    path: ['providers', 'rhobuilder-gateway'],
+    label: 'Custom gateway',
+    ref: 'RHOBUILDER_DSH_API_KEY',
+    api: 'openai-completions',
+    models: [],
+  }
+  const ops = configurationOps(custom, 'https://gateway.example/v1', 'my-model')
+  assert.deepEqual(JSON.parse(JSON.stringify(ops.at(-1))), {
+    op: 'set',
+    path: ['providers', 'rhobuilder-gateway', 'models'],
+    value: [{ id: 'my-model' }],
+  })
+})
+
+test('configuration ops omit a missing credential ref', () => {
+  const { configurationOps } = load().internals
+  const provider = {
+    slug: 'openai',
+    ns: 'llm-pi-ai',
+    path: ['providers', 'openai'],
+    label: 'OpenAI',
+    ref: '',
+    api: 'openai-completions',
+  }
+  const paths = configurationOps(provider, 'https://api.openai.com/v1', '').map((op) =>
+    op.path.join('.'),
+  )
+  assert.equal(paths.includes('providers.openai.apiKeyEnv'), false)
+})
+
+test('setup needs keeps a routable provider with a locked wallet out of first run', () => {
+  const { setupNeeds } = load().internals
+  const needs = setupNeeds({
+    probeReady: true,
+    providersCount: 6,
+    modelsOk: true,
+    modelGroups: 2,
+    wallet: { configured: true, locked: true, incoming: false },
+  })
+  assert.equal(needs.open, false)
+  assert.equal(needs.providerNeeded, false)
+  assert.equal(needs.walletMissing, false)
+  assert.equal(needs.walletLocked, true)
+  assert.equal(needs.complete, true)
+  assert.equal(needs.sections.length, 0)
+})
+
+test('setup needs opens for a missing model provider', () => {
+  const { setupNeeds } = load().internals
+  const needs = setupNeeds({
+    probeReady: true,
+    providersCount: 6,
+    modelsOk: true,
+    modelGroups: 0,
+    wallet: { configured: true, locked: false, incoming: false },
+  })
+  assert.equal(needs.open, true)
+  assert.equal(needs.providerNeeded, true)
+  assert.equal(needs.walletMissing, false)
+  assert.deepEqual(JSON.parse(JSON.stringify(needs.sections)), ['provider'])
+  assert.match(needs.title, /Connect a model provider/)
+})
+
+test('setup needs opens for a missing wallet and keeps a wallet-only step', () => {
+  const { setupNeeds } = load().internals
+  const needs = setupNeeds({
+    probeReady: true,
+    providersCount: 6,
+    modelsOk: true,
+    modelGroups: 2,
+    wallet: { configured: false, locked: true, incoming: false },
+    focus: 'wallet',
+  })
+  assert.equal(needs.open, true)
+  assert.equal(needs.providerNeeded, false)
+  assert.equal(needs.walletMissing, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(needs.sections)), ['wallet'])
+  assert.match(needs.title, /Set up deploy wallet/)
+})
+
+test('setup needs waits for the probe and honours a skip', () => {
+  const { setupNeeds } = load().internals
+  const pending = setupNeeds({
+    probeReady: false,
+    providersCount: 0,
+    modelsOk: false,
+    modelGroups: 0,
+    wallet: null,
+  })
+  assert.equal(pending.open, false)
+  const skipped = setupNeeds({
+    probeReady: true,
+    dismissed: true,
+    providersCount: 6,
+    modelsOk: true,
+    modelGroups: 0,
+    wallet: { configured: false },
+  })
+  assert.equal(skipped.open, false)
+  const walletSkipped = setupNeeds({
+    probeReady: true,
+    walletDismissed: true,
+    providersCount: 6,
+    modelsOk: false,
+    modelGroups: 0,
+    wallet: { configured: false },
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(walletSkipped.sections)), ['provider'])
+})
+
+test('provider action labels and save notices name the state', () => {
+  const { providerActionLabel, providerSaveNotice } = load().internals
+  assert.equal(providerActionLabel({ label: 'DeepSeek' }, false), 'Connect DeepSeek')
+  assert.equal(providerActionLabel({ label: 'DeepSeek' }, true), 'Save DeepSeek settings')
+  assert.equal(providerActionLabel({ label: 'DeepSeek' }, true, true), 'Saving…')
+  assert.match(
+    providerSaveNotice({ label: 'DeepSeek' }, { storedKey: true, walletMissing: true }),
+    /key was stored.*deploy wallet/,
+  )
+  assert.match(
+    providerSaveNotice({ label: 'DeepSeek' }, { modelsOk: false }),
+    /no model catalog appeared/,
+  )
+})
+
+test('withTimeout rejects a hung probe and clears its timer on success', async () => {
+  const { withTimeout } = load().internals
+  const timers = {
+    setTimeout: (fn) => {
+      fn()
+      return 1
+    },
+    clearTimeout: () => {},
+  }
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 8000, 'the model catalog', timers),
+    /model catalog did not answer/,
+  )
+  let cleared = 0
+  const value = await withTimeout(Promise.resolve('ok'), 8000, 'probe', {
+    setTimeout: () => 2,
+    clearTimeout: () => {
+      cleared += 1
+    },
+  })
+  assert.equal(value, 'ok')
+  assert.equal(cleared, 1)
+})
+
+test('gate reason reports a stalled catalog instead of checking forever', () => {
+  const { gateReason } = load().internals
+  assert.match(gateReason({ status: 'loading' }, { stalled: true }), /could not load/)
+  assert.equal(gateReason({ status: 'loading' }), 'Checking model providers…')
+})
+
+test('model and session blockers name the missing prerequisite', () => {
+  const { modelApplyBlocker, sessionCreateBlocker } = load().internals
+  assert.match(modelApplyBlocker({ active: false }), /session first/)
+  assert.match(modelApplyBlocker({ active: 's1', provider: '', model: '' }), /Choose a model/)
+  assert.equal(modelApplyBlocker({ active: 's1', provider: 'p', model: 'm' }), undefined)
+  assert.match(sessionCreateBlocker({}), /does not expose session creation/)
+  assert.equal(sessionCreateBlocker({ remote: { session: { create() {} } } }), undefined)
+})
+
+test('the setup dialog renders a wallet-only step with skip', () => {
+  const { SetupDialog } = load().internals
+  const node = expand(
+    SetupDialog({
+      ctx: {},
+      providers: [],
+      provider: undefined,
+      keyValue: '',
+      keyConfigured: false,
+      endpoint: '',
+      customEndpoint: false,
+      model: '',
+      busy: false,
+      notice: 'Provider saved.',
+      title: 'Set up deploy wallet',
+      subtitle: 'Chat works without a wallet.',
+      sections: ['wallet'],
+      wallet: { configured: false, locked: true, incoming: false },
+      walletMissing: true,
+      onSkipWallet: () => {},
+    }),
+  )
+  const words = text(node)
+  assert.match(words, /Set up deploy wallet/)
+  assert.match(words, /Skip wallet for now/)
+  assert.match(words, /Chat works without a wallet/)
+  assert.equal(
+    buttons(node).some((item) => /Skip wallet for now/.test(text(item))),
+    true,
+  )
+})
+
+test('provider setup can open on the wallet step and resets on close', () => {
+  const { openProviderSetup, closeProviderSetup, useProviderSetupFocus } = load().internals
+  openProviderSetup({ focus: 'wallet' })
+  assert.equal(useProviderSetupFocus(), 'wallet')
+  closeProviderSetup()
+  assert.equal(useProviderSetupFocus(), 'provider')
 })
 
 test('validEndpoint refuses credentials and query strings', () => {
