@@ -115,7 +115,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("pass exactly one of --write or --check")
     action = "write" if args.write else "check"
     code, errors = write() if args.write else check()
-    hint = None if code == 0 else f"run `python3 tools/gate_sync.py --write` to regenerate both trees"
+    hint = (
+        None
+        if code == 0
+        else "run `python3 tools/gate_sync.py --write` to regenerate both trees"
+    )
     if args.json:
         print(
             json.dumps(

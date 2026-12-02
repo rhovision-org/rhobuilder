@@ -25,8 +25,9 @@ class GateSyncTests(unittest.TestCase):
         self.assertEqual(report["errors"], [])
 
     def test_write_and_check_together_are_refused(self) -> None:
-        with self.assertRaises(SystemExit):
-            gate_sync.main(["--write", "--check"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                gate_sync.main(["--write", "--check"])
 
     def test_check_returns_a_code_and_error_list(self) -> None:
         code, errors = gate_sync.check()

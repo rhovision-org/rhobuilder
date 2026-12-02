@@ -422,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.write and not args.check:
         parser.error("pass --write or --check")
+    if args.write and args.check:
+        parser.error("pass exactly one of --write or --check")
     apps = [args.app] if args.app else sorted(PLANS)
     report: dict[str, Any] = {
         "schema": "rhobuilder.vendor-install/v1",
