@@ -369,6 +369,7 @@ async function stopOldest(excludeId) {
     .filter((t) => t.id !== excludeId && t.port)
     .sort((a, b) => (a.lastSeen || 0) - (b.lastSeen || 0));
   for (const candidate of candidates) {
+    if ((wsByTenant.get(candidate.id) || 0) > 0) continue;
     if (!(await isActive(candidate.id))) continue;
     await systemctl(["stop", tenantUnit(candidate.id)]);
     console.log(`tenant ${candidate.id}: stopped for capacity`);
@@ -500,7 +501,7 @@ function parseVault(valueBase64) {
     throw new Error("the registry value is not a rhobuilder vault");
   }
   if (!parsed || typeof parsed !== "object" || !parsed.files || typeof parsed.files !== "object") {
-    throw new Error("the registry value has no vault files");
+    throw new Error("this key's registry slot already holds a non-rhobuilder value; use a dedicated REV key");
   }
   return parsed;
 }
