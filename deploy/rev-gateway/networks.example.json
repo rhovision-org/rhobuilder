@@ -1,0 +1,21 @@
+{
+  "testnet": {
+    "label": "rholo testnet",
+    "url": "https://testnet.rhobot.net",
+    "shard": "/testnet",
+    "writable": true,
+    "exploreUrl": "http://167.99.43.214:40403"
+  },
+  "playground": {
+    "label": "rholo playground",
+    "url": "https://playground.rhobot.net",
+    "shard": "/playground",
+    "writable": true
+  },
+  "history": {
+    "label": "rholo history",
+    "url": "https://history.rhobot.net",
+    "shard": "/history",
+    "writable": false
+  }
+}

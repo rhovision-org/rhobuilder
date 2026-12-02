@@ -98,6 +98,18 @@ shared journal. See `deploy/hosting/README.md` for provisioning steps.
 - **Isolation.** Do not run two people's instances under one Unix account or one
   `DSH_HOME`.
 
+## REV-gated tenancy
+
+`deploy/rev-gateway` is an optional front door for a public REV community. A browser
+secp256k1 challenge proves control of an address; the gateway checks the live
+`revVault.getBalance` on the selected rholo network and starts the matching
+`rhobuilder-tenant@<id>` DynamicUser unit. Each tenant still has one DSH process, one
+`DSH_HOME` and one workspace. The vault page saves workspace files to the user's own
+signed registry slot: the browser signs the deploy and the user pays phlo. Provider keys
+and live DSH sessions stay in the tenant's local credential store and are never written
+on chain. See `deploy/rev-gateway/README.md` for topology, wildcard DNS/certificate,
+network failover, limits and operations.
+
 ## What this deployment does not do
 
 It does not sign, fund, deploy, or hold signing keys. It does not share one provider key

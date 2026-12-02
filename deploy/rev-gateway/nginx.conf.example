@@ -1,0 +1,60 @@
+# build.rholo.org - REV-gated rhobuilder studio.
+# The broker serves the wallet/challenge/vault pages on the apex and proxies
+# every <tenant>.build.rholo.org host to that tenant's loopback DSH process.
+#
+# The certificate must cover both build.rholo.org and *.build.rholo.org.
+# DNS for the wildcard is DNS-only in this deployment so TLS runs end to end.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name build.rholo.org *.build.rholo.org;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+        allow all;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name build.rholo.org *.build.rholo.org;
+
+    ssl_certificate /etc/letsencrypt/live/build.rholo.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/build.rholo.org/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    client_max_body_size 32m;
+    access_log /var/log/nginx/build.rholo.org.access.log rhobuilder_noquery;
+    error_log  /var/log/nginx/build.rholo.org.error.log;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location / {
+        proxy_pass http://127.0.0.1:3090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        proxy_cache off;
+    }
+}
+
+# Never put a DSH launch token (a query parameter) in the access log.
+# Put this log_format in the http context, e.g. /etc/nginx/conf.d/rhobuilder-log.conf:
+#
+# log_format rhobuilder_noquery "$remote_addr - $remote_user [$time_local] "
+#   "\"$request_method $uri $server_protocol\" $status $body_bytes_sent "
+#   "\"$http_referer\" \"$http_user_agent\"";

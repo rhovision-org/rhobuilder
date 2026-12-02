@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rhobuilder — REV access</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">rhobuilder <span>/ rholo dApp studio</span></div>
+    <div class="network" id="network-badge">REV access</div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <p class="eyebrow">REV-AUTHENTICATED STUDIO</p>
+      <h1>Build what is new.<br>Reuse what is on chain.</h1>
+      <p class="lede">Sign in with a key that controls REV on the selected rholo instance.
+        Each REV identity gets its own isolated studio, workspace and provider key store.
+        Designs are saved to your own signed registry slot on rholo.</p>
+    </section>
+
+    <section class="card" id="session-card" hidden>
+      <div class="card-head">
+        <h2>Your studio</h2>
+        <span class="tag" id="session-network"></span>
+      </div>
+      <p class="mono" id="session-address"></p>
+      <p id="session-note">Open the studio in a new tab. Keep this tab for the rholo vault.</p>
+      <div class="actions">
+        <a class="button primary" id="open-studio" href="#" target="_blank" rel="noopener">Open studio</a>
+        <a class="button" href="/vault">Rholo vault</a>
+        <button class="button ghost" id="sign-out" type="button">Sign out</button>
+      </div>
+      <div class="key-state" id="session-key-state"></div>
+    </section>
+
+    <section class="card" id="login-card">
+      <div class="card-head">
+        <h2>Sign in with REV</h2>
+        <span class="tag warn" id="balance-note">No key loaded</span>
+      </div>
+
+      <label class="field">
+        <span>rholo instance</span>
+        <select id="network"></select>
+      </label>
+
+      <div class="key-box">
+        <div class="key-head">
+          <span>Your secp256k1 key</span>
+          <button class="button small" id="generate" type="button">Generate test key</button>
+        </div>
+        <p class="hint">The key stays in this browser tab. It is never sent to the gateway.
+          Fund this REV address on the selected rholo instance before signing in.
+          Generate a key only for testing; import a funded key to use REV you already hold.</p>
+        <textarea id="secret" spellcheck="false" autocomplete="off"
+          placeholder="64-hex secp256k1 secret, or press Generate"></textarea>
+        <div class="actions">
+          <button class="button" id="load-key" type="button">Use this key</button>
+          <button class="button ghost" id="clear-key" type="button">Clear</button>
+        </div>
+        <p class="mono" id="key-address">No key loaded.</p>
+      </div>
+
+      <div class="actions">
+        <button class="button primary" id="sign-in" type="button">Sign the challenge</button>
+        <a class="button ghost" href="/vault">Vault</a>
+      </div>
+      <p class="error" id="login-error" role="alert"></p>
+    </section>
+
+    <section class="card muted">
+      <h2>What is on chain</h2>
+      <ul>
+        <li>Your REV address and signature prove control of the key.</li>
+        <li>The gateway checks the live REV balance on the selected rholo node.</li>
+        <li>Designs and project manifests are written by <strong>you</strong> to your own
+          signed registry slot; you pay the phlo.</li>
+        <li>Provider API keys and live DSH sessions are not written to rholo. They stay in
+          your isolated tenant's local credential store.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Equal and opposite action. The universe cannot get free action from nowhere.</span>
+    <a href="https://github.com/rhovision-org/rhobuilder">source</a>
+  </footer>
+
+  <script src="/wallet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as W from "./src/wallet-core.mjs";
+
+test("public key, REV address and registry slot agree", () => {
+  const key = W.generateKey();
+  const pub = W.publicKeyOf(key);
+  assert.match(pub, /^04[0-9a-f]{128}$/);
+  assert.match(W.revAddressOf(key), /^1111[1-9A-HJ-NP-Za-km-z]+$/);
+  assert.equal(W.revAddressOf(key), W.revAddressOfPublicKey(pub));
+  assert.match(W.registryUriOf(key), /^rho:id:[a-z0-9]+$/);
+});
+
+test("challenge signatures verify and refuse a changed challenge", () => {
+  const key = W.generateKey();
+  const pub = W.publicKeyOf(key);
+  const challenge = "rhobuilder login\nnetwork: testnet\nnonce: abc";
+  const signature = W.signChallenge(key, challenge);
+  assert.equal(W.verifyChallenge(pub, challenge, signature), true);
+  assert.equal(W.verifyChallenge(pub, challenge + "x", signature), false);
+});
+
+test("deploy signatures verify and refuse changed data", () => {
+  const key = W.generateKey();
+  const pub = W.publicKeyOf(key);
+  const data = {
+    term: 'new return in { return!(1) }',
+    timestamp: 1796212000000,
+    phloPrice: 1,
+    phloLimit: 2000000,
+    validAfterBlockNumber: 1264,
+    shardId: "/testnet",
+  };
+  const { deployer, signature } = W.signDeployData(data, key);
+  assert.equal(deployer, pub);
+  assert.equal(W.verifyDeploy(pub, data, signature), true);
+  assert.equal(W.verifyDeploy(pub, { ...data, term: data.term + " " }, signature), false);
+});
+
+test("canonical JSON is stable and vault terms carry no escaped payload", () => {
+  assert.equal(W.canonicalJson({ b: 1, a: 2 }), W.canonicalJson({ a: 2, b: 1 }));
+  const value = W.base64Utf8(W.canonicalJson({ format: "rhobuilder.vault/v1", files: {} }));
+  const term = W.vaultDeployTerm(3, value);
+  assert.match(value, /^[A-Za-z0-9+/]+=*$/);
+  assert.ok(term.includes(`(3, "${value}")`));
+});
