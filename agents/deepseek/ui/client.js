@@ -561,27 +561,21 @@ function DesignComposer() {
           type: 'button',
           style: { ...BUTTON, opacity: report?.ok ? 1 : 0.5 },
           disabled: !report?.ok,
+          title: report?.ok
+            ? 'Write the validated design to designs/<slug>.json.'
+            : 'Validate the draft first; only a passing design can be saved.',
           onClick: () => saveDesign(false),
         },
         'Save design.json',
       ),
-      h(
-        'button',
-        { type: 'button', style: BUTTON, onClick: () => copyText(JSON.stringify(draft, null, 2)) },
-        'Copy design JSON',
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          style: BUTTON,
-          onClick: () =>
-            copyText(
-              `Review the design at ${save.path || 'designs/<slug>.json'} with rhobuilder-dapp-design and rhobuilder-primitive-reuse. Report reuse/extend/new and owed arms before proposing a scaffold.`,
-            ),
-        },
-        'Copy review prompt',
-      ),
+      h(CopyButton, {
+        text: JSON.stringify(draft, null, 2),
+        label: 'Copy design JSON',
+      }),
+      h(CopyButton, {
+        text: `Review the design at ${save.path || 'designs/<slug>.json'} with rhobuilder-dapp-design and rhobuilder-primitive-reuse. Report reuse/extend/new and owed arms before proposing a scaffold.`,
+        label: 'Copy review prompt',
+      }),
     ),
     view &&
       h(
@@ -617,7 +611,7 @@ function DesignComposer() {
           'p',
           { style: MUTED_TEXT },
           `Saved to ${save.path}. `,
-          h('button', { type: 'button', style: BUTTON, onClick: () => copyText(save.path) }, 'Copy path'),
+          h(CopyButton, { text: save.path, label: 'Copy path' }),
         ),
         h(
           'div',
@@ -813,11 +807,7 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
                     { style: { margin: '4px 0 0 118px' } },
                     h('summary', { style: { cursor: 'pointer', ...MUTED_TEXT } }, 'Show fix'),
                     h('p', { style: { ...MUTED_TEXT, margin: '4px 0' } }, check.hint),
-                    h(
-                      'button',
-                      { type: 'button', style: BUTTON, onClick: () => copyText(check.hint) },
-                      'Copy',
-                    ),
+                    h(CopyButton, { text: check.hint }),
                   ),
               )
             }),
@@ -871,14 +861,52 @@ function Domains({ primitives }) {
   )
 }
 
-function copyText(text) {
+function fallbackCopy(text) {
+  if (typeof document === 'undefined' || !document.body) return false
+  let area
+  try {
+    area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    return typeof document.execCommand === 'function' && document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    if (area && area.parentNode) area.parentNode.removeChild(area)
+  }
+}
+
+async function copyText(text) {
   try {
     if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(text)
+      return true
     }
   } catch {
-    // The command is still visible in the card.
+    // Fall through to the selection fallback.
   }
+  return fallbackCopy(text)
+}
+
+function CopyButton({ text, label = 'Copy', style = BUTTON }) {
+  const [status, setStatus] = React.useState('idle')
+  const copy = async () => {
+    const ok = await copyText(text)
+    setStatus(ok ? 'copied' : 'failed')
+  }
+  const title =
+    status === 'failed'
+      ? 'The clipboard is unavailable; select the text and copy it manually.'
+      : undefined
+  return h(
+    'button',
+    { type: 'button', style, onClick: copy, ...(title ? { title } : {}) },
+    status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : label,
+  )
 }
 
 const BUTTON = {
@@ -1062,6 +1090,19 @@ function billingLinks(providers) {
   return providers
     .map((provider) => ({ label: provider.label || provider.slug, href: safeLink(provider.billingURL) }))
     .filter((link) => link.href)
+}
+
+function credentialBadge(configured, error) {
+  if (error) return { tone: 'warn', label: 'Key status unavailable' }
+  return configured
+    ? { tone: 'ok', label: 'Key stored' }
+    : { tone: 'warn', label: 'No key' }
+}
+
+function emptyStateCopy({ error, count, message } = {}) {
+  if (error) return undefined
+  if (count > 0) return undefined
+  return message
 }
 
 function hostedKeyCopy(hosted) {
@@ -1565,15 +1606,11 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               h('code', { style: { fontSize: 12, wordBreak: 'break-all' } }, wallet.address),
             unlocked &&
               wallet.address &&
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...BUTTON, padding: '4px 8px', fontSize: 12 },
-                  onClick: () => navigator.clipboard?.writeText(wallet.address).catch(() => {}),
-                },
-                'Copy address',
-              ),
+              h(CopyButton, {
+                text: wallet.address,
+                label: 'Copy address',
+                style: { ...BUTTON, padding: '4px 8px', fontSize: 12 },
+              }),
           ),
           wallet.locked &&
             h(
@@ -2093,18 +2130,10 @@ function ExampleCard({ example }) {
       'div',
       { style: { display: 'flex', gap: 7, flexWrap: 'wrap' } },
       h('button', { type: 'button', style: BUTTON, onClick: planScaffold }, 'Plan scaffold (no writes)'),
-      h(
-        'button',
-        {
-          type: 'button',
-          style: BUTTON,
-          onClick: () =>
-            copyText(
-              `Review ${example.file} with rhobuilder-dapp-design and rhobuilder-primitive-reuse. Report reuse/extend/new, then propose the scaffold plan. Do not apply without my explicit confirmation.`,
-            ),
-        },
-        'Copy review prompt',
-      ),
+      h(CopyButton, {
+        text: `Review ${example.file} with rhobuilder-dapp-design and rhobuilder-primitive-reuse. Report reuse/extend/new, then propose the scaffold plan. Do not apply without my explicit confirmation.`,
+        label: 'Copy review prompt',
+      }),
     ),
     plan.status === 'ok' &&
       h('p', { style: { ...MUTED_TEXT, margin: '7px 0 0' } }, `Plan: ${plan.count} files; no files written.`),
@@ -2121,7 +2150,10 @@ function Examples({ examples }) {
       title: 'Examples',
       subtitle: 'Plan a worked design before asking the chat to apply it.',
     },
-    rows.length === 0 && h('p', { style: MUTED_TEXT }, 'Examples are unavailable in this installation.'),
+    examples.error && h('p', { style: { color: ERROR } }, `Examples: ${examples.error}`),
+    rows.length === 0 &&
+      !examples.error &&
+      h('p', { style: MUTED_TEXT }, 'Examples are unavailable in this installation.'),
     h(
       'div',
       { style: { display: 'grid', gap: 10, marginTop: 8 } },
@@ -2142,6 +2174,7 @@ function ProjectStatus() {
     },
     status.error && h('p', { style: { color: ERROR } }, status.error),
     rows.length === 0 &&
+      !status.error &&
       h('p', { style: MUTED_TEXT }, 'No fixture or saved workspace designs are available.'),
     h(
       'div',
@@ -2234,7 +2267,9 @@ function Evidence() {
       subtitle: 'What actually ran, with machine states translated. Evidence is not authority.',
     },
     evidence.error && h('p', { style: { color: ERROR } }, evidence.error),
-    rows.length === 0 && h('p', { style: MUTED_TEXT }, 'No evidence documents are installed.'),
+    rows.length === 0 &&
+      !evidence.error &&
+      h('p', { style: MUTED_TEXT }, 'No evidence documents are installed.'),
     h(
       'div',
       { style: { display: 'grid', gap: 14, marginTop: 8 } },
@@ -2261,11 +2296,10 @@ function Evidence() {
                 h('span', { style: MUTED_TEXT }, `${app.steps} step(s)`),
                 app.commit && h('span', { style: MUTED_TEXT }, `commit ${app.commit}`),
                 app.root &&
-                  h(
-                    'button',
-                    { type: 'button', style: BUTTON, onClick: () => copyText(app.root) },
-                    `Copy ${app.root.slice(0, 18)}…`,
-                  ),
+                  h(CopyButton, {
+                    text: app.root,
+                    label: `Copy ${app.root.slice(0, 18)}…`,
+                  }),
               ),
             ),
           ),
@@ -2320,10 +2354,15 @@ function Preflight() {
     h(
       'div',
       { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 } },
-      h(Badge, { tone: blockers.length ? 'warn' : 'ok' }, `${blockers.length} blocker(s)`),
+      h(
+        Badge,
+        { tone: preflight.error ? 'warn' : blockers.length ? 'warn' : 'ok' },
+        preflight.error ? 'blockers unknown' : `${blockers.length} blocker(s)`,
+      ),
       h(Badge, { tone: 'neutral' }, 'Live: not run'),
     ),
     blockers.length === 0 &&
+      !preflight.error &&
       h('p', { style: MUTED_TEXT }, 'No blockers are recorded; live execution still needs approval.'),
     h(
       'div',
@@ -2351,7 +2390,7 @@ function CommandBlock({ text }) {
     'div',
     { style: { display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
     h('pre', { style: { ...CODE, flex: '1 1 320px' } }, text),
-    h('button', { type: 'button', style: { ...BUTTON, marginTop: 0 }, onClick: () => copyText(text) }, 'Copy'),
+    h(CopyButton, { text, style: { ...BUTTON, marginTop: 0 } }),
   )
 }
 
@@ -3087,11 +3126,7 @@ function ModePanel({
               'div',
               { style: { display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
               h('code', { style: { ...CODE, margin: 0, flex: '1 1 240px' } }, hint),
-              h(
-                'button',
-                { type: 'button', style: BUTTON, onClick: () => copyText(hint) },
-                'Copy command',
-              ),
+              h(CopyButton, { text: hint, label: 'Copy command' }),
             ),
           ),
         missing.includes('devnet') &&
@@ -3199,8 +3234,11 @@ function Dashboard({ ctx }) {
       Card,
       {
         title: 'Primitive graph',
-        subtitle: `${primitives.length} registered primitive(s), ${(registry.value?.edges ?? []).length} cross-app edge(s).`,
+        subtitle: registry.error
+          ? 'Registry unavailable.'
+          : `${primitives.length} registered primitive(s), ${(registry.value?.edges ?? []).length} cross-app edge(s).`,
       },
+      registry.error && h('p', { style: { color: ERROR } }, `Registry: ${registry.error}`),
       h(Domains, { primitives }),
       h(
         'p',
@@ -3319,6 +3357,8 @@ function StudioPanel({ ctx, sessionId }) {
   const [rebranch, setRebranch] = React.useState(false)
   const setupVersion = useProviderSetupVersion()
   const [configuredRefs, setConfiguredRefs] = React.useState([])
+  const [catalogError, setCatalogError] = React.useState('')
+  const [keyStatusError, setKeyStatusError] = React.useState('')
 
   React.useEffect(() => {
     if (sessionId) setActive(sessionId)
@@ -3335,9 +3375,21 @@ function StudioPanel({ ctx, sessionId }) {
     ctx.remote.session
       .modelCatalog()
       .then((result) => {
-        if (live && result.ok) setModels(result.value)
+        if (!live) return
+        if (result.ok) {
+          setModels(result.value)
+          setCatalogError('')
+        } else {
+          setCatalogError(
+            result.error?.message || 'The model catalog could not load.',
+          )
+        }
       })
-      .catch(() => {})
+      .catch((failure) => {
+        if (live) {
+          setCatalogError(failure?.message || 'The model catalog could not load.')
+        }
+      })
     return () => {
       live = false
     }
@@ -3350,12 +3402,25 @@ function StudioPanel({ ctx, sessionId }) {
     ctx.remote.credentials
       .describe(refs)
       .then((result) => {
-        if (!live || !result.ok) return
+        if (!live) return
+        if (!result.ok) {
+          setKeyStatusError(
+            result.error?.message || 'Stored-key status is unavailable.',
+          )
+          return
+        }
         setConfiguredRefs(
           refs.filter((ref) => result.value?.[ref]?.configured === true),
         )
+        setKeyStatusError('')
       })
-      .catch(() => {})
+      .catch((failure) => {
+        if (live) {
+          setKeyStatusError(
+            failure?.message || 'Stored-key status is unavailable.',
+          )
+        }
+      })
     return () => {
       live = false
     }
@@ -3806,6 +3871,12 @@ function StudioPanel({ ctx, sessionId }) {
         ),
         button('Refresh models', refreshModels),
       ),
+      catalogError &&
+        h(
+          'p',
+          { style: { color: ERROR, fontSize: 12, margin: '8px 0 0' } },
+          `Model catalog: ${catalogError} Use Refresh models to retry.`,
+        ),
     ),
     h(
       'details',
@@ -3957,9 +4028,15 @@ function StudioPanel({ ctx, sessionId }) {
                   h(
                     Badge,
                     {
-                      tone: configuredRefs.includes(provider.ref) ? 'ok' : 'warn',
+                      tone: credentialBadge(
+                        configuredRefs.includes(provider.ref),
+                        keyStatusError,
+                      ).tone,
                     },
-                    configuredRefs.includes(provider.ref) ? 'Key stored' : 'No key',
+                    credentialBadge(
+                      configuredRefs.includes(provider.ref),
+                      keyStatusError,
+                    ).label,
                   ),
                   safeLink(provider.billingURL) &&
                     h(
@@ -3982,6 +4059,12 @@ function StudioPanel({ ctx, sessionId }) {
         button('Connect or replace key', () => openProviderSetup(), false, 'primary'),
         button('Refresh models', refreshModels),
       ),
+      keyStatusError &&
+        h(
+          'p',
+          { style: { color: WARN, fontSize: 12, margin: '8px 0 0' } },
+          `Stored-key status is unavailable: ${keyStatusError}`,
+        ),
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
@@ -4048,6 +4131,7 @@ function About({ ctx }) {
   })
   const setupVersion = useProviderSetupVersion()
   const [configuredRefs, setConfiguredRefs] = React.useState([])
+  const [describeError, setDescribeError] = React.useState('')
   const providers = Array.isArray(catalog.value?.providers) ? catalog.value.providers : []
   React.useEffect(() => {
     const refs = providerRefs(providers)
@@ -4056,10 +4140,23 @@ function About({ ctx }) {
     ctx.remote.credentials
       .describe(refs)
       .then((result) => {
-        if (!live || !result.ok) return
+        if (!live) return
+        if (!result.ok) {
+          setDescribeError(
+            result.error?.message || 'Stored-key status is unavailable.',
+          )
+          return
+        }
         setConfiguredRefs(refs.filter((ref) => result.value?.[ref]?.configured === true))
+        setDescribeError('')
       })
-      .catch(() => {})
+      .catch((failure) => {
+        if (live) {
+          setDescribeError(
+            failure?.message || 'Stored-key status is unavailable.',
+          )
+        }
+      })
     return () => {
       live = false
     }
@@ -4073,11 +4170,13 @@ function About({ ctx }) {
     h(
       'p',
       { style: { margin: 0, fontSize: 13 } },
-      stored.length
-        ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
-        : catalog.value?.hosted
-          ? 'No provider key detected in this instance\'s DSH home.'
-          : 'No provider key detected in the launcher credential store.',
+      describeError
+        ? `Key status unavailable: ${describeError}`
+        : stored.length
+          ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
+          : catalog.value?.hosted
+            ? 'No provider key detected in this instance\'s DSH home.'
+            : 'No provider key detected in the launcher credential store.',
     ),
     catalog.value?.hosted &&
       h(
@@ -4257,6 +4356,11 @@ window.__ModuleLoader__.load({
         buildDesignDraft,
         designReportView,
         evidenceView,
+        copyText,
+        fallbackCopy,
+        CopyButton,
+        credentialBadge,
+        emptyStateCopy,
         configurationOps,
         providerModels,
         setupNeeds,

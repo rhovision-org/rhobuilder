@@ -457,6 +457,75 @@ test('provider setup can open on the wallet step and resets on close', () => {
   assert.equal(useProviderSetupFocus(), 'provider')
 })
 
+test('copyText uses the clipboard and reports failure', async () => {
+  const good = load({
+    navigator: { clipboard: { writeText: async () => {} } },
+  }).internals
+  assert.equal(await good.copyText('hello'), true)
+  const denied = load({
+    navigator: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error('denied')
+        },
+      },
+    },
+  }).internals
+  assert.equal(await denied.copyText('hello'), false)
+})
+
+test('copyText falls back to a temporary textarea and execCommand', async () => {
+  const body = {
+    children: [],
+    appendChild(child) {
+      child.parentNode = this
+      this.children.push(child)
+    },
+    removeChild(child) {
+      this.children = this.children.filter((item) => item !== child)
+      child.parentNode = null
+    },
+  }
+  const calls = []
+  const document = {
+    body,
+    createElement() {
+      return { style: {}, setAttribute() {}, select() {}, parentNode: null }
+    },
+    execCommand(command) {
+      calls.push(command)
+      return true
+    },
+  }
+  const { copyText } = load({ document }).internals
+  assert.equal(await copyText('fallback'), true)
+  assert.deepEqual(calls, ['copy'])
+  assert.equal(body.children.length, 0)
+})
+
+test('copyText reports failure when neither copy path exists', async () => {
+  const { copyText } = load().internals
+  assert.equal(await copyText('nothing'), false)
+})
+
+test('credential badges and empty states do not lie after a failure', () => {
+  const { credentialBadge, emptyStateCopy } = load().internals
+  assert.deepEqual(JSON.parse(JSON.stringify(credentialBadge(false, 'offline'))), {
+    tone: 'warn',
+    label: 'Key status unavailable',
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(credentialBadge(true, ''))), {
+    tone: 'ok',
+    label: 'Key stored',
+  })
+  assert.equal(
+    emptyStateCopy({ error: 'offline', count: 0, message: 'none installed' }),
+    undefined,
+  )
+  assert.equal(emptyStateCopy({ count: 0, message: 'none installed' }), 'none installed')
+  assert.equal(emptyStateCopy({ count: 2, message: 'none installed' }), undefined)
+})
+
 test('validEndpoint refuses credentials and query strings', () => {
   const { validEndpoint } = load().internals
   assert.equal(validEndpoint('https://api.example.com/v1'), true)
