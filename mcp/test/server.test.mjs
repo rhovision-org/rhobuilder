@@ -114,6 +114,28 @@ test('a tool call runs the CLI bridge', async () => {
   assert.match(response.result.content[0].text, /"ok": true/)
 })
 
+test('a structured gate refusal reaches the MCP caller', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'rhobuilder-mcp-'))
+  const script = join(directory, 'check.sh')
+  writeFileSync(
+    script,
+    '#!/bin/sh\nprintf \'{"schema":"rhobuilder.check/v1","ok":false,"profile":"static","gates":[{"name":"reuse","status":"fail","output":"boom"}]}\'\nexit 1\n',
+  )
+  chmodSync(script, 0o755)
+  const response = await handle(
+    {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'rhobuilder_check', arguments: { project: 'demo' } },
+    },
+    { command: script, args: [], cwd: process.cwd() },
+  )
+  assert.equal(response.result.isError, false)
+  assert.match(response.result.content[0].text, /"status": "fail"/)
+  assert.match(response.result.content[0].text, /boom/)
+})
+
 test('parseArgs takes the command and its leading arguments', () => {
   const cfg = parseArgs(['--binary', 'cargo', 'run', '-q', '-p', 'rhobuilder-cli', '--'])
   assert.equal(cfg.command, 'cargo')

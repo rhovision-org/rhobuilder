@@ -92,6 +92,78 @@ test('the plan renderer names the network and deploy actions', () => {
   assert.match(text, /panel-selection: deploy/)
 })
 
+test('the plan renderer shows missing dependencies', () => {
+  const { ctx, tools } = harness()
+  apply(ctx, { command: '/usr/bin/rhobuilder' })
+  const blocks = tools.get('rhobuilder_plan').output.render(
+    {},
+    {
+      schema: 'rhobuilder.deploy-plan/v1',
+      ok: true,
+      network: 'devnet',
+      preview: { steps: [{ name: 'app-root', status: 'local' }] },
+      missingDependencies: ['r-sure.SureRoot', 'r-share.Booking'],
+    },
+  )
+  const text = blocks.map((block) => block.text).join('\n')
+  assert.match(text, /missing dependencies: r-sure\.SureRoot, r-share\.Booking/)
+})
+
+test('the registry renderer shows get, graph, drift and verify shapes', () => {
+  const { ctx, tools } = harness()
+  apply(ctx, { command: '/usr/bin/rhobuilder' })
+  const registry = tools.get('rhobuilder_registry').output
+  const get = registry
+    .render(
+      { action: 'get' },
+      {
+        ok: true,
+        primitive: {
+          id: 'rcash.AccountFactory',
+          owner: 'r-cash',
+          kind: 'account',
+          status: 'pinned',
+          pinnedCommit: '49b441d',
+          networks: { testnet: {}, devnet: {} },
+        },
+      },
+    )
+    .map((block) => block.text)
+    .join('\n')
+  assert.match(get, /rcash\.AccountFactory \(r-cash, account\)/)
+  assert.match(get, /networks: testnet, devnet/)
+
+  const graph = registry
+    .render({ action: 'graph' }, { ok: true, graph: { vertices: ['a'], edges: [{ from: 'a', verb: 'reuses', to: 'b' }] } })
+    .map((block) => block.text)
+    .join('\n')
+  assert.match(graph, /registry graph: 1 vertices, 1 edge/)
+  assert.match(graph, /a -reuses-> b/)
+
+  const drift = registry
+    .render(
+      { action: 'drift' },
+      {
+        ok: false,
+        report: {
+          summary: { checked: 2, ok: 1, drift: 0, pinUnavailable: 0, skipped: 1 },
+          checks: [{ status: 'skipped', repo: 'r-gen', detail: 'pin is TBD' }],
+        },
+      },
+    )
+    .map((block) => block.text)
+    .join('\n')
+  assert.match(drift, /1 skipped/)
+  assert.match(drift, /resolve the TBD pins/)
+
+  const verify = registry
+    .render({ action: 'verify' }, { ok: false, claims: [], errors: ['claim mismatch'] })
+    .map((block) => block.text)
+    .join('\n')
+  assert.match(verify, /registry verify: failed/)
+  assert.match(verify, /claim mismatch/)
+})
+
 test('the check renderer reports failures', () => {
   const { ctx, tools } = harness()
   apply(ctx, { command: '/usr/bin/rhobuilder' })

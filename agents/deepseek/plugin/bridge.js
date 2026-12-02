@@ -191,7 +191,10 @@ export function parseBridgeStdout(stdout, { acceptRefusal = false } = {}) {
   } catch {
     throw new Error(`rhobuilder bridge wrote non-JSON: ${text.slice(-500)}`)
   }
-  if (document && (document.kind === 'error' || document.ok === false)) {
+  // Only the standard error envelope is thrown. Structured refusals (check, drift,
+  // verify, scaffold, formal, baseline verify) carry their evidence in other fields and
+  // must reach the caller so the renderer can show it.
+  if (document && (document.kind === 'error' || (document.ok === false && document.error))) {
     if (acceptRefusal) return document
     const type = document.error?.type ?? 'Error'
     const detail = document.error?.message ?? 'unknown refusal'
@@ -256,11 +259,17 @@ export function runProcess(
     }
     const timer = setTimeout(() => {
       kill()
-      finish(() => reject(new Error(`rhobuilder bridge timed out after ${timeoutMs} ms`)))
+      finish(() =>
+        reject(
+          new Error(
+            `rhobuilder bridge timed out after ${timeoutMs} ms; narrow the query or raise timeoutMs`,
+          ),
+        ),
+      )
     }, timeoutMs)
     const onAbort = () => {
       kill()
-      finish(() => reject(new Error('rhobuilder bridge aborted')))
+      finish(() => reject(new Error('rhobuilder bridge aborted by the caller')))
     }
     if (signal) {
       if (signal.aborted) {
@@ -275,7 +284,12 @@ export function runProcess(
       if (Buffer.byteLength(stdout) > maxOutputBytes) {
         kill()
         finish(() =>
-          reject(new Error(`rhobuilder bridge wrote more than ${maxOutputBytes} bytes`)),
+          reject(
+            new Error(
+              `rhobuilder bridge wrote more than ${maxOutputBytes} bytes; narrow the query ` +
+                'or raise maxOutputBytes',
+            ),
+          ),
         )
       }
     })
@@ -296,6 +310,12 @@ export function runProcess(
         try {
           resolve(parseBridgeStdout(stdout, { acceptRefusal }))
         } catch (error) {
+          if (code !== 0 && stderr.trim()) {
+            reject(
+              new Error(`${error.message}; stderr: ${stderr.trim().slice(-500)}`),
+            )
+            return
+          }
           reject(error)
         }
       })

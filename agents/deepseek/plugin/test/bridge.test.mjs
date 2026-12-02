@@ -218,11 +218,20 @@ test('an error envelope becomes a typed error with its hint', () => {
   )
 })
 
-test('ok:false is also an error', () => {
+test('ok:false with an error object is also an error', () => {
   assert.throws(
     () => parseBridgeStdout('{"schema":"x","ok":false,"error":{"type":"Refused","message":"no"}}'),
     (error) => error.type === 'Refused',
   )
+})
+
+test('a structured refusal without an error object reaches the renderer', () => {
+  const document = parseBridgeStdout(
+    '{"schema":"rhobuilder.check/v1","ok":false,"profile":"static","gates":[{"name":"static","status":"fail","output":"boom"}]}',
+  )
+  assert.equal(document.ok, false)
+  assert.equal(document.gates[0].status, 'fail')
+  assert.equal(document.gates[0].output, 'boom')
 })
 
 test('runBridge returns the parsed envelope', async () => {
@@ -237,6 +246,34 @@ test('runBridge surfaces a non-JSON failure', async () => {
   await assert.rejects(
     runBridge('version', {}, { command: script, args: [], cwd: process.cwd() }),
     /exited 3/,
+  )
+})
+
+test('runBridge keeps stderr when stdout is non-JSON', async () => {
+  const script = fakeScript('printf "not json"; printf "the real cause" >&2; exit 3')
+  await assert.rejects(
+    runBridge('version', {}, { command: script, args: [], cwd: process.cwd() }),
+    /the real cause/,
+  )
+})
+
+test('a configured timeout names the remedy', async () => {
+  const script = fakeScript('sleep 5')
+  await assert.rejects(
+    runBridge('version', {}, { command: script, args: [], cwd: process.cwd(), timeoutMs: 50 }),
+    /narrow the query/,
+  )
+})
+
+test('an output overflow names the remedy', async () => {
+  const script = fakeScript('yes x | head -c 500')
+  await assert.rejects(
+    runBridge(
+      'version',
+      {},
+      { command: script, args: [], cwd: process.cwd(), maxOutputBytes: 10 },
+    ),
+    /narrow the query/,
   )
 })
 

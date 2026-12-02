@@ -34,20 +34,74 @@ function renderJson(_args, value) {
   }
 }
 
-function renderRegistry(_args, value) {
+function renderRegistry(args, value) {
   try {
-    const items = Array.isArray(value?.items) ? value.items : []
-    const lines = [`registry ${value?.action ?? '?'}: ${items.length} item(s)`]
-    for (const item of items.slice(0, 50)) {
-      const owner = item?.owner ?? '?'
-      const status = item?.status ?? '?'
-      const id = item?.id ?? '?'
-      lines.push(`- ${id} (${owner}, ${status})`)
+    if (Array.isArray(value?.items)) {
+      const items = value.items
+      const lines = [`registry list: ${items.length} item(s)`]
+      for (const item of items.slice(0, 50)) {
+        const owner = item?.owner ?? item?.primitive?.owner ?? '?'
+        const status = item?.status ?? item?.primitive?.status ?? '?'
+        const id = item?.id ?? item?.primitive?.id ?? '?'
+        lines.push(`- ${id} (${owner}, ${status})`)
+      }
+      if (items.length > 50) lines.push(`... ${items.length - 50} more`)
+      return content(lines.join('\n'))
     }
-    if (items.length > 50) lines.push(`... ${items.length - 50} more`)
-    return content(lines.join('\n'))
+    if (value?.primitive) {
+      const primitive = value.primitive
+      const lines = [
+        `registry get: ${primitive.id ?? '?'} (${primitive.owner ?? '?'}, ${primitive.kind ?? '?'})`,
+        `status: ${primitive.status ?? '?'}`,
+        `pin: ${primitive.pinnedCommit ?? primitive.pinned_commit ?? '?'}`,
+      ]
+      if (primitive.component) lines.push(`component: ${primitive.component}`)
+      const networks = primitive.networks && typeof primitive.networks === 'object'
+        ? Object.keys(primitive.networks)
+        : []
+      if (networks.length > 0) lines.push(`networks: ${networks.join(', ')}`)
+      return content(lines.join('\n'))
+    }
+    if (value?.graph) {
+      const vertices = Array.isArray(value.graph.vertices) ? value.graph.vertices : []
+      const edges = Array.isArray(value.graph.edges) ? value.graph.edges : []
+      const lines = [`registry graph: ${vertices.length} vertices, ${edges.length} edge(s)`]
+      for (const edge of edges.slice(0, 50)) {
+        lines.push(`- ${edge?.from ?? '?'} -${edge?.verb ?? '?'}-> ${edge?.to ?? '?'}`)
+      }
+      if (edges.length > 50) lines.push(`... ${edges.length - 50} more`)
+      return content(lines.join('\n'))
+    }
+    if (value?.report?.summary) {
+      const summary = value.report.summary
+      const unavailable = summary.pinUnavailable ?? summary.pin_unavailable ?? 0
+      const skipped = summary.skipped ?? 0
+      const lines = [
+        `registry drift: ${summary.checked ?? 0} checked, ${summary.ok ?? 0} ok, ` +
+          `${summary.drift ?? 0} drift, ${unavailable} pin-unavailable, ${skipped} skipped`,
+      ]
+      for (const check of Array.isArray(value.report.checks) ? value.report.checks : []) {
+        if (check?.status === 'ok') continue
+        lines.push(
+          `- ${check?.status ?? '?'} ${check?.repo ?? '?'}/${check?.id ?? '-'}: ${check?.detail ?? ''}`,
+        )
+      }
+      if (unavailable > 0 || skipped > 0) {
+        lines.push('next: resolve the TBD pins or run from a checkout with the pinned repositories')
+      }
+      return content(lines.join('\n'))
+    }
+    if (value?.claims !== undefined || Array.isArray(value?.errors)) {
+      const errors = Array.isArray(value?.errors) ? value.errors : []
+      const lines = [`registry verify: ${value?.ok ? 'ok' : 'failed'}`]
+      for (const error of errors.slice(0, 50)) {
+        lines.push(`- ${typeof error === 'string' ? error : JSON.stringify(error)}`)
+      }
+      return content(lines.join('\n'))
+    }
+    return renderJson(args, value)
   } catch {
-    return renderJson(_args, value)
+    return renderJson(args, value)
   }
 }
 
@@ -96,6 +150,12 @@ function renderPlan(_args, value) {
       lines.push(`- ${step?.name ?? '?'}: ${step?.status ?? step?.action ?? '?'}`)
     }
     if (value?.planDigest) lines.push(`planDigest: ${value.planDigest}`)
+    const missing = Array.isArray(value?.missingDependencies)
+      ? value.missingDependencies
+      : []
+    if (missing.length > 0) {
+      lines.push(`missing dependencies: ${missing.join(', ')}`)
+    }
     return content(lines.join('\n'))
   } catch {
     return renderJson(_args, value)
