@@ -6,14 +6,18 @@
 1. **Probe.** Resolve the network, compare networkId, shard, genesis block hash and node
    build with the registry, and confirm registry freshness. Public testnet uses
    status/capabilities/shards/blocks, never an exploratory loop. See [Registry](registry.md).
-2. **Design.** Interview for the unique value, actors, capabilities, resources, lifecycle,
-   value paths, failure/remedy and acceptance. Write `design.json`
-   (`rhobuilder.design/v1`) and `spec/design.md`. The dashboard composer can build, validate
-   and save the same document; model the unique interaction protocol, not a CRUD table. See
+2. **Design.** Start from the idea in the author's words. Ask one or two plain questions at
+   a time, reflect the answers back, and fill the design dimensions as an internal
+   checklist: unique value, actors, capabilities, resources, lifecycle, value paths,
+   failure/remedy and acceptance. Write `design.json` (`rhobuilder.design/v1`) and
+   `spec/design.md` after a short read-back. The dashboard composer can build, validate and
+   save the same document; model the unique interaction protocol, not a CRUD table. See
    [Design and reuse](design.md).
-3. **Reuse.** Query the registry and graph. Tag every component `reuse`, `extend` or `new`.
-   `extend` is adapter-only or a sibling proposal; deployed Rholang is immutable. A
-   duplicate commodity primitive without an approved override stops the loop.
+3. **Reuse.** Query the registry and graph against the draft. Tag every component `reuse`,
+   `extend` or `new`. `extend` is adapter-only or a sibling proposal; deployed Rholang is
+   immutable. Present a duplicate as a reuse opportunity ("that part already exists; here is
+   the adapter") before any refusal. A duplicate commodity primitive without an approved
+   override still blocks scaffolding.
 4. **Scaffold.** `rhobuilder new --design design.json --template full|headless`. The target
    becomes a DSH project root with its own `.dsh/skills` and launcher overlay. Plan first;
    apply only after the user confirms. See [Scaffolding](scaffold.md).

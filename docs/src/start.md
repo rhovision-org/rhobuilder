@@ -52,10 +52,13 @@ Use the dashboard **Design composer** or a starter. The composer builds a
 Only a validated design is written; a refused draft writes nothing. You can also ask the
 assistant:
 
-> Interview me and create a design.json for a bookable service.
+> Interview me about my app idea, one question at a time, and write a design.json.
 
-The assistant designs the unique part, reuses r-cash/r-sure/r-gen/r-share/r-print by
-`rho:id`, and runs the reuse gate. A `refuse` verdict stops the loop. See
+The assistant starts from your idea in your own words, asks a few plain questions and reads
+the design back before writing anything. It reuses r-cash/r-sure/r-gen/r-share/r-print by
+`rho:id` and runs the reuse gate on the draft. A duplicate is usually good news: that part
+already exists, so the design focuses on what your app adds. A `refuse` verdict still
+blocks scaffolding until the design changes or an override is approved. See
 [Design and reuse](design.md) and [Studio tour](ui.md).
 
 ## 4. Scaffold, prove, test

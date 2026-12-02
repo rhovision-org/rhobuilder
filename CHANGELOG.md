@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Make the design interview conversational: start from the author's idea in plain language,
+  ask one or two questions at a time, read the design back before writing, and present reuse
+  as good news rather than a blocker. The studio starter is now idea-neutral and no longer
+  assumes a bookable service.
 - Align the REV gateway and the studio wallet on one key: the gateway login now encrypts
   the sign-in key as a V3 keystore and hands only ciphertext to the tenant, which imports
   it with the wallet password. Tenant env carries the public address, network and explore

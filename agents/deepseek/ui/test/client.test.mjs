@@ -425,7 +425,10 @@ test('the starters fill and submit the composer', () => {
   const found = buttons(tree)
   assert.equal(found.length, 4)
   found[0].props.onClick()
-  assert.match(actions.draft, /create a design.json/)
+  assert.match(actions.draft, /design\.json/)
+  assert.match(actions.draft, /my app idea/)
+  assert.match(actions.draft, /one question at a time/)
+  assert.doesNotMatch(actions.draft, /bookable|booking/i)
   assert.equal(actions.submits, 1)
 })
 

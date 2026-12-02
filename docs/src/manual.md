@@ -47,9 +47,12 @@ See [Modes](modes.md) for the bring-up commands and the SysDev design checklist.
 
 ## 4. Ask for the app
 
-Describe the unique part of the app, not the commodity parts. rhobuilder reuses r-cash,
-r-sure, r-gen, r-share, r-print and r-bridge through the registry; a `new` component that
-duplicates a protected primitive is refused.
+Describe your idea in your own words. The assistant asks a few plain questions and reads the
+design back before writing anything. rhobuilder reuses r-cash, r-sure, r-gen, r-share,
+r-print and r-bridge through the registry. If your idea includes a standard part such as
+booking, payments or escrow, that is good news: the existing primitive is wired in and the
+design focuses on what your app adds. A `new` component that duplicates a protected
+primitive still needs a design change or an approved override before scaffolding.
 
 For a demo, ask for a prototype in **Vibe coding**. For a verified design, switch to
 **Rholo SysDev** and expect the agent to use typed/exhaustive `match`, keep nesting at

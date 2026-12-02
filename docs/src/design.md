@@ -5,6 +5,15 @@ emits. The design states the unique value, actors, resources, component tags, gr
 conservation, concurrency and acceptance tests. The gate refuses a `new` commodity
 primitive before any code is written.
 
+## Start the conversation, not the gate
+
+A design begins with the author's idea in their own words, not with the schema. Ask one or
+two plain questions at a time, reflect the answers back, and keep the fields below as an
+internal checklist. A registered primitive is good news: it means less code to build and
+prove. Run the reuse gate on a draft and explain a duplicate as "this part already exists"
+or "here is the adapter", not as an opening blocker. The gate itself is unchanged: a
+duplicate protected kind without an approved override still refuses scaffolding.
+
 The studio composer can build and validate the same document in memory and save it for
 continuity; see [Studio tour](ui.md). The CLI remains the authority.
 

@@ -39,12 +39,12 @@ path = "skills/rhobuilder-deploy/SKILL.md"
 
 [[skill]]
 name = "rhobuilder-dapp-design"
-description = "Turn an idea into a design.json: unique value, actors, capabilities, resources, lifecycle, conservation, concurrency, remedies and acceptance tests."
+description = "Turn an idea into a design.json through a short plain-language interview: unique value, actors, capabilities, resources, lifecycle, conservation, concurrency, remedies and acceptance tests."
 path = "skills/rhobuilder-dapp-design/SKILL.md"
 
 [[skill]]
 name = "rhobuilder-primitive-reuse"
-description = "Map a design onto the existing primitive graph, tag every component reuse/extend/new, and refuse duplicate payments, escrow, claims, provenance, booking or bridge primitives."
+description = "Map a design onto the existing primitive graph, tag every component reuse/extend/new, and present a duplicate as a reuse opportunity before refusing it."
 path = "skills/rhobuilder-primitive-reuse/SKILL.md"
 
 [[skill]]

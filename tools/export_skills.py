@@ -32,8 +32,9 @@ CATALOG = ROOT / "skills.toml"
 PROCEDURE = Path("agents/deepseek/skills/rhobuilder-build.md")
 PROCEDURE_NAME = "rhobuilder-build"
 PROCEDURE_DESCRIPTION = (
-    "Guide a new rhovision dApp from idea to a tested, deployable plan: probe, design, "
-    "reuse, scaffold, implement, prove, test, plan. Never signs a deploy."
+    "Guide a new rhovision dApp from idea to a tested, deployable plan: a plain-language "
+    "design conversation, then probe, design, reuse, scaffold, implement, prove, test and "
+    "plan. Never signs a deploy."
 )
 MAX_SKILLS = 24
 MAX_BODY_BYTES = 32 * 1024

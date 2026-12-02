@@ -532,6 +532,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC50 | The host never decrypts the wallet; the CLI owns signing and the live gate. | Code review + host tests. |
 | AC51 | Imported RWallet/MetaMask v3 keystores and raw private keys are supported; unsupported KDFs/ciphers are refused. | Rust tests. |
 | AC52 | The wallet guide, security model, notices and command reference describe the local encrypted wallet and the one-user-per-process rule. | Docs check. |
+| AC53 | The design interview starts with plain-language questions before any gate or registry verdict; reuse is presented as a composition map, and the studio starter is idea-neutral. | Client test + manual studio check. |
 
 ## Compatibility and evolution
 

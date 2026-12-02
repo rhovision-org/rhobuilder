@@ -41,8 +41,8 @@ const CODE = {
 }
 
 const STARTERS = [
-  'Interview me and create a design.json for a bookable service.',
-  'Show me the primitive graph and what I can reuse.',
+  'Interview me about my app idea, one question at a time, and write a design.json.',
+  'What existing building blocks can my idea reuse?',
   'Review my project and tell me what is scaffold vs proved.',
   'Check devnet readiness and what I need to install.',
 ]
