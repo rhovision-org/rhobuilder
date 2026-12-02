@@ -161,7 +161,8 @@ write exists.
 The UI never signs, funds or holds keys. Signed operations stay in the terminal with
 explicit gates. Custom routes use DSH’s connection admission fence and return 401 without
 the browser cookie. See [Security model](security.md) and
-[Architecture](architecture.md).
+[Architecture](architecture.md). For a shared server, run one process per user behind a
+TLS reverse proxy that preserves `Host`; see [Hosting on a server](hosting.md).
 
 ## Branding
 

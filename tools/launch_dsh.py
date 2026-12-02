@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,15 @@ WORKSPACE_DOMAIN = "workspace"
 WORKSPACE_VERSION = 2
 WORKSPACE_TITLE = "rhobuilder"
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]", "*"}
+HOSTED_ENV_REFS = {
+    "DEEPSEEK_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "MOONSHOT_API_KEY",
+    "MINIMAX_API_KEY",
+    "RHOBUILDER_DSH_API_KEY",
+}
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,12 @@ def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
         "RHOBUILDER_WORKSPACE",
         str(Path(workspace).expanduser().resolve()) if workspace else str(ROOT),
     )
+    if getattr(args, "hosted", False):
+        # A hosted instance reads keys only from its own per-user DSH home. Scrubbing here
+        # is defence in depth: prepare_hosted already removed them from this process.
+        for ref in getattr(args, "hosted_env_refs", HOSTED_ENV_REFS):
+            env.pop(ref, None)
+        env["RHOBUILDER_HOSTED"] = "1"
     return env
 
 
@@ -434,6 +450,160 @@ def home_path(args: argparse.Namespace) -> Path:
     return Path(raw).expanduser().resolve() if raw else default_dsh_home()
 
 
+def patch_dir(args: argparse.Namespace) -> Path:
+    """Hosted patches live in the per-user home; a shared tree would race and leak paths."""
+    if getattr(args, "hosted", False):
+        return home_path(args) / "patches"
+    return ROOT / ".dsh" / "patches"
+
+
+def _provider_key_refs(config: dict[str, Any]) -> set[str]:
+    """Every credential ref the launcher declares, plus the known built-ins."""
+    refs = set(HOSTED_ENV_REFS)
+    providers = config.get("providers", {})
+    if isinstance(providers, dict):
+        for meta in providers.values():
+            if not isinstance(meta, dict):
+                continue
+            ref = str(meta.get("api_key_env", "")).strip()
+            if ref:
+                refs.add(ref)
+    return refs
+
+
+def _validate_host(value: str) -> str | None:
+    host = value.strip()
+    if not host:
+        return "--host needs a concrete address (for example 127.0.0.1)"
+    if host in WILDCARD_HOSTS:
+        return "--host must not be a wildcard; bind loopback and use a reverse proxy"
+    if any(char.isspace() for char in host) or "/" in host:
+        return f"--host is not an address: {host!r}"
+    return None
+
+
+def _validate_public_url(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return f"--public-url is not a URL: {value!r}"
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return "--public-url needs an http(s) URL"
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return "--public-url must not carry credentials, a query or a fragment"
+    return None
+
+
+def _validate_trusted_host(value: str) -> str | None:
+    host = value.strip()
+    if not host or any(char in host for char in "/* \t\r\n") or "://" in host:
+        return f"--trusted-host is not a Host authority: {value!r}"
+    return None
+
+
+def validate_web_flags(args: argparse.Namespace) -> list[str]:
+    """Validate the hosting flags before DSH sees them."""
+    problems: list[str] = []
+    host = getattr(args, "host", None)
+    if host:
+        problem = _validate_host(host)
+        if problem:
+            problems.append(problem)
+    public_url = getattr(args, "public_url", None)
+    if public_url:
+        problem = _validate_public_url(public_url)
+        if problem:
+            problems.append(problem)
+    for trusted in getattr(args, "trusted_host", None) or []:
+        problem = _validate_trusted_host(trusted)
+        if problem:
+            problems.append(problem)
+    cert = getattr(args, "tls_cert", None)
+    key = getattr(args, "tls_key", None)
+    if bool(cert) != bool(key):
+        problems.append("--tls-cert and --tls-key must be passed together")
+    for label, raw in (("--tls-cert", cert), ("--tls-key", key)):
+        if raw and not Path(raw).expanduser().is_file():
+            problems.append(f"{label} is not a file: {raw}")
+    return problems
+
+
+def prepare_hosted(
+    args: argparse.Namespace,
+    config: dict[str, Any],
+    *,
+    create: bool,
+) -> tuple[list[str], list[str]]:
+    """Validate a per-user hosted launch and scrub server-wide provider keys.
+
+    Returns (problems, warnings). Problems block the launch; warnings are printed.
+    """
+    problems: list[str] = []
+    warnings: list[str] = []
+    refs = _provider_key_refs(config)
+    args.hosted_env_refs = sorted(refs)
+    removed = sorted(ref for ref in refs if os.environ.pop(ref, None) is not None)
+    args.hosted_scrubbed_refs = removed
+    if removed:
+        warnings.append(
+            "hosted mode ignored server-wide provider keys: " + ", ".join(removed)
+        )
+    shared_env = sorted(refs & dotenv_refs(ROOT / ".env"))
+    if shared_env:
+        warnings.append(
+            "the shared checkout .env declares provider refs ("
+            + ", ".join(shared_env)
+            + "); hosted sessions run from the user workspace, but remove it from the "
+            "checkout"
+        )
+    if not getattr(args, "workspace", None):
+        problems.append("--hosted requires an explicit --workspace")
+    for label, raw in (
+        ("--dsh-home", getattr(args, "dsh_home", None)),
+        ("--workspace", getattr(args, "workspace", None)),
+    ):
+        if not raw:
+            if label == "--dsh-home":
+                problems.append("--hosted requires an explicit --dsh-home")
+            continue
+        path = Path(raw).expanduser()
+        if not path.exists():
+            if create:
+                try:
+                    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    path.chmod(0o700)
+                except OSError as exc:
+                    problems.append(f"{label} {path} cannot be created: {exc}")
+                    continue
+            else:
+                warnings.append(f"{label} {path} does not exist yet")
+                continue
+        try:
+            info = path.stat()
+        except OSError as exc:
+            problems.append(f"{label} {path} cannot be read: {exc}")
+            continue
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            problems.append(
+                f"{label} {path} is owned by uid {info.st_uid}, not {os.getuid()}"
+            )
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o077:
+            warnings.append(f"{label} {path} is mode {mode:04o}; use 0700")
+    if not getattr(args, "public_url", None):
+        warnings.append(
+            "--hosted without --public-url: the printed launch URL will use the loopback "
+            "origin and will not work through a proxy"
+        )
+    elif not (getattr(args, "trusted_host", None) or []):
+        warnings.append(
+            "--hosted with --public-url but no --trusted-host: DSH will refuse the "
+            "proxy's Host header unless it is loopback or the bind address"
+        )
+    problems.extend(validate_web_flags(args))
+    return problems, warnings
+
+
 def selected_key_ref(
     args: argparse.Namespace, config: dict[str, Any]
 ) -> tuple[str | None, str | None]:
@@ -451,6 +621,9 @@ def other_key_homes(
     args: argparse.Namespace, config: dict[str, Any], home: Path
 ) -> list[Path]:
     """Known homes other than `home` that store the selected provider's key ref."""
+    if getattr(args, "hosted", False):
+        # A per-user instance must not inspect another user's home or advertise its key.
+        return []
     _, ref = selected_key_ref(args, config)
     if not ref:
         return []
@@ -1035,8 +1208,10 @@ def _ui_row(
             "skillProfiles": profiles,
             "families": _family_rows(args, config),
             "modes": _mode_rows(config),
+            "hosted": bool(getattr(args, "hosted", False)),
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
             "dshHome": display_path(home),
+            "dshHomePath": str(home),
             "credentialStore": display_path(home / ".credentials.yaml"),
             "storedKeyRefs": sorted(stored_key_refs(home)),
             **({"legacyKeyHome": display_path(legacy[0])} if legacy else {}),
@@ -1314,7 +1489,11 @@ def export_skills_for_launch(args: argparse.Namespace, config: dict[str, Any]) -
     if not files:
         return 0
     home = home_path(args)
-    roots = [ROOT / ".dsh" / "skills", home / "skills"]
+    roots = (
+        [home / "skills"]
+        if getattr(args, "hosted", False)
+        else [ROOT / ".dsh" / "skills", home / "skills"]
+    )
     written = 0
     for out in roots:
         written += _export_files_to(_rebase_skill_files(files, out), out)
@@ -1331,10 +1510,9 @@ def skills_report(args: argparse.Namespace, config: dict[str, Any]) -> tuple[str
     if not files:
         return "ok", "skill export disabled"
     home = home_path(args)
-    targets = [
-        (ROOT / ".dsh" / "skills", files),
-        (home / "skills", _rebase_skill_files(files, home / "skills")),
-    ]
+    targets = [(home / "skills", _rebase_skill_files(files, home / "skills"))]
+    if not getattr(args, "hosted", False):
+        targets.insert(0, (ROOT / ".dsh" / "skills", files))
     missing: list[str] = []
     stale: list[str] = []
     orphans: list[str] = []
@@ -2000,8 +2178,18 @@ def _launch_argv(
 ) -> list[str]:
     argv = [*dsh.argv, "--profile", args.mode, "--patch", str(patch)]
     if args.mode == "web":
+        if getattr(args, "host", None):
+            argv.extend(["--host", str(args.host)])
         if getattr(args, "port", None) is not None:
             argv.extend(["--port", str(args.port)])
+        if getattr(args, "public_url", None):
+            argv.extend(["--public-url", str(args.public_url)])
+        for trusted in getattr(args, "trusted_host", None) or []:
+            argv.extend(["--trusted-host", str(trusted)])
+        if getattr(args, "tls_cert", None):
+            argv.extend(["--tls-cert", str(args.tls_cert)])
+        if getattr(args, "tls_key", None):
+            argv.extend(["--tls-key", str(args.tls_key)])
         if getattr(args, "no_open", False):
             argv.append("--no-open")
     if task:
@@ -2095,7 +2283,7 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
         return 1
 
     written = export_skills_for_launch(args, config)
-    patches = ROOT / ".dsh" / "patches"
+    patches = patch_dir(args)
     patches.mkdir(parents=True, exist_ok=True)
     patch = patches / f"rhobuilder-{args.mode}.yml"
     patch.write_text(render_yaml(overlay), encoding="utf-8")
@@ -2106,8 +2294,15 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
         print(f"# argv: {argv}", file=sys.stderr)
         print(f"# skills: {written}", file=sys.stderr)
         return 0
+    # A hosted instance runs from its own workspace so DSH's project `.env` fallback can
+    # never pick up a key from the shared checkout.
+    cwd = (
+        Path(str(args.workspace)).expanduser().resolve()
+        if getattr(args, "hosted", False)
+        else None
+    )
     try:
-        proc = subprocess.run(argv, env=env, check=False)
+        proc = subprocess.run(argv, env=env, cwd=cwd, check=False)
     except OSError as exc:
         print(f"launch_dsh: {exc}", file=sys.stderr)
         return 1
@@ -2173,7 +2368,33 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not build the mdBook manual at web launch",
     )
+    p.add_argument(
+        "--host",
+        default=None,
+        help="web bind address (default: DSH 127.0.0.1; wildcards are refused)",
+    )
     p.add_argument("--port", type=int, default=None, help="web UI port (default: DSH 3080)")
+    p.add_argument(
+        "--public-url",
+        default=None,
+        help="externally visible base URL for a proxied launch",
+    )
+    p.add_argument(
+        "--trusted-host",
+        action="append",
+        default=None,
+        help="extra Host authority accepted by DSH (repeatable)",
+    )
+    p.add_argument("--tls-cert", default=None, help="TLS certificate for the web listener")
+    p.add_argument("--tls-key", default=None, help="TLS private key for the web listener")
+    p.add_argument(
+        "--hosted",
+        action="store_true",
+        help=(
+            "per-user hosted launch: requires explicit --dsh-home and --workspace; "
+            "provider keys are read only from that home"
+        ),
+    )
     p.add_argument("--no-open", action="store_true", help="do not open the web UI in a browser")
     p.add_argument("--check", action="store_true", help="run read-only checks")
     p.add_argument("--print-config", action="store_true", help="print the overlay only")
@@ -2250,6 +2471,43 @@ def main(argv: list[str] | None = None) -> int:
         args.dsh_home_source = "legacy"
     else:
         args.dsh_home_source = "default"
+    if getattr(args, "hosted", False):
+        if args.mode == "headless":
+            print(
+                "launch_dsh: --hosted is a web-studio deployment flag; omit --headless",
+                file=sys.stderr,
+            )
+            return 2
+        # A server has no browser to open; make the intent explicit for DSH.
+        args.no_open = True
+        if not requested_home:
+            print(
+                "launch_dsh: --hosted requires an explicit --dsh-home so a user never "
+                "shares another user's credential store",
+                file=sys.stderr,
+            )
+            return 2
+        if not getattr(args, "workspace", None):
+            print(
+                "launch_dsh: --hosted requires an explicit --workspace so users do not "
+                "write the same checkout",
+                file=sys.stderr,
+            )
+            return 2
+        create = not (args.check or args.print_config or args.dry_run)
+        problems, hosted_warnings = prepare_hosted(args, config, create=create)
+        for warning in hosted_warnings:
+            print(f"launch_dsh: {warning}", file=sys.stderr)
+        if problems:
+            for problem in problems:
+                print(f"launch_dsh: {problem}", file=sys.stderr)
+            return 2
+    elif args.mode == "web":
+        problems = validate_web_flags(args)
+        if problems:
+            for problem in problems:
+                print(f"launch_dsh: {problem}", file=sys.stderr)
+            return 2
     if args.check:
         checks = run_checks(args, config)
         states = _mode_states(config, checks)
@@ -2295,6 +2553,16 @@ def main(argv: list[str] | None = None) -> int:
                         "modeNotice": mode_notice,
                         "modes": states,
                         "setupRequired": [check.name for check in blocking],
+                        "hosted": bool(getattr(args, "hosted", False)),
+                        **(
+                            {
+                                "hostedScrubbedRefs": list(
+                                    getattr(args, "hosted_scrubbed_refs", [])
+                                )
+                            }
+                            if getattr(args, "hosted", False)
+                            else {}
+                        ),
                         "dshHome": display_path(home),
                         "dshHomeSource": args.dsh_home_source,
                         "credentialStore": display_path(home / ".credentials.yaml"),
@@ -2365,7 +2633,7 @@ def main(argv: list[str] | None = None) -> int:
         print(render_yaml(overlay), end="")
         if args.dry_run:
             dsh = resolve_dsh(args, config)
-            patch = ROOT / ".dsh" / "patches" / f"rhobuilder-{args.mode}.yml"
+            patch = patch_dir(args) / f"rhobuilder-{args.mode}.yml"
             if dsh is not None:
                 print(f"# argv: {_launch_argv(args, dsh, patch, ' '.join(args.task) if args.task else None)}", file=sys.stderr)
             print(f"# env: DSH_PERMISSION_MODE={args.permission_mode} DSH_HOME={home_path(args)}", file=sys.stderr)

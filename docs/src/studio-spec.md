@@ -49,10 +49,11 @@ semantics. Those remain authoritative in [Design and reuse](design.md),
 ## Non-goals
 
 The studio MUST NOT sign, fund, deploy, hold key material, or display a credential value.
-It MUST NOT offer mainnet deploys, a multi-user hosted service, or a fork of the DSH web
-front end. It MUST NOT replace the CLI's explicit live gates or the MCP server's read-only
-contract. It MUST NOT silently rewrite a project, a sibling repository or a generated
-contract.
+It MUST NOT offer mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH
+web front end. A hosted deployment is supported only as one user per process and
+`DSH_HOME`, behind a TLS reverse proxy ([Hosting](hosting.md)). It MUST NOT replace the
+CLI's explicit live gates or the MCP server's read-only contract. It MUST NOT silently
+rewrite a project, a sibling repository or a generated contract.
 
 ## UX principles
 
@@ -242,6 +243,10 @@ On a web launch:
   `Open configuration file` edits the DSH settings document; it is not the key store.
 - A user-level `~/.dsh` home is shared with other DSH apps. The studio MUST document that
   provider credentials and exported skills in that home are visible to those sessions.
+- A hosted launch MUST use one process and one `DSH_HOME` per user. `--hosted` MUST require
+  explicit `--dsh-home` and `--workspace`, MUST remove every declared provider key ref from
+  the child environment, and MUST NOT inspect another user's home. The key is persisted
+  only in that user's own `0600` credential store.
 
 Secrets:
 
@@ -470,6 +475,10 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC38 | A saved design offers “Plan scaffold (no writes)” against the saved path and refuses escaping paths. | Host/client tests. |
 | AC39 | The skill-pack term is consistent in the UI, docs and API alias; always-included procedures appear in the skill count. | Client test + docs check. |
 | AC40 | The UX red-team report is published, linked from the README and studio spec, and its fixes map to code/tests. | Docs check. |
+| AC41 | A hosted launch uses one user, one process and one `DSH_HOME`; `--hosted` requires explicit `--dsh-home` and `--workspace`. | Launcher tests. |
+| AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store. | Launcher tests + hosted check JSON. |
+| AC43 | `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key` are forwarded to DSH, and a wildcard bind is refused with a clear error. | Launcher tests. |
+| AC44 | The hosting guide, systemd template, nginx example and launch-token wrapper document the proxy `Host`/`--trusted-host` requirement and the one-account-per-user rule. | Docs check + deploy files. |
 
 ## Compatibility and evolution
 

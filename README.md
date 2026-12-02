@@ -92,7 +92,7 @@ README intentionally does not duplicate it.
 |---|---|
 | A non-technical author | [Quickstart](docs/src/start.md) → [Studio tour](docs/src/ui.md) → [Core concepts](docs/src/concepts.md) |
 | A developer | [Workflow](docs/src/workflow.md) → [Design and reuse](docs/src/design.md) → [Command reference](docs/src/command-reference.md) |
-| An operator | [Install](docs/src/install.md) → [Local devnet](docs/src/devnet.md) → [Public testnet](docs/src/baseline.md) |
+| An operator | [Install](docs/src/install.md) → [Hosting on a server](docs/src/hosting.md) → [Local devnet](docs/src/devnet.md) → [Public testnet](docs/src/baseline.md) |
 | An evaluator or maintainer | [Architecture](docs/src/architecture.md) → [Security model](docs/src/security.md) → [Testing and gates](docs/src/testing.md) |
 
 ## Prerequisites
@@ -256,6 +256,9 @@ Every command supports `--json`; flags and exit codes are in
 - Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
   default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
   under the working directory. Devnet-named keys are refused on live networks.
+- A hosted deployment is one user per process and DSH home, with the key only in that
+  user's own `0600` store; `--hosted` strips server-wide provider keys from the child
+  environment. See [Hosting on a server](docs/src/hosting.md).
 - The executor adopts a resolvable root and never deploys a second copy of a primitive; a
   partial install stops.
 - Sibling repositories are read with `git show` only; rhobuilder never edits them.
@@ -280,7 +283,7 @@ See [Security model](docs/src/security.md) and [SECURITY.md](SECURITY.md).
 | Front | [Install](docs/src/install.md), [Quickstart](docs/src/start.md), [Studio tour](docs/src/ui.md), [Core concepts](docs/src/concepts.md), [Glossary](docs/src/glossary.md) |
 | Studio | [Studio contract](docs/src/studio-spec.md), [DeepSeek Harness](docs/src/dsh.md) |
 | Build loop | [Workflow](docs/src/workflow.md), [Design](docs/src/design.md), [Scaffold](docs/src/scaffold.md), [Formal](docs/src/formal.md), [Registry](docs/src/registry.md), [Testing](docs/src/testing.md) |
-| Operate | [DSH](docs/src/dsh.md), [Devnet](docs/src/devnet.md), [Testnet](docs/src/baseline.md), [MCP](docs/src/mcp.md), [Command reference](docs/src/command-reference.md), [Troubleshooting](docs/src/troubleshooting.md), [FAQ](docs/src/faq.md) |
+| Operate | [DSH](docs/src/dsh.md), [Hosting on a server](docs/src/hosting.md), [Devnet](docs/src/devnet.md), [Testnet](docs/src/baseline.md), [MCP](docs/src/mcp.md), [Command reference](docs/src/command-reference.md), [Troubleshooting](docs/src/troubleshooting.md), [FAQ](docs/src/faq.md) |
 | Understand | [Architecture](docs/src/architecture.md), [Security](docs/src/security.md), [Gates](docs/src/gates.md), [Evidence](docs/src/evidence.md) |
 | Appendix | [Contributing](docs/src/contributing.md), [Fitness review](docs/src/review/non-technical-fitness.md), [UX red-team review](docs/src/review/ux-red-team.md) |
 

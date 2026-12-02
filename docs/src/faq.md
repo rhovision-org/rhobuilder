@@ -123,8 +123,9 @@ rholo mainnet.
 ## Does the UI need a browser token?
 
 Yes. The web launch prints a token URL. Custom routes use DSH’s connection admission fence
-and return 401 without the browser cookie. Loopback access only unless explicitly
-configured.
+and return 401 without the browser cookie. The default bind is loopback. For a shared
+server, run one process per user behind a TLS reverse proxy that preserves `Host`; see
+[Hosting on a server](hosting.md).
 
 ## Where do I start?
 

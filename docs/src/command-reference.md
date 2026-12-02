@@ -161,7 +161,7 @@ instead of the error envelope.
 
 | Command | Purpose |
 |---|---|
-| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. `--dsh-home` selects the DSH home; the default is `$DSH_HOME`, else `~/.dsh`. |
+| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. `--dsh-home` selects the DSH home; the default is `$DSH_HOME`, else `~/.dsh`. `--hosted` requires explicit `--dsh-home`/`--workspace`, strips server-wide provider keys and forwards `--host`, `--public-url`, `--trusted-host` and TLS flags to DSH; see [Hosting](hosting.md). |
 | `python3 tools/devnet.py status|start|wait|onboard` | Safe local devnet lifecycle. |
 | `python3 tools/package_release.py --check --build --self-test` | Complete release tarball. |
 | `python3 tools/check_registry.py` | Registry shape/identity. |
@@ -175,7 +175,9 @@ instead of the error envelope.
 
 `python3 tools/launch_dsh.py --check --json` reports `dshHome` and its source (`flag`, `env`,
 `legacy` or `default`), a home-relative `credentialStore`, `storedKeyRefs` (names only, never
-values) and `legacyKeyHome` when a key lives only in an older checkout-local store. The
+values), `hosted` and, under `--hosted`, `hostedScrubbedRefs` (the provider ref names removed
+from the environment, never values), and `legacyKeyHome` when a key lives only in an older
+checkout-local store. The
 `checks[]` entries include `hint` where a remedy exists and `requiredFor` for mode-only
 checks. `modes` reports each work mode’s `available`, `missing`, `requires`, `recommends`,
 `family`, `skillProfile` and `hint`; `selectedMode` defaults to Vibe and `modeNotice`

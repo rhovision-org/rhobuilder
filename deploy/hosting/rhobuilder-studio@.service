@@ -1,0 +1,30 @@
+[Unit]
+Description=rhobuilder studio for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+WorkingDirectory=/opt/rhobuilder
+# /etc/rhobuilder/%i.env contains RHOBUILDER_PORT, RHOBUILDER_PUBLIC_URL and
+# RHOBUILDER_TRUSTED_HOST only. Never put a provider API key in this file.
+EnvironmentFile=-/etc/rhobuilder/%i.env
+Environment=DSH_PERMISSION_MODE=workspace-write
+ExecStart=/opt/rhobuilder/deploy/hosting/run.sh /opt/rhobuilder/tools/launch-rhobuilder.sh web --hosted --dsh-home %h/.dsh --workspace %h/rhobuilder-workspace --host 127.0.0.1 --port ${RHOBUILDER_PORT} --no-open --public-url ${RHOBUILDER_PUBLIC_URL} --trusted-host ${RHOBUILDER_TRUSTED_HOST}
+Restart=on-failure
+RestartSec=5
+
+# Keep the checkout and the rest of the server out of reach. The service may write only
+# its own DSH home, workspace and the generated launcher tree.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.dsh %h/rhobuilder-workspace %h/.rhobuilder -%h/.npm -%h/.cache /opt/rhobuilder/docs/book
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

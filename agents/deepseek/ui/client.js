@@ -984,6 +984,12 @@ function billingLinks(providers) {
     .filter((link) => link.href)
 }
 
+function hostedKeyCopy(hosted) {
+  return hosted
+    ? "A blank key keeps the stored one. This key is stored only in this instance's DSH home (mode 0600) and is not shared with other users on this server."
+    : 'A blank key keeps the stored one. The Studio API never returns the key; use Connect or replace key here.'
+}
+
 function validEndpoint(value) {
   let parsed
   try {
@@ -1215,7 +1221,7 @@ function SetupDialog({
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
-        'The key goes to the DSH credential store. It is never logged or returned by the studio API.',
+        'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
       ),
     ),
   )
@@ -3050,7 +3056,9 @@ function StudioPanel({ ctx, sessionId }) {
       Card,
       {
         title: 'Providers',
-        subtitle: 'Endpoints are preloaded; keys stay in the DSH credential store.',
+        subtitle: catalog.value?.hosted
+          ? 'Endpoints are preloaded; your key stays in this instance\'s DSH home on the server.'
+          : 'Endpoints are preloaded; keys stay in the DSH credential store.',
       },
       providers.length === 0
         ? h('p', { style: { margin: '8px 0 0', fontSize: 13 } }, 'No providers declared.')
@@ -3113,13 +3121,13 @@ function StudioPanel({ ctx, sessionId }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        'A blank key keeps the stored one. The Studio API never returns the key; use Connect or replace key here.',
+        hostedKeyCopy(catalog.value?.hosted),
       ),
       catalog.value?.credentialStore &&
         h(
           'p',
           { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
-          `Launcher credential store: ${catalog.value.credentialStore}`,
+          `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
         ),
       h(
         'p',
@@ -3202,13 +3210,21 @@ function About({ ctx }) {
       { style: { margin: 0, fontSize: 13 } },
       stored.length
         ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
-        : 'No provider key detected in the launcher credential store.',
+        : catalog.value?.hosted
+          ? 'No provider key detected in this instance\'s DSH home.'
+          : 'No provider key detected in the launcher credential store.',
     ),
+    catalog.value?.hosted &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
+        'This instance has its own DSH home. Its key is not shared with other users on this server.',
+      ),
     catalog.value?.credentialStore &&
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
-        `Launcher credential store: ${catalog.value.credentialStore}`,
+        `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
       ),
     h(
       'button',
@@ -3406,6 +3422,7 @@ window.__ModuleLoader__.load({
         closeProviderSetup,
         providerRefs,
         billingLinks,
+        hostedKeyCopy,
         safeLink,
       },
       apply(ctx) {

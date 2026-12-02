@@ -29,8 +29,10 @@ family and skill pack per session and during the session; **Rhobuilder** has rea
 networks, primitives, examples, the design composer, project status and testnet preflight.
 Use **Studio → Providers** to replace a key later; a `Request quota exhausted` notice means
 the provider account, not rhobuilder, is out of credit. The **Docs** button opens the
-manual at `/docs`. Use `--port` to avoid a collision and `--no-open` on a remote machine.
-The normative contract is [Studio contract](studio-spec.md).
+manual at `/docs`. Use `--port` to avoid a collision and `--no-open` on a remote machine. For a shared
+server, use one `--hosted` instance per user behind a TLS reverse proxy; see
+[Hosting on a server](hosting.md). The normative contract is
+[Studio contract](studio-spec.md).
 
 Choose **Vibe coding** for a demo. It writes the `DEMO CODE` banner into every code file
 and the project cannot deploy. Choose **Rholo SysDev** only after the full stack is

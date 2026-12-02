@@ -242,6 +242,7 @@ function studioCatalog(ctx, config) {
     modes: publicModes(config),
     defaults: config?.defaults || {},
     lastMode: readPreferences(config).lastMode,
+    hosted: Boolean(config?.hosted),
     dshHome: config?.dshHome || '',
     credentialStore: config?.credentialStore || '',
     storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
@@ -474,10 +475,15 @@ async function readiness(force = false, config = null) {
     }
   } else {
     const python = process.env.RHOBUILDER_PYTHON || 'python3'
+    const args = [script, '--check', '--json']
+    if (config?.hosted) {
+      const home = config.dshHomePath || process.env.DSH_HOME
+      if (home) args.push('--hosted', '--dsh-home', home, '--workspace', config.workspace || ROOT)
+    }
     try {
       const { stdout } = await execFileAsync(
         python,
-        [script, '--check', '--json'],
+        args,
         { cwd: ROOT, timeout: 45_000, maxBuffer: 1_000_000, env: process.env },
       )
       value = JSON.parse(stdout)

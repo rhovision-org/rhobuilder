@@ -31,6 +31,7 @@ DIRS = [
     "mcp",
     "gates",
     "fixtures",
+    "deploy",
     "docs/src",
     "docs/book",
 ]

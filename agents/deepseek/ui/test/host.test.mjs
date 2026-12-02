@@ -79,6 +79,7 @@ function harness({
   modes = {},
   readiness = null,
   docsRoot = '',
+  hosted = false,
 } = {}) {
   const routes = []
   let tap
@@ -110,6 +111,7 @@ function harness({
     credentialStore,
     storedKeyRefs,
     legacyKeyHome,
+    hosted,
     modes,
     ...(readiness ? { readiness } : {}),
     ...(docsRoot ? { docsRoot } : {}),
@@ -273,6 +275,7 @@ test('studio catalog describes skills, families and capabilities', async () => {
     credentialStore: '~/.dsh/.credentials.yaml',
     storedKeyRefs: ['DEEPSEEK_API_KEY'],
     legacyKeyHome: '~/checkout/.dsh-home',
+    hosted: true,
   })
   const route = routes.find((item) => item.path === '/rhobuilder/api')
   const res = await call(route, '/rhobuilder/api/studio/catalog')
@@ -282,6 +285,7 @@ test('studio catalog describes skills, families and capabilities', async () => {
   assert.equal(value.skills.length, 1)
   assert.equal(value.families.pair.root, 'architect')
   assert.deepEqual(value.skillProfiles.core, ['rhobuilder-rholang'])
+  assert.equal(value.hosted, true)
   assert.equal(value.dshHome, '~/.dsh')
   assert.equal(value.credentialStore, '~/.dsh/.credentials.yaml')
   assert.deepEqual(value.storedKeyRefs, ['DEEPSEEK_API_KEY'])

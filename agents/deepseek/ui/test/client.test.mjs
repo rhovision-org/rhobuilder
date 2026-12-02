@@ -319,6 +319,15 @@ test('the quota notice explains provider billing and key replacement', () => {
   assert.equal(quotaSelector(account), null)
 })
 
+test('hosted copy names the per-instance key store', () => {
+  const { hostedKeyCopy } = load().internals
+  assert.match(hostedKeyCopy(true), /own DSH home|instance's DSH home/)
+  assert.match(hostedKeyCopy(true), /not shared with other users/)
+  assert.match(hostedKeyCopy(true), /0600/)
+  assert.match(hostedKeyCopy(false), /Studio API never returns the key/)
+  assert.doesNotMatch(hostedKeyCopy(false), /not shared with other users/)
+})
+
 test('billing links reject unsafe values and dedupe refs', () => {
   const { billingLinks, providerRefs, safeLink } = load().internals
   assert.equal(safeLink('https://platform.example.com/usage'), 'https://platform.example.com/usage')

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add supported server hosting as one user per process and `DSH_HOME`. The launcher now
+  forwards DSH's `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key`;
+  `--hosted` requires an explicit per-user home and workspace, rejects wildcard binds and
+  strips every declared provider key ref from the child environment. Each user enters their
+  own key, stored only in their own `0600` credential store. Add a systemd template, nginx
+  example, launch-token wrapper and [hosting guide](docs/src/hosting.md).
 - Fix the UX red-team findings: all three work modes are always selectable; a missing
   devnet/Lean/Docker is a warning and `not_run`, not a lock; the Studio is modes-first with
   Start/Rebranch in the mode card and family/skills under Advanced. Add `devnet.py up`

@@ -38,6 +38,10 @@ The main risks are:
 - Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
   `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
   path, never the key or a masked preview.
+- A hosted deployment is one user per process and `DSH_HOME`, with the key only in that
+  user's own `0600` store. Hosted mode removes every declared provider key ref from the
+  child environment, so a server-wide key cannot serve every user; see
+  [Hosting on a server](hosting.md).
 - No command prints, logs or serialises a secret; `baseline keygen` prints only public
   addresses.
 - Live key loads are contained under the working directory. Devnet-named keys are refused

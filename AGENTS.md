@@ -40,6 +40,10 @@ primitives, and refuses duplicate commodity primitives.
   a home-relative store path and ref names only; a key goes through the DSH credential
   store and is never logged, returned (not even masked), put in a URL or persisted in
   browser storage.
+- **A hosted deployment is one user per process and `DSH_HOME`.** `--hosted` requires
+  explicit `--dsh-home` and `--workspace`, removes every declared provider key ref from
+  the child environment, and never inspects another user's home. Never run two users under
+  one Unix account or share a home. See `docs/src/hosting.md`.
 - **Work modes are gated, not cosmetic.** Vibe needs only the core runtime and labels all
   code `DEMO CODE`; SysDev and End-to-end require Lean 4/lake, Docker and a healthy devnet.
   The host refuses an unavailable SysDev with `409` and may downgrade End-to-end to Vibe

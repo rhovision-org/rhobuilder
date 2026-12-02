@@ -30,6 +30,7 @@
 # Operate
 
 - [DeepSeek Harness](dsh.md)
+- [Hosting on a server](hosting.md)
 - [Local devnet](devnet.md)
 - [Public testnet](baseline.md)
 - [MCP server](mcp.md)

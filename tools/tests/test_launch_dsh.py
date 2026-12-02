@@ -43,6 +43,12 @@ def args_for(**overrides):
         "web": False,
         "no_ui": False,
         "port": None,
+        "host": None,
+        "public_url": None,
+        "trusted_host": None,
+        "tls_cert": None,
+        "tls_key": None,
+        "hosted": False,
         "no_open": False,
         "permission_mode": "workspace-write",
         "dsh_home": "/tmp/rhobuilder-dsh-home",
@@ -775,6 +781,175 @@ class ResolveTests(unittest.TestCase):
         script = fake_script(self.directory, "rhobuilder", "echo nope")
         check = launch_dsh._probe_cli(args_for(rhobuilder=str(script)))
         self.assertEqual(check.status, "fail")
+
+
+class HostedTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.home = self.root / "home"
+        self.workspace = self.root / "workspace"
+        self.home.mkdir(mode=0o700)
+        self.workspace.mkdir(mode=0o700)
+        self.config = launch_dsh.load_config()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def hosted_args(self, **overrides):
+        values = {
+            "mode": "web",
+            "hosted": True,
+            "dsh_home": str(self.home),
+            "workspace": str(self.workspace),
+        }
+        values.update(overrides)
+        return args_for(**values)
+
+    def test_host_flags_are_forwarded_to_dsh(self) -> None:
+        args = self.hosted_args(
+            host="127.0.0.1",
+            port=3081,
+            public_url="https://alice.example/",
+            trusted_host=["alice.example", "alice.example:443"],
+            tls_cert="/tmp/cert.pem",
+            tls_key="/tmp/key.pem",
+        )
+        argv = launch_dsh._launch_argv(
+            args, launch_dsh.Command(["dsh"], "binary"), Path("/tmp/patch.yml"), None
+        )
+        self.assertEqual(
+            argv,
+            [
+                "dsh",
+                "--profile",
+                "web",
+                "--patch",
+                "/tmp/patch.yml",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "3081",
+                "--public-url",
+                "https://alice.example/",
+                "--trusted-host",
+                "alice.example",
+                "--trusted-host",
+                "alice.example:443",
+                "--tls-cert",
+                "/tmp/cert.pem",
+                "--tls-key",
+                "/tmp/key.pem",
+            ],
+        )
+
+    def test_wildcard_host_is_refused(self) -> None:
+        for host in ("0.0.0.0", "::", "[::]", "*"):
+            problems, _ = launch_dsh.prepare_hosted(
+                self.hosted_args(host=host), self.config, create=False
+            )
+            self.assertTrue(any("wildcard" in problem for problem in problems), host)
+
+    def test_hosted_requires_explicit_home_and_workspace(self) -> None:
+        problems, _ = launch_dsh.prepare_hosted(
+            self.hosted_args(dsh_home=None), self.config, create=False
+        )
+        self.assertTrue(any("--dsh-home" in problem for problem in problems))
+        problems, _ = launch_dsh.prepare_hosted(
+            self.hosted_args(workspace=None), self.config, create=False
+        )
+        self.assertTrue(any("--workspace" in problem for problem in problems))
+
+    def test_hosted_scrubs_server_wide_provider_keys(self) -> None:
+        secret = "sk-test-value"
+        with mock.patch.dict(
+            os.environ,
+            {"DEEPSEEK_API_KEY": secret, "OPENAI_API_KEY": secret},
+            clear=False,
+        ):
+            args = self.hosted_args()
+            problems, warnings = launch_dsh.prepare_hosted(
+                args, self.config, create=False
+            )
+            self.assertEqual(problems, [])
+            self.assertNotIn("DEEPSEEK_API_KEY", os.environ)
+            self.assertNotIn("OPENAI_API_KEY", os.environ)
+        self.assertIn("DEEPSEEK_API_KEY", args.hosted_scrubbed_refs)
+        self.assertIn("OPENAI_API_KEY", args.hosted_scrubbed_refs)
+        self.assertTrue(any("DEEPSEEK_API_KEY" in warning for warning in warnings))
+        self.assertFalse(any(secret in warning for warning in warnings))
+        env = launch_dsh.child_env(args, "web")
+        for ref in launch_dsh._provider_key_refs(self.config):
+            self.assertNotIn(ref, env)
+        self.assertEqual(env["RHOBUILDER_HOSTED"], "1")
+
+    def test_hosted_refuses_a_foreign_owned_home(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            launch_dsh.os, "getuid", return_value=999999
+        ):
+            problems, _ = launch_dsh.prepare_hosted(
+                self.hosted_args(), self.config, create=False
+            )
+        self.assertTrue(any("owned by uid" in problem for problem in problems))
+
+    def test_hosted_check_reports_the_per_user_home(self) -> None:
+        (self.home / ".credentials.yaml").write_text(
+            "refs:\n  DEEPSEEK_API_KEY:\n    kind: api-key\n", encoding="utf-8"
+        )
+        core = [
+            "node",
+            "dsh",
+            "rhobuilder",
+            "plugin",
+            "ui",
+            "skills",
+            "python",
+            "registry",
+            "templates",
+        ]
+        with mock.patch.dict(
+            os.environ, {"DEEPSEEK_API_KEY": "sk-test-value"}, clear=False
+        ), mock.patch.object(
+            launch_dsh,
+            "run_checks",
+            return_value=[launch_dsh.Check(name, "ok", "test") for name in core],
+        ), mock.patch.object(launch_dsh, "load_config", return_value=self.config):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = launch_dsh.main(
+                    [
+                        "--check",
+                        "--json",
+                        "--hosted",
+                        "--dsh-home",
+                        str(self.home),
+                        "--workspace",
+                        str(self.workspace),
+                    ]
+                )
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["hosted"])
+        self.assertEqual(payload["storedKeyRefs"], ["DEEPSEEK_API_KEY"])
+        self.assertIn("DEEPSEEK_API_KEY", payload["hostedScrubbedRefs"])
+        self.assertNotIn("sk-test-value", output.getvalue())
+
+    def test_hosted_patches_stay_in_the_user_home(self) -> None:
+        self.assertEqual(
+            launch_dsh.patch_dir(self.hosted_args()), self.home.resolve() / "patches"
+        )
+        self.assertEqual(
+            launch_dsh.patch_dir(args_for()), launch_dsh.ROOT / ".dsh" / "patches"
+        )
+
+    def test_ui_row_marks_a_hosted_launch(self) -> None:
+        rhobuilder = launch_dsh.Command(["/usr/bin/rhobuilder"], "binary")
+        hosted = launch_dsh._ui_row(self.hosted_args(), rhobuilder, self.config)
+        normal = launch_dsh._ui_row(
+            args_for(mode="web"), rhobuilder, self.config
+        )
+        self.assertTrue(hosted["config"]["hosted"])
+        self.assertFalse(normal["config"]["hosted"])
 
 
 if __name__ == "__main__":

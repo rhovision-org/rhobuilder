@@ -110,6 +110,10 @@ package contents before starting the launcher. Run it with no arguments to open 
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY` | Optional provider credentials; preloaded endpoints are in `harness.toml`. |
 | `RHOBUILDER_DSH_API_KEY` | Credential ref for a custom gateway. |
 
+A hosted launch (`--hosted`) removes every declared provider key ref from the child
+environment; that instance reads keys only from its own `--dsh-home`. See
+[Hosting on a server](hosting.md).
+
 ## Upgrade and uninstall
 
 - Tarball: extract the new version into a new directory and point your shell wrapper at it.
