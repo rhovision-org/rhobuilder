@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rhobuilder — rholo vault</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">rhobuilder <span>/ rholo vault</span></div>
+    <a class="network" href="/">Studio access</a>
+  </header>
+
+  <main class="wrap">
+    <section class="hero compact">
+      <p class="eyebrow">USER-SIGNED PERSISTENCE</p>
+      <h1>Your designs, on your key.</h1>
+      <p class="lede">Save workspace files into your own rholo registry slot. The gateway prepares
+        the deploy; your browser signs it; you pay the phlo. The gateway never sees your key.
+        <strong>On-chain means public:</strong> do not put provider keys or other secrets in a vault file.</p>
+    </section>
+
+    <section class="card" id="vault-card">
+      <div class="card-head">
+        <h2>Vault</h2>
+        <span class="tag" id="vault-network">checking…</span>
+      </div>
+      <p class="mono" id="vault-address"></p>
+      <p class="mono" id="vault-registry"></p>
+      <div class="actions">
+        <button class="button" id="refresh" type="button">Refresh</button>
+        <a class="button ghost" href="/">Back to access</a>
+      </div>
+      <p class="error" id="vault-error" role="alert"></p>
+      <p class="status" id="vault-status"></p>
+    </section>
+
+    <section class="grid2">
+      <section class="card">
+        <div class="card-head"><h2>Workspace files</h2></div>
+        <p class="hint">JSON, Markdown and project manifests saved by the studio.</p>
+        <ul class="file-list" id="workspace-files"></ul>
+        <div class="actions">
+          <button class="button primary" id="save-file" type="button">Save selected to rholo</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>On-chain files</h2></div>
+        <p class="hint">From your signed registry slot on the selected rholo instance.</p>
+        <ul class="file-list" id="vault-files"></ul>
+        <div class="actions">
+          <button class="button primary" id="load-file" type="button">Load selected into workspace</button>
+        </div>
+      </section>
+    </section>
+
+    <section class="card muted">
+      <h2>Unlock the vault</h2>
+      <p>The vault is signed by the same key that signed you in. The key lives only in this
+        browser tab's session storage; if this is a new tab, paste the key again.</p>
+      <textarea id="secret" spellcheck="false" autocomplete="off"
+        placeholder="64-hex secp256k1 secret"></textarea>
+      <div class="actions">
+        <button class="button" id="use-key" type="button">Use this key</button>
+        <span class="mono" id="key-address">No key loaded.</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>The page is the closure; the anchor is the receipt.</span>
+    <a href="https://github.com/rhovision-org/rhobuilder">source</a>
+  </footer>
+
+  <script src="/wallet.js"></script>
+  <script src="/vault.js"></script>
+</body>
+</html>

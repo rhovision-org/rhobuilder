@@ -1,0 +1,218 @@
+// Shared wallet/crypto primitives for the REV gateway.  This module is used by
+// the Node broker and bundled into the browser wallet; it never touches a key
+// on the server and it has no Node-only imports.
+
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const ZBASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769";
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export const hex = (bytes) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+export function unhex(value) {
+  const text = String(value).trim().replace(/^0x/, "");
+  if (!/^[0-9a-fA-F]*$/.test(text) || text.length % 2) throw new Error("not base16");
+  return new Uint8Array((text.match(/../g) ?? []).map((pair) => parseInt(pair, 16)));
+}
+
+export const utf8 = (text) => enc.encode(text);
+export const fromUtf8 = (bytes) => dec.decode(bytes);
+export const sha256Bytes = (bytes) => sha256(bytes);
+export const sha256Hex = (text) => hex(sha256(utf8(text)));
+export const blake2b256 = (bytes) => blake2b(bytes, { dkLen: 32 });
+
+export function bytesToBase64(bytes) {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+export function base64ToBytes(text) {
+  if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(text, "base64"));
+  const binary = atob(text);
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+export const base64Utf8 = (text) => bytesToBase64(utf8(text));
+export const utf8FromBase64 = (text) => fromUtf8(base64ToBytes(text));
+
+export function generateKey() {
+  return hex(secp256k1.utils.randomSecretKey());
+}
+
+export function publicKeyOf(secretHex) {
+  return hex(secp256k1.getPublicKey(unhex(secretHex), false));
+}
+
+export function publicKeyBytes(publicKeyHex) {
+  const bytes = unhex(publicKeyHex);
+  if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("expected an uncompressed 65-byte public key");
+  return bytes;
+}
+
+function base58(bytes) {
+  let n = 0n;
+  for (const b of bytes) n = (n << 8n) | BigInt(b);
+  let out = "";
+  while (n > 0n) {
+    out = BASE58[Number(n % 58n)] + out;
+    n /= 58n;
+  }
+  for (const b of bytes) {
+    if (b !== 0) break;
+    out = BASE58[0] + out;
+  }
+  return out;
+}
+
+function zbase32(data, bitLength) {
+  let out = "";
+  for (let p = 0; p < bitLength; p += 5) {
+    let v = 0;
+    for (let k = 0; k < 5; k++) {
+      const i = p + k;
+      v <<= 1;
+      if (i < bitLength) v |= (data[i >> 3] >> (7 - (i % 8))) & 1;
+    }
+    out += ZBASE32[v];
+  }
+  return out;
+}
+
+/** The REV address that controls this public key. */
+export function revAddressOfPublicKey(publicKeyHex) {
+  const pub = publicKeyBytes(publicKeyHex);
+  const eth = hex(keccak_256(pub.slice(1))).slice(-40);
+  const payload = new Uint8Array([0, 0, 0, 0, ...keccak_256(unhex(eth))]);
+  const checksum = blake2b(payload, { dkLen: 32 }).slice(0, 4);
+  return base58(new Uint8Array([...payload, ...checksum]));
+}
+
+export const revAddressOf = (secretHex) => revAddressOfPublicKey(publicKeyOf(secretHex));
+
+/** The signed-registry slot this key owns. */
+export function registryUriOfPublicKey(publicKeyHex) {
+  return "rho:id:" + zbase32(blake2b(publicKeyBytes(publicKeyHex), { dkLen: 32 }), 256);
+}
+
+export const registryUriOf = (secretHex) => registryUriOfPublicKey(publicKeyOf(secretHex));
+
+/** Sign the server's login challenge. Compact 64-byte signature, hex encoded. */
+export function signChallenge(secretHex, challenge) {
+  const digest = sha256(utf8(challenge));
+  const signature = secp256k1.sign(digest, unhex(secretHex), {
+    prehash: false,
+    format: "compact",
+  });
+  return hex(signature);
+}
+
+export function verifyChallenge(publicKeyHex, challenge, signatureHex) {
+  const digest = sha256(utf8(challenge));
+  const signature = unhex(signatureHex);
+  if (signature.length !== 64) return false;
+  return secp256k1.verify(signature, digest, publicKeyBytes(publicKeyHex), {
+    prehash: false,
+    format: "compact",
+  });
+}
+
+function varint(value) {
+  let v = BigInt(value);
+  const out = [];
+  do {
+    let byte = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v > 0n) byte |= 0x80;
+    out.push(byte);
+  } while (v > 0n);
+  return out;
+}
+
+function fieldVarint(field, value) {
+  if (Number(value) === 0) return [];
+  return [...varint((field << 3) | 0), ...varint(value)];
+}
+
+function fieldString(field, value) {
+  if (!value) return [];
+  const bytes = utf8(value);
+  return [...varint((field << 3) | 2), ...varint(bytes.length), ...bytes];
+}
+
+/** DeployDataProto: term=2, timestamp=3, phloPrice=7, phloLimit=8, validAfterBlockNumber=10, shardId=11. */
+export function encodeDeployData(data) {
+  return new Uint8Array([
+    ...fieldString(2, data.term),
+    ...fieldVarint(3, data.timestamp),
+    ...fieldVarint(7, data.phloPrice),
+    ...fieldVarint(8, data.phloLimit),
+    ...fieldVarint(10, data.validAfterBlockNumber),
+    ...fieldString(11, data.shardId),
+  ]);
+}
+
+/** Sign a deploy exactly the way rnode verifies it: DER secp256k1 over blake2b256. */
+export function signDeployData(data, secretHex) {
+  const digest = blake2b256(encodeDeployData(data));
+  const signature = secp256k1.sign(digest, unhex(secretHex), {
+    prehash: false,
+    format: "der",
+  });
+  return { deployer: publicKeyOf(secretHex), signature: hex(signature) };
+}
+
+export function verifyDeploy(publicKeyHex, data, signatureHex) {
+  const digest = blake2b256(encodeDeployData(data));
+  const signature = unhex(signatureHex);
+  return secp256k1.verify(signature, digest, publicKeyBytes(publicKeyHex), {
+    prehash: false,
+    format: "der",
+  });
+}
+
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export const contentHash = (text) => `sha256:${sha256Hex(text)}`;
+
+/** A Rholang deploy that writes a vault snapshot to the signer's registry slot. */
+export function vaultDeployTerm(nonce, valueBase64) {
+  return `new insertSigned(\`rho:registry:insertSigned:secp256k1\`), deployerId(\`rho:rchain:deployerId\`), ack in {
+  insertSigned!((${Number(nonce)}, "${valueBase64}"), *deployerId, *ack) |
+  for (@uri <- ack) { Nil }
+}`;
+}
+
+/** The balance read term, wrapped so explore-deploy returns its value. */
+export function balanceTerm(address) {
+  return `new return, stdout(\`rho:io:stdout\`), zfa(\`rho:qucalc:zfa\`), grant(\`rho:qucalc:grant\`), verify(\`rho:qucalc:verify\`), fuse(\`rho:qucalc:fuse\`) in {
+  new vault(\`rho:rchain:revVault\`), ret in {
+    vault!("getBalance", "${address}", *ret) |
+    for (@balance <- ret) { return!(balance) }
+  }
+}`;
+}
+
+/** The registry read term; rholo returns the stored `(nonce, value)` directly. */
+export function registryReadTerm(uri) {
+  return `new lookup(\`rho:registry:lookup\`), stored, return in {
+  lookup!(\`${uri}\`, *stored) |
+  for (@n, @v <- stored) { return!((n, v)) }
+}`;
+}
