@@ -170,6 +170,26 @@ function base58(bytes) {
   return out;
 }
 
+function unbase58(text) {
+  let n = 0n;
+  for (const ch of String(text)) {
+    const value = BASE58.indexOf(ch);
+    if (value < 0) throw new Error("not base58");
+    n = n * 58n + BigInt(value);
+  }
+  const bytes = [];
+  while (n > 0n) {
+    bytes.unshift(Number(n % 256n));
+    n /= 256n;
+  }
+  let zeros = 0;
+  for (const ch of String(text)) {
+    if (ch !== BASE58[0]) break;
+    zeros++;
+  }
+  return new Uint8Array([...new Array(zeros).fill(0), ...bytes]);
+}
+
 function zbase32(data, bitLength) {
   let out = "";
   for (let p = 0; p < bitLength; p += 5) {
@@ -194,6 +214,21 @@ export function revAddressOfPublicKey(publicKeyHex) {
 }
 
 export const revAddressOf = (secretHex) => revAddressOfPublicKey(publicKeyOf(secretHex));
+
+/** Validate a REV address: base58, 24-byte payload, 4-byte blake2b checksum. */
+export function isRevAddress(address) {
+  const text = String(address ?? "");
+  if (!/^1111[1-9A-HJ-NP-Za-km-z]{20,80}$/.test(text)) return false;
+  try {
+    const bytes = unbase58(text);
+    if (bytes.length !== 40) return false;
+    const payload = bytes.slice(0, 36);
+    const checksum = bytes.slice(36);
+    return hex(blake2b(payload, { dkLen: 32 }).slice(0, 4)) === hex(checksum);
+  } catch {
+    return false;
+  }
+}
 
 /** The signed-registry slot this key owns. */
 export function registryUriOfPublicKey(publicKeyHex) {

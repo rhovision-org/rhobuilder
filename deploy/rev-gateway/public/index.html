@@ -53,8 +53,9 @@
           <button class="button small" id="generate" type="button">Generate test key</button>
         </div>
         <p class="hint">The key stays in this browser tab. It is never sent to the gateway.
-          Fund this REV address on the selected rholo instance before signing in.
-          Generate a key only for testing; import a funded key to use REV you already hold.</p>
+          On testnet or playground, use <strong>Get test REV</strong> to fund this address
+          and continue automatically. Generate a key only for testing; import a funded key
+          to use REV you already hold.</p>
         <textarea id="secret" spellcheck="false" autocomplete="off"
           placeholder="64-hex secp256k1 secret, or press Generate"></textarea>
         <div class="actions">
@@ -62,6 +63,10 @@
           <button class="button ghost" id="clear-key" type="button">Clear</button>
         </div>
         <p class="mono" id="key-address">No key loaded.</p>
+        <div class="actions">
+          <button class="button" id="faucet" type="button" hidden>Get test REV</button>
+          <span class="hint" id="faucet-note" hidden></span>
+        </div>
       </div>
 
       <label class="field">

@@ -4,13 +4,21 @@
     "url": "https://testnet.rhobot.net",
     "shard": "/testnet",
     "writable": true,
-    "exploreUrl": "http://167.99.43.214:40403"
+    "exploreUrl": "http://167.99.43.214:40403",
+    "faucet": {
+      "url": "https://testnet.rhobot.net/api/v1/faucet",
+      "amount": 30000000
+    }
   },
   "playground": {
     "label": "rholo playground",
     "url": "https://playground.rhobot.net",
     "shard": "/playground",
-    "writable": true
+    "writable": true,
+    "faucet": {
+      "url": "https://playground.rhobot.net/api/v1/faucet",
+      "amount": 30000000
+    }
   },
   "history": {
     "label": "rholo history",
