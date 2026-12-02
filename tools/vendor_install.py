@@ -378,7 +378,7 @@ def check_app(app: str) -> list[str]:
     errors: list[str] = []
     origin_path = base / "ORIGIN.json"
     if not origin_path.is_file():
-        return [f"{app}: missing ORIGIN.json"]
+        return [f"{app}: missing ORIGIN.json; run `python3 tools/vendor_install.py --write`"]
     origin = json.loads(origin_path.read_text(encoding="utf-8"))
     for step in plan["steps"]:
         term = step["term"]
@@ -417,15 +417,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true", help="write plans and terms")
     parser.add_argument("--check", action="store_true", help="verify committed terms")
     parser.add_argument("--app", choices=sorted(PLANS))
+    parser.add_argument("--strict", action="store_true", help="fail when a sibling checkout is absent")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if not args.write and not args.check:
         parser.error("pass --write or --check")
     apps = [args.app] if args.app else sorted(PLANS)
-    report: dict[str, Any] = {"schema": "rhobuilder.vendor-install/v1", "ok": True, "apps": {}}
+    report: dict[str, Any] = {
+        "schema": "rhobuilder.vendor-install/v1",
+        "ok": True,
+        "apps": {},
+        "warnings": [],
+    }
     if args.write:
         for app in apps:
-            terms = write_app(app, PLANS[app], quiet=args.json)
+            try:
+                terms = write_app(app, PLANS[app], quiet=args.json)
+            except SystemExit as error:
+                report["ok"] = False
+                report["apps"][app] = {"ok": False, "error": str(error)}
+                continue
             report["apps"][app] = {"written": len(terms), "commit": PLANS[app]["commit"]}
         INSTALL_ROOT.mkdir(parents=True, exist_ok=True)
         index = {
@@ -438,10 +449,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         errors = []
         for app in apps:
-            errs = check_app(app)
+            try:
+                errs = check_app(app)
+            except SystemExit as error:
+                errs = [str(error)]
+            sibling = (SIBLING_ROOT / PLANS[app]["dir"]).is_dir()
             report["apps"].setdefault(app, {})["ok"] = not errs
             report["apps"][app]["errors"] = errs
+            report["apps"][app]["siblingChecked"] = sibling
             errors.extend(errs)
+            if not sibling and not errs:
+                warning = (
+                    f"{app}: sibling checkout absent; pinned-blob drift was not measured"
+                )
+                report["warnings"].append(warning)
+                if args.strict:
+                    errors.append(warning)
         report["ok"] = not errors
     if args.json:
         print(json.dumps(report, indent=2))
@@ -449,6 +472,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"vendor-install: {'ok' if report['ok'] else 'failed'} ({len(apps)} app(s))")
         for app, entry in report["apps"].items():
             print(f"  {app}: {entry}")
+        for warning in report["warnings"]:
+            print(f"  warn: {warning}")
+        if not report["ok"]:
+            print("  next: fix the recorded plan/terms or run `python3 tools/vendor_install.py --write`")
     return 0 if report["ok"] else 1
 
 

@@ -209,6 +209,11 @@ def main() -> int:
     parser.add_argument("--book", action="store_true", help="also require docs/book output")
     args = parser.parse_args()
     report = check(book=args.book)
+    if not report.get("ok"):
+        report["hint"] = (
+            "Add a missing page to docs/src/SUMMARY.md, fix the path or anchor, "
+            "or run `make docs` to rebuild the book."
+        )
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -228,6 +233,8 @@ def main() -> int:
             print(f"  book: {report.get('book')}")
         if "error" in report:
             print(f"  error: {report['error']}")
+        if not report.get("ok"):
+            print(f"  next: {report['hint']}")
     return 0 if report.get("ok") else 1
 
 

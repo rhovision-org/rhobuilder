@@ -340,6 +340,14 @@ class ProviderTests(unittest.TestCase):
         custom = next(row for row in rows if row["slug"] == "custom")
         self.assertEqual(custom["billingURL"], "")
 
+    def test_provider_rows_carry_api_and_model_declarations(self) -> None:
+        rows = launch_dsh._provider_rows(self.config)
+        openai = next(row for row in rows if row["slug"] == "openai")
+        self.assertEqual(openai["api"], "openai-completions")
+        self.assertIn("gpt-5.5", openai["models"])
+        deepseek = next(row for row in rows if row["slug"] == "deepseek")
+        self.assertIn("deepseek-flash", deepseek["models"])
+
 
 class WalletTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -863,6 +871,19 @@ class ResolveTests(unittest.TestCase):
         script = fake_script(self.directory, "rhobuilder", "echo nope")
         check = launch_dsh._probe_cli(args_for(rhobuilder=str(script)))
         self.assertEqual(check.status, "fail")
+
+    def test_an_invalid_explicit_path_is_refused(self) -> None:
+        missing = self.directory / "not-a-runtime"
+        error = launch_dsh.explicit_path_error(args_for(rhobuilder=str(missing)))
+        assert error is not None
+        self.assertIn("not an executable file", error)
+        self.assertIsNone(
+            launch_dsh.explicit_path_error(args_for(rhobuilder=None, node=None, dsh=None))
+        )
+
+    def test_plugin_launch_probe_checks_syntax_only(self) -> None:
+        check = launch_dsh._probe_plugin(args_for(), full=False)
+        self.assertEqual(check.status, "ok")
 
 
 class HostedTests(unittest.TestCase):

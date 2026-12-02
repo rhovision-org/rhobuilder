@@ -56,31 +56,31 @@ def manifest() -> dict:
     }
 
 
-def write() -> int:
-    TARGET.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        shutil.copy2(SOURCE / name, TARGET / name)
-    data = manifest()
-    text = json.dumps(data, indent=2) + "\n"
-    (SOURCE / "GATES.json").write_text(text, encoding="utf-8")
-    (TARGET / "GATES.json").write_text(text, encoding="utf-8")
-    print(f"gate-sync: wrote {len(FILES)} file(s)")
-    return 0
+def write() -> tuple[int, list[str]]:
+    try:
+        TARGET.mkdir(parents=True, exist_ok=True)
+        for name in FILES:
+            shutil.copy2(SOURCE / name, TARGET / name)
+        data = manifest()
+        text = json.dumps(data, indent=2) + "\n"
+        (SOURCE / "GATES.json").write_text(text, encoding="utf-8")
+        (TARGET / "GATES.json").write_text(text, encoding="utf-8")
+    except OSError as exc:
+        return 1, [f"write failed: {exc}"]
+    return 0, []
 
 
-def check() -> int:
+def check() -> tuple[int, list[str]]:
     errors: list[str] = []
     source_manifest = SOURCE / "GATES.json"
     target_manifest = TARGET / "GATES.json"
     if not source_manifest.is_file() or not target_manifest.is_file():
-        print("gate-sync: missing GATES.json")
-        return 1
+        return 1, ["missing GATES.json"]
     try:
         source = json.loads(source_manifest.read_text(encoding="utf-8"))
         target = json.loads(target_manifest.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        print(f"gate-sync: invalid GATES.json: {exc}")
-        return 1
+        return 1, [f"invalid GATES.json: {exc}"]
     if source.get("schema") != SCHEMA:
         errors.append("gates/GATES.json has the wrong schema")
     if source.get("files") != target.get("files"):
@@ -100,13 +100,7 @@ def check() -> int:
                 errors.append(
                     f"{name}: {base.relative_to(ROOT)} hash {actual[:12]} != {expected[:12]}"
                 )
-    if errors:
-        print("gate-sync: failed")
-        for error in errors:
-            print(f"  fail: {error}")
-        return 1
-    print(f"gate-sync: ok ({len(FILES)} file(s))")
-    return 0
+    return (1 if errors else 0), errors
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,9 +111,33 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.write and not args.check:
         parser.error("pass --write or --check")
-    code = write() if args.write else check()
+    if args.write and args.check:
+        parser.error("pass exactly one of --write or --check")
+    action = "write" if args.write else "check"
+    code, errors = write() if args.write else check()
+    hint = None if code == 0 else f"run `python3 tools/gate_sync.py --write` to regenerate both trees"
     if args.json:
-        print(json.dumps({"ok": code == 0, "files": FILES}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "schema": "rhobuilder.gate-sync/v1",
+                    "ok": code == 0,
+                    "action": action,
+                    "files": FILES,
+                    "errors": errors,
+                    "hint": hint,
+                },
+                indent=2,
+            )
+        )
+    elif code == 0:
+        print(f"gate-sync: {action} ok ({len(FILES)} file(s))")
+    else:
+        print("gate-sync: failed")
+        for error in errors:
+            print(f"  fail: {error}")
+        if hint:
+            print(f"  next: {hint}")
     return code
 
 

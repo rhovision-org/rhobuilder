@@ -146,6 +146,18 @@ def genesis_status(
     }
 
 
+def docker_daemon_down(info: dict[str, Any]) -> bool:
+    error = str(info.get("error") or "").lower()
+    return any(
+        fragment in error
+        for fragment in (
+            "cannot connect to the docker daemon",
+            "is the docker daemon running",
+            "permission denied while trying to connect to the docker daemon",
+        )
+    )
+
+
 def status(
     container: str = DEFAULT_CONTAINER,
     node: str = DEFAULT_NODE,
@@ -155,6 +167,7 @@ def status(
 ) -> dict[str, Any]:
     node_status = probe(node)
     container_info = container_status(container, docker=docker, run=run)
+    daemon_down = bool(container_info.get("docker")) and docker_daemon_down(container_info)
     healthy = bool(node_status.get("healthy"))
     genesis = (
         genesis_status(container, docker=docker, run=run)
@@ -162,9 +175,12 @@ def status(
         else {"destination": "/genesis", "exists": False, "empty": True, "readonly": True}
     )
     needs_bootstrap = bool(
-        not container_info.get("exists")
-        or genesis.get("empty")
-        or not genesis.get("exists")
+        not daemon_down
+        and (
+            not container_info.get("exists")
+            or genesis.get("empty")
+            or not genesis.get("exists")
+        )
     )
     prefix = container.removesuffix("-bootstrap") or "devnet"
     up_command = (
@@ -174,6 +190,11 @@ def status(
     )
     if not container_info.get("docker"):
         next_command = "install Docker, or set RHOBUILDER_NODE to a remote devnet"
+    elif daemon_down:
+        next_command = (
+            "start the Docker daemon (for example: sudo systemctl start docker) and retry; "
+            "do not recreate the devnet"
+        )
     elif needs_bootstrap:
         next_command = up_command
     elif not container_info.get("running"):
@@ -187,6 +208,7 @@ def status(
         "schema": "rhobuilder.devnet-status/v1",
         "ok": healthy,
         "container": container_info,
+        "daemonDown": daemon_down,
         "genesis": genesis,
         "node": node_status,
         "healthy": healthy,
@@ -209,12 +231,19 @@ def wait_for_health(
     timeout: float,
     interval: float = 1.0,
     probe: Callable[[str], dict[str, Any]] = probe_node,
+    progress: Callable[[str, int, float, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     deadline = time.monotonic() + max(1.0, timeout)
     last = probe(node)
+    attempt = 0
+    if progress is not None:
+        progress(node, attempt, max(0.0, deadline - time.monotonic()), last)
     while not last.get("healthy") and time.monotonic() < deadline:
         time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
         last = probe(node)
+        attempt += 1
+        if progress is not None:
+            progress(node, attempt, max(0.0, deadline - time.monotonic()), last)
     return last
 
 
@@ -286,11 +315,23 @@ def start(
                 "status": current,
             }
     node_status = wait_for_health(node, timeout, probe=probe)
+    healthy = bool(node_status.get("healthy"))
     return {
         "schema": "rhobuilder.devnet-start/v1",
-        "ok": bool(node_status.get("healthy")),
-        "state": "started" if node_status.get("healthy") else "unhealthy",
+        "ok": healthy,
+        "state": "started" if healthy else "unhealthy",
         "node": node_status,
+        **(
+            {}
+            if healthy
+            else {
+                "hint": (
+                    f"the container started but {node} is not healthy; wait for it or inspect "
+                    "the container logs before recreating anything"
+                ),
+                "nextCommand": f"python3 tools/devnet.py --node {node} wait",
+            }
+        ),
     }
 
 
@@ -604,7 +645,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.action == "status":
         value = status(args.container, args.node, docker=args.docker)
-        code = 0 if value.get("healthy") else 2
+        code = 0 if value.get("healthy") else 4
     elif args.action == "start":
         value = start(
             args.container,
@@ -615,7 +656,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         code = 0 if value.get("ok") else 2
     elif args.action == "wait":
-        value = wait_for_health(args.node, args.timeout)
+        progress = None
+        if not args.json:
+            def progress(node, attempt, remaining, value):
+                if attempt == 0 or attempt % 5 == 0:
+                    state = "healthy" if value.get("healthy") else "not healthy"
+                    print(
+                        f"devnet wait: {node} {state} (attempt {attempt}, {remaining:.0f}s left)",
+                        flush=True,
+                    )
+
+        value = wait_for_health(args.node, args.timeout, progress=progress)
         code = 0 if value.get("healthy") else 4
     elif args.action == "up":
         value = up(
@@ -645,7 +696,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(value, indent=2))
     else:
-        print(f"devnet {args.action}: {'ok' if code == 0 else 'setup required'}")
+        if code != 0:
+            error = value.get("error")
+            if isinstance(error, str) and "consent" in error.lower():
+                headline = f"devnet {args.action}: consent required"
+            else:
+                headline = f"devnet {args.action}: setup required"
+        elif value.get("dryRun") is True or value.get("execute") is False:
+            headline = f"devnet {args.action}: dry run; nothing executed"
+        else:
+            headline = f"devnet {args.action}: ok"
+        print(headline)
         print(json.dumps(value, indent=2))
     return code
 

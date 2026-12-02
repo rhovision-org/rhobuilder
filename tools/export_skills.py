@@ -266,13 +266,14 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.catalog_json:
-        entries, curated = load_catalog(ROOT / "skills.toml")
+        catalog = args.root / "skills.toml"
+        entries, curated = load_catalog(catalog)
         print(
             json.dumps(
                 {
                     "schema": "rhobuilder.skills-catalog/v1",
                     "skills": entries,
-                    "packs": load_packs(ROOT / "skills.toml"),
+                    "packs": load_packs(catalog),
                     "curated": curated,
                 },
                 indent=2,
@@ -307,6 +308,11 @@ def main() -> int:
     )
     if args.check:
         report = check_expected(files, roots)
+        if not report["ok"]:
+            report["hint"] = (
+                "Re-run `python3 tools/export_skills.py` (without --check) to write "
+                "the expected files; add --prune to remove orphans."
+            )
         if args.json:
             print(json.dumps(report, indent=2))
         else:
@@ -314,6 +320,8 @@ def main() -> int:
             for key in ("missing", "stale", "orphans"):
                 for path in report[key]:
                     print(f"  {key}: {path}")
+            if not report["ok"]:
+                print(f"  next: {report['hint']}")
         return 0 if report["ok"] else 1
 
     written = write_expected(files)

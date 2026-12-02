@@ -143,6 +143,50 @@ def resolve_node(args: argparse.Namespace) -> Path | None:
     return which("node")
 
 
+def explicit_path_error(args: argparse.Namespace) -> str | None:
+    """Refuse an explicitly named runtime instead of silently substituting a fallback."""
+    for flag, value in (
+        ("--rhobuilder", getattr(args, "rhobuilder", None)),
+        ("--node", getattr(args, "node", None)),
+        ("--dsh", getattr(args, "dsh", None)),
+    ):
+        if not value:
+            continue
+        parts = str(value).split()
+        if flag == "--dsh" and len(parts) > 1 and which(parts[0]):
+            continue
+        candidate = Path(parts[0]).expanduser()
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            return (
+                f"{flag} {value!r} is not an executable file; refusing to substitute "
+                "a different runtime. Fix the path or omit the flag."
+            )
+    return None
+
+
+def _probe_mcp_binary(args: argparse.Namespace, config: dict[str, Any]) -> Check | None:
+    """Lightweight launch check: the server and the --binary it will call exist."""
+    try:
+        row = _mcp_row(args, config)
+    except FileNotFoundError as exc:
+        return Check("mcp", "fail", str(exc))
+    if row is None:
+        return None
+    argv = row["config"]["args"]
+    server = Path(argv[0]) if argv else None
+    if server is None or not server.is_file():
+        return Check("mcp", "fail", f"MCP server {server} is missing")
+    binary = argv[2] if len(argv) > 2 else ""
+    if binary and not (Path(binary).is_file() and os.access(binary, os.X_OK)):
+        if which(binary) is None:
+            return Check(
+                "mcp",
+                "fail",
+                f"rhobuilder binary {binary!r} is not runnable; every MCP tool call would fail",
+            )
+    return Check("mcp", "ok", "server and rhobuilder binary are present")
+
+
 def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("DSH_PERMISSION_MODE", args.permission_mode)
@@ -1691,7 +1735,7 @@ def _probe_cli(args: argparse.Namespace) -> Check:
     )
 
 
-def _probe_plugin(args: argparse.Namespace) -> Check:
+def _probe_plugin(args: argparse.Namespace, full: bool = True) -> Check:
     plugin = ROOT / "agents" / "deepseek" / "plugin"
     index = plugin / "index.js"
     bridge = plugin / "bridge.js"
@@ -1700,19 +1744,21 @@ def _probe_plugin(args: argparse.Namespace) -> Check:
     node = resolve_node(args)
     if node is None:
         return Check("plugin", "fail", "node not found; plugin cannot be checked")
+    tests: list[Path] = []
     try:
         for source in (index, bridge):
             proc = _run([str(node), "--check", str(source)], timeout=args.timeout)
             if proc.returncode != 0:
                 return Check("plugin", "fail", proc.stderr.strip()[-300:])
-        tests = sorted((plugin / "test").glob("*.test.mjs"))
-        if tests:
-            proc = _run(
-                [str(node), "--test", *(str(path) for path in tests)],
-                timeout=max(args.timeout, 90),
-            )
-            if proc.returncode != 0:
-                return Check("plugin", "fail", proc.stderr.strip()[-300:])
+        if full:
+            tests = sorted((plugin / "test").glob("*.test.mjs"))
+            if tests:
+                proc = _run(
+                    [str(node), "--test", *(str(path) for path in tests)],
+                    timeout=max(args.timeout, 90),
+                )
+                if proc.returncode != 0:
+                    return Check("plugin", "fail", proc.stderr.strip()[-300:])
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check("plugin", "fail", str(exc))
     suffix = f", {len(tests)} node tests" if tests else ""
@@ -1956,7 +2002,12 @@ def _probe_registry(args: argparse.Namespace) -> Check:
     except json.JSONDecodeError as exc:
         return Check("registry", "fail", f"invalid JSON: {exc}")
     primitives = document.get("primitives", [])
-    return Check("registry", "ok", f"{len(primitives)} primitive(s)")
+    return Check(
+        "registry",
+        "ok",
+        f"{len(primitives)} primitive declaration(s) present",
+        "This is a presence check only; run `make registry-check` for pins, identity and graph validation",
+    )
 
 
 def _probe_mcp(args: argparse.Namespace, config: dict[str, Any]) -> Check | None:
@@ -2290,6 +2341,10 @@ def _ensure_docs(args: argparse.Namespace) -> None:
 
 
 def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
+    path_error = explicit_path_error(args)
+    if path_error:
+        print(f"launch_dsh: {path_error}", file=sys.stderr)
+        return 1
     dsh = resolve_dsh(args, config)
     if dsh is None:
         print("launch_dsh: dsh not found and npx is unavailable", file=sys.stderr)
@@ -2297,6 +2352,14 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     rhobuilder = resolve_rhobuilder(args)
     if rhobuilder is None:
         print("launch_dsh: no rhobuilder CLI and no cargo", file=sys.stderr)
+        return 1
+    plugin_check = _probe_plugin(args, full=False)
+    if plugin_check.status == "fail":
+        print(f"launch_dsh: plugin: {plugin_check.detail}", file=sys.stderr)
+        return 1
+    mcp_check = _probe_mcp_binary(args, config)
+    if mcp_check is not None and mcp_check.status == "fail":
+        print(f"launch_dsh: mcp: {mcp_check.detail}", file=sys.stderr)
         return 1
     node_check = _probe_node(args, config)
     if node_check.status == "fail":
@@ -2332,8 +2395,15 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
 
     try:
         overlay = build_overlay(args, config, rhobuilder)
-    except (FileNotFoundError, KeyError) as exc:
+    except FileNotFoundError as exc:
         print(f"launch_dsh: {exc}", file=sys.stderr)
+        return 1
+    except KeyError as exc:
+        print(
+            f"launch_dsh: {CONFIG_PATH} is missing the {exc} table; add it or restore "
+            "the shipped harness.toml",
+            file=sys.stderr,
+        )
         return 1
 
     written = export_skills_for_launch(args, config)
@@ -2692,6 +2762,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return 0
     if args.print_config or args.dry_run:
+        path_error = explicit_path_error(args)
+        if path_error:
+            print(f"launch_dsh: {path_error}", file=sys.stderr)
+            return 1
         rhobuilder = resolve_rhobuilder(args)
         if rhobuilder is None:
             print("launch_dsh: no rhobuilder CLI and no cargo", file=sys.stderr)
@@ -2707,6 +2781,11 @@ def main(argv: list[str] | None = None) -> int:
             patch = patch_dir(args) / f"rhobuilder-{args.mode}.yml"
             if dsh is not None:
                 print(f"# argv: {_launch_argv(args, dsh, patch, ' '.join(args.task) if args.task else None)}", file=sys.stderr)
+            else:
+                print(
+                    "# argv: unavailable — dsh/npx was not resolved; install dsh or pass --dsh",
+                    file=sys.stderr,
+                )
             print(f"# env: DSH_PERMISSION_MODE={args.permission_mode} DSH_HOME={home_path(args)}", file=sys.stderr)
         return 0
     return _launch(args, config)

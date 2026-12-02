@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import stat
@@ -249,6 +251,53 @@ class DevnetTests(unittest.TestCase):
         self.assertEqual(scripts, ["down", "up"])
         self.assertFalse(any("-v" in args for args in calls))
         self.assertFalse(any("--fresh" in args for args in calls))
+
+
+    def test_a_stopped_docker_daemon_is_not_a_missing_container(self) -> None:
+        def run(args, **kwargs):
+            return completed(
+                args,
+                1,
+                stderr=(
+                    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
+                    "Is the docker daemon running?"
+                ),
+            )
+
+        with mock.patch("shutil.which", return_value="/usr/bin/docker"):
+            value = devnet.status(
+                run=run,
+                probe=lambda node: {"healthy": False, "reachable": False},
+            )
+        self.assertTrue(value["daemonDown"])
+        self.assertFalse(value["needsBootstrap"])
+        self.assertIn("start the Docker daemon", value["nextCommand"])
+
+    def test_dry_run_headline_says_nothing_executed(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(
+            devnet, "up", return_value={"ok": True, "dryRun": True, "state": "planned"}
+        ):
+            with contextlib.redirect_stdout(output):
+                code = devnet.main(["up"])
+        self.assertEqual(code, 0)
+        self.assertIn("dry run; nothing executed", output.getvalue())
+
+    def test_wait_reports_progress(self) -> None:
+        attempts = []
+
+        def progress(node, attempt, remaining, value):
+            attempts.append((attempt, remaining))
+
+        devnet.wait_for_health(
+            "http://localhost:40403",
+            0.02,
+            interval=0.005,
+            probe=lambda node: {"healthy": False},
+            progress=progress,
+        )
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertEqual(attempts[0][0], 0)
 
 
 if __name__ == "__main__":

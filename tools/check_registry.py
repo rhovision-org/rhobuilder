@@ -156,6 +156,11 @@ def main() -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     report = check()
+    if not report["ok"]:
+        report["hint"] = (
+            "Fix the committed registry catalog (pins, identity, graph); "
+            "`make registry-drift` compares sibling checkouts."
+        )
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -167,6 +172,8 @@ def main() -> int:
             print(f"  error: {item}")
         for item in report.get("warnings", []):
             print(f"  warn: {item}")
+        if not report["ok"]:
+            print(f"  next: {report['hint']}")
     return 0 if report["ok"] else 1
 
 
