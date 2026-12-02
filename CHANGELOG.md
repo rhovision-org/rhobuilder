@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fix the launch dead end behind issue #18 and audit every user-facing surface for the
+  same class. A configured-but-locked wallet no longer opens the provider modal or blocks
+  the composer; provider saves show a success/next-step notice; Retry/Skip and the wallet
+  step are explicit; Copy reports success/failure; the launch probe is bounded. Provider
+  settings now write the pi-ai `api`/`models` and the DeepSeek key ref. The CLI refuses a
+  plan with missing dependencies, fails `registry drift`/`baseline preflight` honestly,
+  and prints hints in human mode; the tools stop printing human text into `--json`, stop
+  reporting dry runs as "ok", and distinguish a stopped Docker daemon from a missing
+  container; the plugin/MCP bridge preserves structured refusals and registry shapes.
+  See [User-facing dead-end audit](docs/src/review/dead-end-audit.md).
 - Make the design interview conversational: start from the author's idea in plain language,
   ask one or two questions at a time, read the design back before writing, and present reuse
   as good news rather than a blocker. The studio starter is now idea-neutral and no longer

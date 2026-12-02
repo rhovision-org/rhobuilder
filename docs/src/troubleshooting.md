@@ -25,6 +25,7 @@ check did not execute.
 | `warn` for `mdbook` | Docs cannot build. | Install mdBook; it is not needed for the studio or CLI. |
 | `npx` warning | DSH will be fetched on first launch. | Needs network; install DSH locally to avoid the fetch. |
 | Node/DSH engine mismatch | DSH 0.2.2-rc.5 declares Node `>=24.9.0`; DSH 0.2.3-alpha.2 declares `^24.22.3` or `>=26.13.1`. Older guides said Node 22 for 0.2.2-rc.5, which is wrong. | Install Node 24.9+ (for 0.2.2-rc.5) or the 0.2.3 range. The launcher and `--check` report the engine floor; older Node may start DSH but is unsupported. |
+| Deploy wallet shows **Locked** after a restart | The password is held only in the studio host process memory. A configured wallet is not a setup failure. | Chat still works. Use **Unlock wallet** in Readiness or **Studio → Deploy wallet** when you need to plan or sign a deploy. |
 
 ## Devnet
 
@@ -34,6 +35,9 @@ check did not execute.
 | `degraded: critical` | Resource latch/throttle. | `devnet.py wait`; the tool never restarts automatically. Recover the container deliberately. |
 | Container missing or `up` needed | It was never created, or its `/genesis` bind mount is empty (for example a deleted `/tmp` source). | `python3 tools/devnet.py up --execute --consent local-devnet` recreates it from an RNodeRust checkout, keeps volumes, and never deploys or signs. |
 | `onboard --execute` refuses | Container missing or node not healthy. | Fix the node; onboarding is devnet-only and stops on the first failure. |
+| `devnet up`/`onboard` say **dry run; nothing executed** | `--execute` is absent; the command only planned. | Re-run with `--execute --consent local-devnet`. |
+| `devnet status` says the daemon is down | Docker is installed but its daemon is stopped. | Start the daemon (`sudo systemctl start docker`) and retry; do not recreate the devnet. |
+| `devnet status` exits 4 | The node is unavailable or unhealthy. | `devnet wait`, or start the container/daemon; exit 4 is node-unavailable, not a usage error. |
 | HTTP 429 from testnet | Public read budget. | Wait/retry; a 429 is `not_run`, never a pass. |
 
 ## Design, scaffold and tests
@@ -41,7 +45,9 @@ check did not execute.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `design check` refuses | Duplicate commodity, missing alternatives, bad acceptance, invalid override. | Read `reuse.conflicts`/`validation.checks`; reuse the primitive or record an approved override. |
-| Scaffold refused | The design gate did not pass. | Fix the design first; `--apply` never bypasses the gate. |
+| Scaffold refused | The design gate did not pass. | Read the printed design/reuse checks and conflicts; `--apply` never bypasses the gate. |
+| `deploy plan` exits 3 / `MissingDependency` | The app reuses shared primitives that are not registered for that network. | Install or verify the pinned roots, or fix the reuse entry; the plan is not executable until the dependency resolves. |
+| `registry drift` exits 3 with `0 checked` or `skipped` | Pins are TBD, or the sibling checkouts are absent, so nothing was verified. | Resolve the maintainer pins or run from a checkout that contains the pinned repositories. |
 | `project status` shows `Owed` | Mutating arms lack a Lean obligation. | Add the model/theorem or keep `owed` honestly. |
 | `project status` shows `Not run` | No recorded suite, no lake, or devnet off. | Run the relevant gate/suite; do not treat it as pass. |
 | Generated suite says `not_run` | Devnet unreachable or `RHOBUILDER_DEVNET` unset. | Start the devnet and export `RHOBUILDER_DEVNET=1`; check `run_suites.py` first. |
@@ -85,6 +91,8 @@ check did not execute.
 | HMR `EMFILE: too many open files` | Host inotify instance limit. | The web server can still serve; increase the host limit or disable/reduce watchers. |
 | Studio shows `Not checked` | The CLI/design gate could not run. | Check readiness and the CLI path; this is not a design refusal. |
 | Composer is blocked | No model route is configured or selected. | Connect a provider; the studio selects its default model automatically. |
+| **Connect** only flashes and the dialog stays | The old gate treated a configured-but-locked wallet as missing setup. It no longer does. | Update to the current build. If it persists, read the dialog's notice and **Retry**; `--check --json` names a missing key or an unreachable model catalog. |
+| **Copy** says **Copy failed** | The browser denied the Clipboard API (insecure context, cross-origin iframe, or no focus). | Select the visible text and copy it manually; the button never silently no-ops. |
 | `This turn failed / Request quota exhausted` | The provider account behind the API key has no quota or credit. This is not a rhobuilder limit. | Top up with the provider (the notice links billing/usage), or connect a different key in **Studio → Providers**. DSH account credits are a separate, disabled account route. |
 | **More**/`Feedback`/`Open configuration file` seem to belong to rhobuilder | They are stock DeepSeek Harness chrome. `Open configuration file` edits DSH's settings document, not the provider key. | Use **Studio → Providers** for the key; rhobuilder docs and issues are linked from **Settings → Rhobuilder settings**. |
 | Composer save 409 | `design.json` already exists. | Confirm overwrite explicitly. |

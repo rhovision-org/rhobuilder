@@ -87,13 +87,17 @@ not as the normal start path.
 
 On first start, if no route can serve a request, the setup dialog opens. Choose a provider;
 its endpoint is prefilled. Paste the key; it goes to the DSH credential store. A key
-already stored may be left blank. The composer stays blocked until a model is routable, and
+already stored may be left blank; the primary button then reads **Save … settings**. A
+successful save shows a notice, and if the wallet still needs a step the dialog says so
+instead of silently staying open. The composer stays blocked until a model is routable, and
 the studio selects the provider's declared default model.
 
 The same dialog is always available from **Studio → Providers**, the readiness card and
 **Settings → Rhobuilder settings**. This is the route to replace an expired key or switch
-providers after first run. The dialog shows
-**Key stored** or **No key**, never the key or a masked preview.
+providers after first run. The dialog shows **Key stored**, **No key** or **Key status
+unavailable**, never the key or a masked preview. **Skip for now** closes first-run setup;
+readiness keeps the honest warning. The audit that fixed the launch dead end is the
+[user-facing dead-end audit](review/dead-end-audit.md).
 
 `Request quota exhausted` is a provider-account limit, not a rhobuilder limit. The studio
 replaces DSH's generic `QUOTA` toast with a notice that links the provider's billing/usage
@@ -108,13 +112,15 @@ only: label, route, endpoint, model list, billing/docs URLs and the credential r
 
 ## Deploy wallet
 
-The first-run dialog also asks for a REV deploy wallet. Create one with a password, or
-import an RWallet/MetaMask v3 keystore or a private key. The wallet is stored encrypted at
-`<workspace>/.ops/wallet/wallet.json` (mode 0600); the password is held only in the studio
-host process for the session. The **Deploy wallet** card shows the public address and REV
-balance per network, offers the testnet faucet (one 0.3 REV drip) or the devnet validator,
-and runs a separate **Plan deploy** / **Execute deploy** pair. Locking the wallet clears the
-password. Mainnet is shown unavailable until a live profile exists. See
+When no deploy wallet exists, the first-run dialog also asks for one. Create it with a
+password, or import an RWallet/MetaMask v3 keystore or a private key. The wallet is stored
+encrypted at `<workspace>/.ops/wallet/wallet.json` (mode 0600); the password is held only in
+the studio host process for the session. After a restart the wallet is **Locked**; that is
+not a setup failure and does not block chat. Use **Unlock wallet** in Readiness or **Studio
+→ Deploy wallet** when a deploy is needed. The **Deploy wallet** card shows the public
+address and REV balance per network, offers the testnet faucet (one 0.3 REV drip) or the
+devnet validator, and runs a separate **Plan deploy** / **Execute deploy** pair. Locking the
+wallet clears the password. Mainnet is shown unavailable until a live profile exists. See
 [Wallet and deploys](wallet.md).
 
 ## What belongs to DSH

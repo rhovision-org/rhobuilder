@@ -42,7 +42,7 @@ from stdin, never argv. `status` is public.
 | `create` | `--out`, `--password-stdin`, `--force` | Generate the full ops key set and encrypt it locally. |
 | `import` | `--out`, `--stdin`, `--force` | Import an RWallet/MetaMask v3 keystore or a private key (stdin JSON). |
 | `status` | `--out` | Public address; no password. |
-| `unlock` | `--out`, `--password-stdin` | Verify the password (no signing). |
+| `unlock` | `--out`, `--password-stdin` | Verify the password for this process (no signing, no persisted unlock). |
 | `balance` | `--network`, `--out`, `--password-stdin` | Native REV balance; read-only. |
 | `fund` | `--network`, `--out`, `--password-stdin`, `--plan`/`--execute`, `--allow-live`, `--confirm` | Testnet faucet or devnet validator. |
 
@@ -53,11 +53,11 @@ is decrypted in-process and the deploy gate is unchanged. See [Wallet and deploy
 
 | Command | Key flags | Purpose |
 |---|---|---|
-| `list` | `--network`, `--owner`, `--kind` | List primitives. |
+| `list` | `--network`, `--owner`, `--kind` | List primitives; an unknown filter value is a usage error. |
 | `get` | `--id` | Show one primitive. |
 | `graph` | `--root`, `--depth` | Show the reuse graph around a vertex. |
 | `verify` | `--network` | Probe identity and check catalog claims. |
-| `drift` | `--source-root`, `--strict` | Compare catalog pins with sibling checkouts. |
+| `drift` | `--source-root`, `--strict` | Compare catalog pins with sibling checkouts; TBD pins or absent checkouts exit 3. |
 
 ### `design`
 
@@ -83,7 +83,8 @@ A refusal or invalid design exits 2. The envelope includes `validation`, `reuse`
 | `run` | `--network`, `--keys`, `--dry-run`, `--execute`, `--allow-live`, `--confirm`, `--apps`, `--op-cache`, `--min-lock-blocks` | Install/adopt the all-five graph. |
 | `verify` | `--network`, `--deep`, `--keys`, `--allow-live`, `--confirm` | Identity/catalog claims; `--deep` signs Root reads. |
 
-`preflight` is testnet-only. `--strict` exits 1 while blockers remain.
+`preflight` is testnet-only. It exits 1 whenever blockers remain; `--strict` is accepted
+for compatibility and does not change the outcome.
 
 ### `formal`
 
@@ -98,8 +99,8 @@ A refusal or invalid design exits 2. The envelope includes `validation`, `reuse`
 
 | Command | Key flags | Purpose |
 |---|---|---|
-| `plan` | `--project`, `--network` | Read-only app plan; refuses duplicates, missing dependencies, identity mismatch and mainnet. |
-| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. |
+| `plan` | `--project`, `--network`, `--out` | Read-only app plan; refuses duplicates, missing dependencies (exit 3), identity mismatch and mainnet. `--out` saves the envelope for `execute --plan`. |
+| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. `--plan` is the file saved by `deploy plan --out`. |
 
 ### `project status`
 
@@ -148,9 +149,11 @@ The CLI documents these broad meanings:
 | 5 | live gate/plan digest missing, a failed gate, or a demo project refused for deploy |
 | 6 | unsafe key |
 
-The mapping is not uniform: `design check` refuses with 2, `registry drift --strict` with
-1, and `check --profile` uses 1 for fail and 2 for not-run. Read the JSON `status` and
-`hint` rather than relying on the number alone.
+The mapping is not uniform: `design check` refuses with 2, `check --profile` uses 1 for
+fail and 2 for not-run, `deploy plan` uses 3 for a missing dependency, `registry drift`
+uses 1 for drift and 3 when pins are TBD/unavailable or nothing was checked, and
+`baseline preflight` exits 1 on blockers. Read the JSON `status` and `hint` rather than
+relying on the number alone; human mode prints the same hint as `next: …`.
 
 ## JSON envelope
 

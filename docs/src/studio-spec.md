@@ -39,8 +39,9 @@ semantics. Those remain authoritative in [Design and reuse](design.md),
    and skills change in place. Agent family changes through a one-click, context-preserving
    rebranch. Nothing pretends to be a hot swap when it is not.
 5. **Two-key onboarding at launch.** The start dialog asks for the provider API key (with
-   endpoints preloaded) and the local REV deploy wallet; either may be skipped with an
-   honest readiness warning.
+   endpoints preloaded) and, when no deploy wallet exists, the local REV wallet; either
+   may be skipped with an honest readiness warning. A configured but locked wallet is not
+   a setup failure: it does not gate the composer and is unlocked on demand.
 6. **One coordination model.** The default agent roster is a planner, domain leads,
    per-skill specialists and a reviewer. Solo and pair profiles remain available so a user
    can downshift without relaunching.
@@ -524,7 +525,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store. | Launcher tests + hosted check JSON. |
 | AC43 | `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key` are forwarded to DSH, and a wildcard bind is refused with a clear error. | Launcher tests. |
 | AC44 | The hosting guide, systemd template, nginx example and launch-token wrapper document the proxy `Host`/`--trusted-host` requirement and the one-account-per-user rule. | Docs check + deploy files. |
-| AC45 | The startup dialog requests the provider API key and the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. | Client test + manual step 1. |
+| AC45 | The startup dialog requests the provider API key and, when no wallet exists, the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. A configured-but-locked wallet does not open the dialog and never blocks the composer; readiness offers **Unlock wallet**. | Client tests + manual step 1. |
 | AC46 | Creating or importing a wallet writes only an encrypted V3-style keystore (mode 0600) and a public address; no plaintext secret is written. | Rust tests + manual check. |
 | AC47 | The wallet password is never logged, returned in a response, placed in a URL or persisted; lock clears it. | Host tests + manual check. |
 | AC48 | Address and REV balance are available per network; testnet faucet and devnet funding are explicit actions; mainnet shows the profile refusal. | CLI/host tests + manual step 3. |
