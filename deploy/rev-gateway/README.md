@@ -43,8 +43,8 @@ Open WebSockets count as activity.
 
 ## User-signed rholo persistence
 
-The **Vault** page at `/vault` saves a workspace file into the user's own
-`rho:id` signed registry slot:
+The **Vault** page at `/vault` saves one selected workspace file, or all of
+them in one snapshot, into the user's own `rho:id` signed registry slot:
 
 - the gateway reads the current slot, merges the file, and prepares a
   `rho:registry:insertSigned:secp256k1` deploy;
