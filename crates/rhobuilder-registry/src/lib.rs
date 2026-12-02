@@ -351,6 +351,7 @@ pub struct DriftSummary {
     pub ok: usize,
     pub drift: usize,
     pub pin_unavailable: usize,
+    pub skipped: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -608,16 +609,23 @@ pub fn drift(root: &Path, source_root: &Path) -> Result<DriftReport, RegistryErr
         .iter()
         .filter(|check| check.status == "pin-unavailable")
         .count();
+    let skipped = checks
+        .iter()
+        .filter(|check| check.status == "skipped")
+        .count();
     Ok(DriftReport {
         schema: "rhobuilder.registry-drift/v1".to_string(),
-        ok: drift_count == 0 && unavailable == 0,
+        // A partial verification is not a clean pass: TBD pins and absent sibling
+        // checkouts leave the catalog unverified.
+        ok: drift_count == 0 && unavailable == 0 && skipped == 0 && !checks.is_empty(),
         source_root: source_root.display().to_string(),
         checks,
         summary: DriftSummary {
-            checked: ok + drift_count + unavailable,
+            checked: ok + drift_count + unavailable + skipped,
             ok,
             drift: drift_count,
             pin_unavailable: unavailable,
+            skipped,
         },
     })
 }

@@ -572,8 +572,10 @@ impl<'a> Executor<'a> {
             })?;
         if state.commit != plan.commit {
             return Err(ExecutorError::State(format!(
-                "state commit {} does not match plan {}",
-                state.commit, plan.commit
+                "state {} records commit {} but the plan expects {}",
+                self.config.state_path.display(),
+                state.commit,
+                plan.commit
             )));
         }
         Ok(state)

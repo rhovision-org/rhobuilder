@@ -4,8 +4,8 @@
 //! dependency, 4 node unavailable, 5 gate failure, 6 unsafe key. Human output never leaks
 //! into a `--json` envelope.
 
-use std::collections::BTreeMap;
-use std::io::Read;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -107,13 +107,15 @@ enum Command {
         design: PathBuf,
         #[arg(long, default_value = "full")]
         template: String,
-        /// Write nothing; print the file plan.
+        /// Explicitly choose the default read-only plan; no files are written.
+        /// `--apply` is required to write the skeleton.
         #[arg(long)]
         plan: bool,
         /// Write the skeleton.
         #[arg(long)]
         apply: bool,
-        /// Allow a target outside the working directory or a non-empty target.
+        /// Allow a non-empty target or an absolute target outside the working directory.
+        /// `..` components are always refused.
         #[arg(long)]
         force: bool,
         /// Mark a Vibe demo project: banner every code file and refuse deploy.
@@ -192,7 +194,7 @@ enum DesignCommand {
         #[command(flatten)]
         source: DesignSourceArgs,
     },
-    /// Emit the full design and reuse report (same gate, report-oriented output).
+    /// Alias for check; the JSON already carries the full design and reuse report.
     Report {
         #[command(flatten)]
         source: DesignSourceArgs,
@@ -289,6 +291,9 @@ enum DeployCommand {
         project: PathBuf,
         #[arg(long, default_value = "devnet")]
         network: String,
+        /// Write the plan envelope to this file for a later `deploy execute --plan`.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Execute or dry-run the generated app's own contracts.
     Execute {
@@ -296,6 +301,7 @@ enum DeployCommand {
         project: PathBuf,
         #[arg(long, default_value = "devnet")]
         network: String,
+        /// Saved plan JSON produced by `deploy plan --out`.
         #[arg(long)]
         plan: Option<PathBuf>,
         #[arg(long)]
@@ -346,7 +352,8 @@ enum WalletCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Verify a password and unlock the wallet for one process.
+    /// Verify a wallet password. The process exits, so later commands still need
+    /// --password-stdin; this does not persist an unlocked state.
     Unlock {
         #[arg(long)]
         out: Option<PathBuf>,
@@ -565,9 +572,11 @@ async fn main() -> ExitCode {
         },
         Command::Check { project, profile } => check_project(cli.json, &project, &profile),
         Command::Deploy { command } => match command {
-            DeployCommand::Plan { project, network } => {
-                deploy_plan(cli.json, &cli.registry, &project, &network).await
-            }
+            DeployCommand::Plan {
+                project,
+                network,
+                out,
+            } => deploy_plan(cli.json, &cli.registry, &project, &network, out.as_deref()).await,
             DeployCommand::Execute {
                 project,
                 network,
@@ -719,6 +728,17 @@ fn app_list(filter: Option<&str>) -> Vec<String> {
     }
 }
 
+fn app_list_checked(filter: Option<&str>) -> Result<Vec<String>, String> {
+    let apps = app_list(filter);
+    if apps.is_empty() {
+        return Err(
+            "--apps selected no applications; pass a comma-separated list or omit the flag"
+                .to_string(),
+        );
+    }
+    Ok(apps)
+}
+
 fn install_index(registry: &Path) -> Result<BTreeMap<String, String>, String> {
     let path = registry.join("install").join("index.json");
     let text =
@@ -866,6 +886,16 @@ async fn probe_checked(
         .map_err(|error| probe_error(json, error))?;
     let checks = rhobuilder_chain::compare(&profile, &observed);
     if let Some(failure) = rhobuilder_chain::first_failure(&checks) {
+        let (status, hint) = error_copy("IdentityMismatch");
+        let mut error = json!({
+            "type": "IdentityMismatch",
+            "field": failure.name,
+            "message": failure.detail,
+            "status": status,
+        });
+        if let Some(hint) = hint {
+            error["hint"] = Value::String(hint.to_string());
+        }
         let envelope = json!({
             "schema": rhobuilder_core::schema("identity"),
             "ok": false,
@@ -873,11 +903,7 @@ async fn probe_checked(
             "network": network,
             "observed": observed,
             "checks": checks,
-            "error": {
-                "type": "IdentityMismatch",
-                "field": failure.name,
-                "message": failure.detail,
-            },
+            "error": error,
         });
         if json {
             if let Err(error) = emit_json(&envelope) {
@@ -888,6 +914,9 @@ async fn probe_checked(
                 "baseline {network}: identity mismatch at {}: {}",
                 failure.name, failure.detail
             );
+            if let Some(hint) = hint {
+                eprintln!("  next: {hint}");
+            }
         }
         return Err(ExitCode::from(2));
     }
@@ -1075,9 +1104,15 @@ fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: b
                 blocker["kind"].as_str().unwrap_or("?"),
                 blocker["detail"].as_str().unwrap_or("")
             );
+            if let Some(hint) = blocker["hint"].as_str() {
+                println!("    next: {hint}");
+            }
         }
     }
-    if strict && !ok {
+    // A blocked preflight is a refusal, whether or not --strict was passed; automation that
+    // only reads the exit code must not see success while blockers remain.
+    let _ = strict;
+    if !ok {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
@@ -1094,7 +1129,10 @@ async fn baseline_plan(
         Ok(value) => value,
         Err(code) => return code,
     };
-    let apps = app_list(apps_filter);
+    let apps = match app_list_checked(apps_filter) {
+        Ok(apps) => apps,
+        Err(error) => return fail(json, "Usage", Some("apps"), &error, 2),
+    };
     let mut step_plan = Vec::new();
     for app in &apps {
         let plan = match load_install_plan(registry_path, app) {
@@ -1149,6 +1187,9 @@ async fn baseline_plan(
         println!("  {app}");
     }
     println!("  planDigest: {plan_digest}");
+    if let Some(token) = envelope.get("confirmation").and_then(Value::as_str) {
+        println!("  confirmation: {token}");
+    }
     ExitCode::SUCCESS
 }
 
@@ -1162,11 +1203,11 @@ fn baseline_keygen(json: bool, network: &str, out: Option<&Path>, force: bool) -
         .unwrap_or_else(|| PathBuf::from(".ops").join(network).join("keys.json"));
     let path = match keystore::require_under(&path, &cwd) {
         Ok(path) => path,
-        Err(error) => return fail(json, "UnsafeKeyPath", Some("out"), &error.to_string(), 2),
+        Err(error) => return fail(json, "UnsafeKeyPath", Some("out"), &error.to_string(), 6),
     };
     let keys = match keystore::generate(&path, keystore::DEFAULT_ROLES, force) {
         Ok(keys) => keys,
-        Err(error) => return fail(json, "Keystore", None, &error.to_string(), 2),
+        Err(error) => return fail(json, "Keystore", None, &error.to_string(), 6),
     };
     let report = keystore::public_report(&keys);
     if json {
@@ -1454,7 +1495,10 @@ async fn baseline_run(
         Ok(value) => value,
         Err(code) => return code,
     };
-    let apps = app_list(apps_filter);
+    let apps = match app_list_checked(apps_filter) {
+        Ok(apps) => apps,
+        Err(error) => return fail(json, "Usage", Some("apps"), &error, 2),
+    };
     let mut previews = Vec::new();
     for app in &apps {
         let plan = match load_install_plan(registry_path, app) {
@@ -1487,6 +1531,9 @@ async fn baseline_run(
         }
         println!("baseline run {network}: planned (no writes)");
         println!("  planDigest: {plan_digest}");
+        if let Some(token) = envelope.get("confirmation").and_then(Value::as_str) {
+            println!("  confirmation: {token}");
+        }
         return ExitCode::SUCCESS;
     }
     let Some(keys_path) = keys_path else {
@@ -1757,14 +1804,33 @@ async fn baseline_verify(
         let state_path = PathBuf::from(".ops")
             .join("state")
             .join(format!("{network}-{app}.json"));
-        let state: Value = match std::fs::read_to_string(&state_path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-        {
-            Some(value) => value,
-            None => {
+        let state: Value = match std::fs::read_to_string(&state_path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => {
+                    ok = false;
+                    results.push(json!({
+                        "app": app,
+                        "status": "corrupt",
+                        "state": state_path,
+                        "detail": error.to_string(),
+                    }));
+                    continue;
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 ok = false;
                 results.push(json!({"app": app, "status": "missing", "state": state_path}));
+                continue;
+            }
+            Err(error) => {
+                ok = false;
+                results.push(json!({
+                    "app": app,
+                    "status": "unreadable",
+                    "state": state_path,
+                    "detail": error.to_string(),
+                }));
                 continue;
             }
         };
@@ -2116,11 +2182,13 @@ fn wallet_out(out: Option<&Path>) -> PathBuf {
 }
 
 fn read_password_stdin() -> Result<String, String> {
-    let mut text = String::new();
-    std::io::stdin()
-        .read_to_string(&mut text)
+    let stdin = std::io::stdin();
+    let mut line = String::new();
+    stdin
+        .lock()
+        .read_line(&mut line)
         .map_err(|e| format!("cannot read stdin: {e}"))?;
-    let password = text.lines().next().unwrap_or("");
+    let password = line.trim_end_matches(['\r', '\n']);
     if password.is_empty() {
         return Err("wallet password is empty".into());
     }
@@ -2309,9 +2377,15 @@ fn wallet_unlock(json: bool, out: Option<&Path>, password_stdin: bool) -> ExitCo
                     "path": path.display().to_string(),
                     "address": status.address,
                     "ethAddress": status.eth_address,
+                    "verified": true,
+                    "persisted": false,
+                    "note": "The password is verified for this process only; later commands still need --password-stdin.",
                 }))
             } else {
-                println!("wallet: unlocked {}", status.address);
+                println!(
+                    "wallet password verified for {}; this process exits, so later commands still need --password-stdin",
+                    status.address
+                );
                 ExitCode::SUCCESS
             }
         }
@@ -2635,7 +2709,13 @@ async fn wallet_fund(
     }
 }
 
-async fn deploy_plan(json: bool, registry_path: &Path, project: &Path, network: &str) -> ExitCode {
+async fn deploy_plan(
+    json: bool,
+    registry_path: &Path,
+    project: &Path,
+    network: &str,
+    out: Option<&Path>,
+) -> ExitCode {
     if demo_project(project) {
         return demo_refusal(json);
     }
@@ -2661,6 +2741,19 @@ async fn deploy_plan(json: bool, registry_path: &Path, project: &Path, network: 
         .filter(|dependency| !roots.contains_key(*dependency))
         .cloned()
         .collect();
+    if !missing.is_empty() {
+        return fail(
+            json,
+            "MissingDependency",
+            None,
+            &format!(
+                "the plan needs {} shared primitive(s) that are not registered for {network}: {}",
+                missing.len(),
+                missing.join(", ")
+            ),
+            3,
+        );
+    }
     let envelope = json!({
         "schema": rhobuilder_core::schema("deploy-plan"),
         "ok": true,
@@ -2675,6 +2768,18 @@ async fn deploy_plan(json: bool, registry_path: &Path, project: &Path, network: 
         "preview": preview,
         "execution": if network == "devnet" { "local" } else { "gated" },
     });
+    if let Some(path) = out {
+        let text = serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| envelope.to_string());
+        if let Err(error) = std::fs::write(path, format!("{text}\n")) {
+            return fail(
+                json,
+                "PlanWrite",
+                None,
+                &format!("could not write {}: {error}", path.display()),
+                2,
+            );
+        }
+    }
     if json {
         return print_json(envelope);
     }
@@ -2684,6 +2789,12 @@ async fn deploy_plan(json: bool, registry_path: &Path, project: &Path, network: 
         plan.app
     );
     println!("  planDigest: {plan_digest}");
+    if let Some(token) = envelope.get("confirmation").and_then(Value::as_str) {
+        println!("  confirmation: {token}");
+    }
+    if let Some(path) = out {
+        println!("  plan file: {}", path.display());
+    }
     ExitCode::SUCCESS
 }
 
@@ -2953,14 +3064,15 @@ async fn deploy_execute(
 
 fn executor_error(json: bool, error: executor::ExecutorError) -> ExitCode {
     let (kind, code) = match &error {
-        executor::ExecutorError::MissingKey(_) => ("UnsafeKey", 6),
+        executor::ExecutorError::MissingKey(_) => ("MissingKey", 6),
         executor::ExecutorError::Gated(_) => ("LiveExecutionGated", 5),
         executor::ExecutorError::Unresolved { .. } => ("UnresolvedPlaceholder", 2),
-        executor::ExecutorError::TermTooLarge { .. } => ("GateFailure", 5),
-        executor::ExecutorError::Io { .. }
-        | executor::ExecutorError::Json { .. }
-        | executor::ExecutorError::State(_)
-        | executor::ExecutorError::MissingPlan(_) => ("InstallError", 2),
+        executor::ExecutorError::TermTooLarge { .. } => ("TermTooLarge", 2),
+        executor::ExecutorError::State(_) => ("State", 2),
+        executor::ExecutorError::MissingPlan(_) => ("MissingPlan", 2),
+        executor::ExecutorError::Io { .. } | executor::ExecutorError::Json { .. } => {
+            ("InstallError", 2)
+        }
         executor::ExecutorError::Chain(rcash_sdk::rcash_chain::ChainError::RateLimited {
             ..
         })
@@ -2979,11 +3091,11 @@ fn executor_error(json: bool, error: executor::ExecutorError) -> ExitCode {
 fn formal_check(json: bool, project: &Path, strict: bool) -> ExitCode {
     let vendor = match rhobuilder_core::formal::check(project) {
         Ok(report) => report,
-        Err(error) => return fail(json, "FormalError", None, &error.to_string(), 2),
+        Err(error) => return fail(json, "FormalVendor", None, &error.to_string(), 2),
     };
     let obligations = match rhobuilder_core::formal::obligations(project, strict) {
         Ok(report) => report,
-        Err(error) => return fail(json, "FormalError", None, &error.to_string(), 2),
+        Err(error) => return fail(json, "FormalVendor", None, &error.to_string(), 2),
     };
     let vendor_ok = vendor.get("ok").and_then(Value::as_bool).unwrap_or(false);
     let obligations_ok = obligations
@@ -3023,6 +3135,23 @@ fn formal_check(json: bool, project: &Path, strict: bool) -> ExitCode {
             .flatten()
         {
             println!("  fail: {}", violation.as_str().unwrap_or("?"));
+        }
+        if !vendor_ok {
+            println!(
+                "  vendor mismatch: expected {} actual {}",
+                vendor
+                    .get("expected")
+                    .and_then(Value::as_str)
+                    .unwrap_or("missing"),
+                vendor
+                    .get("actual")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unavailable"),
+            );
+            println!(
+                "  next: run `rhobuilder formal sync --project {}` to regenerate the vendored manifest, then re-check.",
+                project.display()
+            );
         }
     }
     if ok {
@@ -3122,11 +3251,24 @@ fn scaffold_new(
             }
         } else {
             println!("scaffold refused: fix the design first");
+            for check in validation
+                .checks
+                .iter()
+                .filter(|check| check.status != "ok")
+            {
+                println!("  design {}: {}", check.id, check.detail);
+            }
+            for check in reuse.checks.iter().filter(|check| check.status != "ok") {
+                println!("  reuse {}: {}", check.id, check.detail);
+            }
             for conflict in &reuse.conflicts {
                 println!(
                     "  conflict {} vs {}: {}",
                     conflict.component, conflict.primitive, conflict.detail
                 );
+            }
+            for missing in &reuse.missing {
+                println!("  missing primitive: {missing}");
             }
         }
         return ExitCode::from(2);
@@ -3351,6 +3493,35 @@ fn registry_list(
         Ok(registry) => registry,
         Err(error) => return fail(json, "RegistryError", None, &error.to_string(), 2),
     };
+    let all = registry.list(None, None, None);
+    let known_networks: BTreeSet<String> = all
+        .iter()
+        .flat_map(|item| item.primitive.networks.keys().cloned())
+        .collect();
+    let known_owners: BTreeSet<String> = all
+        .iter()
+        .map(|item| item.primitive.owner.clone())
+        .collect();
+    let known_kinds: BTreeSet<String> =
+        all.iter().map(|item| item.primitive.kind.clone()).collect();
+    for (field, value, known) in [
+        ("network", network.as_deref(), &known_networks),
+        ("owner", owner.as_deref(), &known_owners),
+        ("kind", kind.as_deref(), &known_kinds),
+    ] {
+        if let Some(value) = value {
+            if !known.contains(value) {
+                let options = known.iter().cloned().collect::<Vec<_>>().join(", ");
+                return fail(
+                    json,
+                    "Usage",
+                    Some(field),
+                    &format!("unknown {field} {value}; known values: {options}"),
+                    2,
+                );
+            }
+        }
+    }
     let items = registry.list(network.as_deref(), owner.as_deref(), kind.as_deref());
     if json {
         return print_json(json!({
@@ -3358,7 +3529,12 @@ fn registry_list(
             "ok": true,
             "count": items.len(),
             "items": items,
+            "note": if items.is_empty() { Some("no primitives match this filter") } else { None },
         }));
+    }
+    if items.is_empty() {
+        println!("registry list: no primitives match this filter");
+        return ExitCode::SUCCESS;
     }
     println!("registry list: {} item(s)", items.len());
     for item in items {
@@ -3444,11 +3620,12 @@ fn registry_drift(json: bool, registry: &Path, source_root: &Path, strict: bool)
         }
     } else {
         println!(
-            "registry drift: {} checked, {} ok, {} drift, {} pin-unavailable",
+            "registry drift: {} checked, {} ok, {} drift, {} pin-unavailable, {} skipped",
             report.summary.checked,
             report.summary.ok,
             report.summary.drift,
-            report.summary.pin_unavailable
+            report.summary.pin_unavailable,
+            report.summary.skipped
         );
         for check in &report.checks {
             println!(
@@ -3459,10 +3636,19 @@ fn registry_drift(json: bool, registry: &Path, source_root: &Path, strict: bool)
                 check.detail
             );
         }
+        if !report.ok {
+            println!(
+                "  next: resolve the TBD pins or run from a checkout that contains the pinned repositories."
+            );
+        }
     }
+    let _ = strict;
     if report.summary.drift > 0 {
         ExitCode::from(1)
-    } else if report.summary.pin_unavailable > 0 && strict {
+    } else if report.summary.pin_unavailable > 0
+        || report.summary.skipped > 0
+        || report.summary.checked == 0
+    {
         ExitCode::from(3)
     } else {
         ExitCode::SUCCESS
@@ -3843,8 +4029,23 @@ fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
         Err(error) => return fail(json, "GateError", None, &error.to_string(), 2),
     };
     let failed = report.gates.iter().any(|gate| gate.status == "fail");
+    let not_run = !report.ok && !failed;
     if json {
-        if let Err(error) = emit_json(&json!(report)) {
+        let mut envelope = json!(report);
+        if not_run {
+            let (status, hint) = error_copy("GateNotRun");
+            envelope["kind"] = json!("not_run");
+            let mut error = json!({
+                "type": "GateNotRun",
+                "message": "one or more gates did not run; not_run is not a pass",
+                "status": status,
+            });
+            if let Some(hint) = hint {
+                error["hint"] = Value::String(hint.to_string());
+            }
+            envelope["error"] = error;
+        }
+        if let Err(error) = emit_json(&envelope) {
             eprintln!("rhobuilder: cannot encode JSON: {error}");
             return ExitCode::from(1);
         }
@@ -3861,6 +4062,16 @@ fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
         );
         for gate in &report.gates {
             println!("  {:16} {}", gate.name, gate.status);
+            if gate.status != "pass" && !gate.output.is_empty() {
+                for line in gate.output.lines().take(20) {
+                    println!("    {line}");
+                }
+            }
+        }
+        if not_run {
+            if let (_, Some(hint)) = error_copy("GateNotRun") {
+                println!("  next: {hint}");
+            }
         }
     }
     if failed {
@@ -4000,9 +4211,25 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "gated",
             Some("A live action needs explicit approval, a funded key and the printed confirmation token."),
         ),
-        "UnsafeKey" | "UnsafeKeyPath" | "MissingKey" | "Keystore" => (
+        "UnsafeKey" | "UnsafeKeyPath" | "Keystore" => (
             "unsafe_key",
             Some("Use a mode-0600 key file under the project or installation; never paste a key into chat."),
+        ),
+        "MissingKey" => (
+            "missing_key",
+            Some("The key file lacks a role this deploy needs. Add the named role; this is not a permissions failure."),
+        ),
+        "State" => (
+            "stale_state",
+            Some("The recorded state does not match this plan. Re-plan from scratch and do not reuse a stale state file."),
+        ),
+        "MissingPlan" => (
+            "missing_plan",
+            Some("Run `deploy plan --out <file>` and pass that saved file to `deploy execute --plan`."),
+        ),
+        "PlanWrite" => (
+            "plan_write",
+            Some("Choose a writable path for the saved plan, then retry `deploy plan --out`."),
         ),
         "WrongPassword" => (
             "wrong_password",
@@ -4036,13 +4263,33 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "partial_root",
             Some("Stop and reconcile the existing root; do not redeploy a commodity primitive."),
         ),
-        "NodeUnavailable" | "BadResponse" | "Http" | "CallFailed" | "FundingError" => (
+        "NodeUnavailable" | "BadResponse" | "Http" => (
             "node_unavailable",
             Some("The node is unreachable, unhealthy or rate-limited. Check the devnet/testnet status."),
+        ),
+        "CallFailed" => (
+            "call_failed",
+            Some("The node processed the deploy but the Rholang call failed. Read the message and fix the term or its inputs."),
+        ),
+        "FundingError" => (
+            "funding_error",
+            Some("The faucet or funding source refused. Check the address, network and rate limit, then retry."),
+        ),
+        "TermTooLarge" => (
+            "term_too_large",
+            Some("Shrink the generated term below the 64 KiB deploy cap: split the contract or move static data out of the term."),
         ),
         "GateFailure" | "GateError" | "FormalError" => (
             "gate_failure",
             Some("A generated-project gate failed. Open the gate output before continuing."),
+        ),
+        "GateNotRun" => (
+            "not_run",
+            Some("Install the missing runtime (Lean/lake, Docker or a healthy devnet) and re-run the check; not_run is not a pass."),
+        ),
+        "FormalVendor" => (
+            "formal_vendor",
+            Some("Run `rhobuilder formal sync --project <path>` to write the vendored Lean manifest, then re-check."),
         ),
         "DemoProject" => (
             "demo",
@@ -4082,6 +4329,9 @@ fn fail(json: bool, kind: &str, field: Option<&str>, message: &str, code: u8) ->
         }
     } else {
         eprintln!("rhobuilder: {message}");
+        if let (_, Some(hint)) = error_copy(kind) {
+            eprintln!("  next: {hint}");
+        }
     }
     ExitCode::from(code)
 }
@@ -4132,6 +4382,12 @@ mod tests {
             "Http",
             "CallFailed",
             "FundingError",
+            "TermTooLarge",
+            "State",
+            "MissingPlan",
+            "PlanWrite",
+            "GateNotRun",
+            "FormalVendor",
             "GateFailure",
             "GateError",
             "FormalError",
@@ -4158,6 +4414,17 @@ mod tests {
             let (_, hint) = error_copy(kind);
             assert!(hint.is_some(), "{kind} has no hint");
         }
+    }
+
+    #[test]
+    fn an_empty_app_filter_is_refused() {
+        assert!(app_list_checked(Some("")).is_err());
+        assert!(app_list_checked(Some(" , ")).is_err());
+        assert_eq!(
+            app_list_checked(Some("r-sure, r-gen")).expect("apps"),
+            vec!["r-sure".to_string(), "r-gen".to_string()]
+        );
+        assert_eq!(app_list_checked(None).expect("default").len(), 5);
     }
 
     #[test]
@@ -4376,6 +4643,28 @@ mod tests {
         ])
         .expect("parse");
         assert!(cli.json);
+    }
+
+    #[test]
+    fn deploy_plan_accepts_an_output_file() {
+        let cli = Cli::try_parse_from([
+            "rhobuilder",
+            "deploy",
+            "plan",
+            "--project",
+            "designs/booking",
+            "--network",
+            "testnet",
+            "--out",
+            "/tmp/plan.json",
+        ])
+        .expect("parse");
+        match cli.command {
+            Command::Deploy {
+                command: DeployCommand::Plan { out, .. },
+            } => assert_eq!(out.as_deref(), Some(Path::new("/tmp/plan.json"))),
+            _ => panic!("expected deploy plan"),
+        }
     }
 
     #[test]
