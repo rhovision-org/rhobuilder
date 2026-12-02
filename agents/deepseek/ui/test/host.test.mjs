@@ -699,6 +699,71 @@ test('wallet import accepts a keystore but requires a longer new password for a 
   assert.doesNotMatch(keystore.body, /short/)
 })
 
+test('the gateway sign-in key is imported from the incoming handoff', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-wallet-handoff-'))
+  const walletDir = join(workspace, '.ops', 'wallet')
+  mkdirSync(walletDir, { recursive: true })
+  const incomingPath = join(walletDir, 'incoming.json')
+  writeFileSync(
+    incomingPath,
+    JSON.stringify({
+      address: '1111test',
+      keystore: { version: 3, crypto: { cipher: 'aes-128-ctr', kdf: 'scrypt' } },
+    }),
+  )
+  process.env.RHOBUILDER_TENANT_ADDRESS = '1111test'
+  process.env.RHOBUILDER_TENANT_NETWORK = 'testnet'
+  process.env.RHOBUILDER_EXPLORE_URL = 'http://127.0.0.1:40403'
+  try {
+    const { api } = designApi({ workspace })
+    await post(api, '/rhobuilder/api/wallet/lock', {})
+    const before = await call(api, '/rhobuilder/api/wallet?network=testnet')
+    const state = JSON.parse(before.body)
+    assert.equal(state.incoming, true)
+    assert.equal(state.tenant.address, '1111test')
+    assert.equal(state.tenant.exploreUrl, 'http://127.0.0.1:40403')
+    assert.doesNotMatch(before.body, /ciphertext|keystore/)
+    const missing = await post(api, '/rhobuilder/api/wallet/import-incoming', {})
+    assert.equal(missing.status, 400)
+    const imported = await post(api, '/rhobuilder/api/wallet/import-incoming', {
+      password: 'correct horse',
+    })
+    assert.equal(imported.status, 200)
+    assert.equal(JSON.parse(imported.body).address, '1111test')
+    assert.doesNotMatch(imported.body, /correct horse|keystore/)
+    assert.equal(existsSync(incomingPath), false)
+  } finally {
+    delete process.env.RHOBUILDER_TENANT_ADDRESS
+    delete process.env.RHOBUILDER_TENANT_NETWORK
+    delete process.env.RHOBUILDER_EXPLORE_URL
+  }
+})
+
+test('an incoming sign-in key for another address is refused', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-wallet-mismatch-'))
+  const walletDir = join(workspace, '.ops', 'wallet')
+  mkdirSync(walletDir, { recursive: true })
+  writeFileSync(
+    join(walletDir, 'incoming.json'),
+    JSON.stringify({
+      address: '1111other',
+      keystore: { version: 3, crypto: { cipher: 'aes-128-ctr', kdf: 'scrypt' } },
+    }),
+  )
+  process.env.RHOBUILDER_TENANT_ADDRESS = '1111test'
+  try {
+    const { api } = designApi({ workspace })
+    await post(api, '/rhobuilder/api/wallet/lock', {})
+    const res = await post(api, '/rhobuilder/api/wallet/import-incoming', {
+      password: 'correct horse',
+    })
+    assert.equal(res.status, 409)
+    assert.doesNotMatch(res.body, /correct horse/)
+  } finally {
+    delete process.env.RHOBUILDER_TENANT_ADDRESS
+  }
+})
+
 test('wallet deploy requires a plan, a contained project and a supported network', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-wallet-'))
   mkdirSync(join(workspace, 'project'))

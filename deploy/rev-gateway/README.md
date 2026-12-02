@@ -16,7 +16,9 @@ build.rholo.org  ──  rev-gateway  ──  rholo node
 <id>.build.rholo.org
 ```
 
-The gateway never holds a user signing key and never holds a provider API key.
+The gateway never holds a user signing key or wallet password and never holds a
+provider API key. It stores only the browser-encrypted V3 handoff until the
+tenant imports it.
 
 ## Login and tenancy
 
@@ -32,6 +34,27 @@ The gateway never holds a user signing key and never holds a provider API key.
    is a systemd `DynamicUser` with its own `StateDirectory`, `DSH_HOME`,
    workspace, credential store and loopback port. There is one DSH process per
    tenant; DSH is never shared between REV identities.
+
+### One key for login and deploys
+
+The same REV key also becomes the tenant's rhobuilder deploy wallet. The login
+form asks for a **studio wallet password**. After the challenge is accepted, the
+browser encrypts the key as a Web3 v3 keystore (scrypt, AES-128-CTR, keccak MAC)
+and POSTs only the ciphertext and public address to `POST /api/wallet`. The
+gateway writes it to the tenant workspace as `.ops/wallet/incoming.json` (0644
+inside the tenant's 0700 state root) and never sees the key or the password.
+
+The tenant startup dialog detects the incoming keystore and asks once for the
+same wallet password. `rhobuilder wallet import` then writes the normal
+encrypted `.ops/wallet/wallet.json` (0600), generates the remaining ops roles,
+and deletes the handoff. On later logins the same ciphertext is re-uploaded; a
+matching wallet is unlocked with the password instead of replaced.
+
+The tenant env file now also carries public values:
+`RHOBUILDER_TENANT_ADDRESS`, `RHOBUILDER_TENANT_NETWORK` and
+`RHOBUILDER_EXPLORE_URL`. The wallet balance uses that explore URL when the
+tenant network matches, so it reads the same node as the login gate instead of
+the exhausted testnet default.
 
 The apex and tenant hosts are proxied by the gateway. The tenant DSH process
 only listens on `127.0.0.1:<tenant-port>`; it passes its own host as
@@ -105,6 +128,13 @@ reads at node B because node A's explore budget is currently exhausted; replace
 that with a local observer or HTTPS endpoint for production. `writable: false`
 disables vault saves on that chain.
 
+The gateway writes the selected network’s `exploreUrl` into the tenant env, so the
+studio wallet balance uses the same read node as login. Studio **deploys** still use the
+committed `registry/networks/<network>.json` profile; keep the testnet gateway entry and
+that profile on the same chain, and add a registry profile before offering a gateway
+network for studio deploys. Playground/history remain vault/tenancy networks until their
+profiles exist.
+
 ## Install
 
 Prerequisites: Node 24, Python 3, systemd, nginx, a wildcard DNS record and a
@@ -154,6 +184,11 @@ systemctl enable --now rhobuilder-broker
 The tenant template expects the shared DSH binary at
 `/opt/rhobuilder-dsh/node_modules/.bin/dsh` and the checkout at
 `/srv/rhobuilder`. Adjust those paths in the unit if needed.
+
+The tenant host resolves `rhobuilder` from `target/release/rhobuilder` (then debug, then
+`PATH`). Rebuild/redeploy that binary whenever the CLI changes; the unit runs with a
+read-only `/srv`, so the `cargo run` fallback cannot build there. The wallet commands must
+be present for the sign-in key handoff.
 
 Use `nginx.conf.example` for the apex and wildcard vhost. The broker must be
 behind TLS; do not expose port 3090.

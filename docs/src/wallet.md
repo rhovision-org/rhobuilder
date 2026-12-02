@@ -22,6 +22,17 @@ Open the startup dialog or **Studio → Deploy wallet**:
 The private key is never written in plaintext. The wallet file is a scrypt/AES-128-CTR
 encrypted bundle with a keccak MAC. The address stored beside the ciphertext is only
 displayed after an unlock verifies the password; treat a locked wallet's sidecar as a hint.
+
+### REV-gated gateway deployments
+
+When the studio is opened through `deploy/rev-gateway`, the REV key used to sign in is
+also the deploy key. The gateway login form asks for a **studio wallet password**; the
+browser encrypts the sign-in key as a V3 keystore and the gateway writes only that
+ciphertext into the tenant workspace. The startup dialog then shows **Use the REV key you
+signed in with**: enter the same password once, and `rhobuilder wallet import` activates
+the wallet. The gateway never sees the key or the password. The tenant's balance reads use
+the gateway’s `exploreUrl` (carried in `RHOBUILDER_EXPLORE_URL`), so they do not hit a
+node whose explore budget is exhausted.
 The password is held only in the studio host process for the session. It is never written
 to disk, logged, returned in a response or placed in a URL. **Lock** clears it; restarting
 the studio asks for it again. Back up the encrypted wallet file; a backup without the

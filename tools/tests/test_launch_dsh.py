@@ -387,6 +387,27 @@ class WalletTests(unittest.TestCase):
         self.assertNotIn("1111public", present.detail)
         self.assertNotIn("secret", present.detail)
 
+    def test_ui_row_passes_public_tenant_identity(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "RHOBUILDER_TENANT_ADDRESS": "1111tenant",
+                "RHOBUILDER_TENANT_NETWORK": "testnet",
+                "RHOBUILDER_EXPLORE_URL": "http://127.0.0.1:40403",
+            },
+            clear=False,
+        ):
+            row = launch_dsh._ui_row(
+                args_for(mode="web", workspace=str(self.workspace)),
+                launch_dsh.Command(["/usr/bin/rhobuilder"], "binary"),
+                launch_dsh.load_config(),
+            )
+        tenant = row["config"]["tenant"]
+        self.assertEqual(tenant["address"], "1111tenant")
+        self.assertEqual(tenant["network"], "testnet")
+        self.assertEqual(tenant["exploreUrl"], "http://127.0.0.1:40403")
+        self.assertNotIn("secret", json.dumps(tenant))
+
     def test_ui_row_passes_public_wallet_state(self) -> None:
         self._wallet("1111public")
         row = launch_dsh._ui_row(

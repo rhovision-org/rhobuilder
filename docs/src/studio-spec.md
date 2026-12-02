@@ -271,6 +271,9 @@ The deploy wallet is local and encrypted; it is not a second provider credential
 - The startup dialog requests the provider API key and the wallet together. A user MAY
   create a wallet, import an RWallet/MetaMask v3 keystore, or import a private key; the key
   becomes the deployer and the remaining ops roles are generated locally.
+- In a REV-gated gateway deployment the REV sign-in key is the deploy key. The browser
+  uploads only an encrypted V3 handoff; the gateway stores ciphertext; the tenant imports
+  it with the wallet password. Tenant address/network/explore URL are public env values.
 - The wallet password is entered at startup, held only in the studio host process memory,
   and is never written, logged, returned in a response or placed in a URL. Lock (or process
   exit) clears it. The host never decrypts the private key; it passes the password to the

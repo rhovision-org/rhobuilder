@@ -90,6 +90,18 @@ function walletPath(config) {
   return config?.wallet?.pathAbsolute || join(workspaceRoot(config), '.ops', 'wallet', 'wallet.json')
 }
 
+function walletIncomingPath(config) {
+  return join(dirname(walletPath(config)), 'incoming.json')
+}
+
+function walletTenant() {
+  return {
+    address: process.env.RHOBUILDER_TENANT_ADDRESS || '',
+    network: process.env.RHOBUILDER_TENANT_NETWORK || '',
+    exploreUrl: process.env.RHOBUILDER_EXPLORE_URL || '',
+  }
+}
+
 function releaseWallet() {
   if (walletSession.password) walletSession.password.fill(0)
   walletSession.password = null
@@ -416,6 +428,7 @@ function studioCatalog(ctx, config) {
     lastMode: readPreferences(config).lastMode,
     hosted: Boolean(config?.hosted),
     wallet: walletPublic(config),
+    ...(config?.tenant ? { tenant: config.tenant } : {}),
     dshHome: config?.dshHome || '',
     credentialStore: config?.credentialStore || '',
     storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
@@ -1115,6 +1128,7 @@ async function apiHandler(req, res, ctx, config) {
     '/studio/devnet',
     '/wallet/create',
     '/wallet/import',
+    '/wallet/import-incoming',
     '/wallet/unlock',
     '/wallet/lock',
     '/wallet/fund',
@@ -1197,6 +1211,15 @@ async function apiHandler(req, res, ctx, config) {
           balanceError = 'balance unavailable'
         }
       }
+      let incoming = existsSync(walletIncomingPath(config))
+      if (incoming && walletSession.password !== null) {
+        try {
+          unlinkSync(walletIncomingPath(config))
+          incoming = false
+        } catch {
+          // A stale incoming file is harmless; the import route validates it again.
+        }
+      }
       sendJson(res, 200, {
         schema: 'rhobuilder.wallet/v1',
         ok: true,
@@ -1205,6 +1228,8 @@ async function apiHandler(req, res, ctx, config) {
         locked: walletSession.password === null,
         address: walletSession.password === null ? '' : walletSession.address || '',
         networks: walletNetworks(config),
+        incoming,
+        tenant: walletTenant(),
         ...(balance ? { balance } : {}),
         ...(balanceError ? { balanceError } : {}),
       })
@@ -1226,6 +1251,11 @@ async function apiHandler(req, res, ctx, config) {
       if (!result.ok) {
         walletFailure(res, result)
         return
+      }
+      try {
+        unlinkSync(walletIncomingPath(config))
+      } catch {
+        // No handoff was waiting.
       }
       rememberWallet(password, result.address)
       sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
@@ -1264,8 +1294,115 @@ async function apiHandler(req, res, ctx, config) {
         walletFailure(res, result)
         return
       }
+      try {
+        unlinkSync(walletIncomingPath(config))
+      } catch {
+        // No handoff was waiting.
+      }
       rememberWallet(password, result.address)
       sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
+      return
+    }
+    if (path === '/wallet/import-incoming') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const password = typeof body.password === 'string' ? body.password : ''
+      if (!password) {
+        sendJson(res, 400, { ok: false, error: 'a wallet password is required' })
+        return
+      }
+      const incomingPath = walletIncomingPath(config)
+      if (!existsSync(incomingPath)) {
+        sendJson(res, 404, { ok: false, error: 'no sign-in wallet is waiting' })
+        return
+      }
+      let incoming
+      try {
+        incoming = readJson(incomingPath, null)
+      } catch {
+        incoming = null
+      }
+      if (
+        !incoming ||
+        typeof incoming !== 'object' ||
+        typeof incoming.address !== 'string' ||
+        !incoming.keystore ||
+        typeof incoming.keystore !== 'object'
+      ) {
+        sendJson(res, 400, { ok: false, error: 'the sign-in wallet file is invalid' })
+        return
+      }
+      const tenant = walletTenant()
+      if (!tenant.address) {
+        sendJson(res, 409, { ok: false, error: 'this studio has no REV sign-in address' })
+        return
+      }
+      if (incoming.address !== tenant.address) {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'the sign-in wallet does not match this tenant address',
+        })
+        return
+      }
+      if (walletSession.password !== null && walletSession.address === tenant.address) {
+        try {
+          unlinkSync(incomingPath)
+        } catch {
+          // The handoff was already consumed.
+        }
+        sendJson(res, 200, { ok: true, address: walletSession.address })
+        return
+      }
+      const status = await runWalletCli(config, [
+        'wallet',
+        'status',
+        '--out',
+        walletPath(config),
+      ])
+      let result
+      if (status.configured === true) {
+        if (status.address !== tenant.address) {
+          sendJson(res, 409, {
+            ok: false,
+            error: 'this tenant already has a different deploy wallet',
+          })
+          return
+        }
+        result = await runWalletCli(
+          config,
+          ['wallet', 'unlock', '--out', walletPath(config), '--password-stdin'],
+          { input: password },
+        )
+      } else {
+        result = await runWalletCli(
+          config,
+          ['wallet', 'import', '--out', walletPath(config), '--stdin'],
+          { input: JSON.stringify({ password, keystore: incoming.keystore }) },
+        )
+      }
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      if (result.address !== tenant.address) {
+        try {
+          unlinkSync(walletPath(config))
+        } catch {
+          // The mismatched wallet did not land.
+        }
+        sendJson(res, 409, {
+          ok: false,
+          error: 'the encrypted key does not match the tenant address',
+        })
+        return
+      }
+      try {
+        unlinkSync(incomingPath)
+      } catch {
+        // The handoff was already consumed.
+      }
+      rememberWallet(password, result.address)
+      sendJson(res, 200, { ok: true, address: result.address })
       return
     }
     if (path === '/wallet/unlock') {

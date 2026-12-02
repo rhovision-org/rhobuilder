@@ -2319,6 +2319,23 @@ fn wallet_unlock(json: bool, out: Option<&Path>, password_stdin: bool) -> ExitCo
     }
 }
 
+fn wallet_read_endpoint(
+    profile: &rhobuilder_chain::NetworkProfile,
+    network: &str,
+) -> Option<String> {
+    if let Ok(url) = std::env::var("RHOBUILDER_EXPLORE_URL") {
+        let url = url.trim().trim_end_matches('/');
+        let tenant_network = std::env::var("RHOBUILDER_TENANT_NETWORK").unwrap_or_default();
+        if !url.is_empty() && tenant_network == network {
+            return Some(url.to_string());
+        }
+    }
+    profile
+        .explore_endpoint
+        .clone()
+        .or_else(|| profile.endpoint.clone())
+}
+
 async fn wallet_balance(
     json: bool,
     registry_path: &Path,
@@ -2350,7 +2367,7 @@ async fn wallet_balance(
             )
         }
     };
-    let Some(endpoint) = profile.endpoint.clone() else {
+    let Some(endpoint) = wallet_read_endpoint(&profile, network) else {
         return fail(
             json,
             "NoEndpoint",
@@ -4162,6 +4179,66 @@ mod tests {
         .expect("manifest");
         assert!(!demo_project(&directory));
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn wallet_read_endpoint_prefers_the_profile_explore_endpoint() {
+        let mut profile = rhobuilder_chain::NetworkProfile {
+            schema: None,
+            network: "testnet".into(),
+            chain: "rholo".into(),
+            network_id: None,
+            shard_id: "/testnet".into(),
+            genesis_block_hash: None,
+            endpoint: Some("https://deploy.example".into()),
+            explore_endpoint: Some("https://read.example".into()),
+            status: "live".into(),
+            deploy: "gated".into(),
+            faucet: None,
+            phlo: None,
+            observed: None,
+        };
+        assert_eq!(
+            wallet_read_endpoint(&profile, "testnet").as_deref(),
+            Some("https://read.example")
+        );
+        profile.explore_endpoint = None;
+        assert_eq!(
+            wallet_read_endpoint(&profile, "testnet").as_deref(),
+            Some("https://deploy.example")
+        );
+    }
+
+    #[test]
+    fn wallet_read_endpoint_uses_a_matching_tenant_explore_url() {
+        let profile = rhobuilder_chain::NetworkProfile {
+            schema: None,
+            network: "testnet".into(),
+            chain: "rholo".into(),
+            network_id: None,
+            shard_id: "/testnet".into(),
+            genesis_block_hash: None,
+            endpoint: Some("https://deploy.example".into()),
+            explore_endpoint: None,
+            status: "live".into(),
+            deploy: "gated".into(),
+            faucet: None,
+            phlo: None,
+            observed: None,
+        };
+        std::env::set_var("RHOBUILDER_EXPLORE_URL", "http://read.example/");
+        std::env::set_var("RHOBUILDER_TENANT_NETWORK", "testnet");
+        assert_eq!(
+            wallet_read_endpoint(&profile, "testnet").as_deref(),
+            Some("http://read.example")
+        );
+        std::env::set_var("RHOBUILDER_TENANT_NETWORK", "devnet");
+        assert_eq!(
+            wallet_read_endpoint(&profile, "testnet").as_deref(),
+            Some("https://deploy.example")
+        );
+        std::env::remove_var("RHOBUILDER_EXPLORE_URL");
+        std::env::remove_var("RHOBUILDER_TENANT_NETWORK");
     }
 
     #[test]

@@ -39,8 +39,9 @@ The main risks are:
   `<workspace>/.ops/wallet/wallet.json`, mode 0600. The plaintext key is never written; the
   public deployer address is stored beside the ciphertext. The wallet password is held only
   in the studio host process memory and is never logged, returned, placed in a URL or
-  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. See
-  [Wallet and deploys](wallet.md).
+  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. In a
+  REV-gated gateway deployment the browser encrypts the sign-in key and uploads only the V3
+  ciphertext; the gateway never sees the key or password. See [Wallet and deploys](wallet.md).
 - Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
   `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
   path, never the key or a masked preview.

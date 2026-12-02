@@ -32,6 +32,10 @@ pub struct NetworkProfile {
     pub genesis_block_hash: Option<String>,
     #[serde(default)]
     pub endpoint: Option<String>,
+    /// Optional read-only endpoint for exploratory reads (REV balance, registry).
+    /// Deploy/status continue to use `endpoint`.
+    #[serde(default)]
+    pub explore_endpoint: Option<String>,
     pub status: String,
     pub deploy: String,
     #[serde(default)]
@@ -379,6 +383,7 @@ mod tests {
                 "133b1d307b1750129cf0cfb69c4c8f950da21c4e8db2a6a076464d0ccfd98d44".into(),
             ),
             endpoint: Some("https://testnet.rhobot.net".into()),
+            explore_endpoint: None,
             status: "live".into(),
             deploy: "gated".into(),
             faucet: Some(Faucet {
@@ -457,11 +462,16 @@ mod tests {
           "schema":"rhobuilder.network/v1","network":"testnet","chain":"rholo",
           "networkId":"testnet-133b1d307b175012","shardId":"/testnet",
           "genesisBlockHash":"133b","endpoint":"https://testnet.rhobot.net",
+          "exploreEndpoint":"http://127.0.0.1:40403",
           "status":"live","deploy":"gated"
         }"#;
         let parsed: NetworkProfile = serde_json::from_str(text).expect("profile");
         assert_eq!(parsed.shard_id, "/testnet");
         assert_eq!(parsed.deploy, "gated");
+        assert_eq!(
+            parsed.explore_endpoint.as_deref(),
+            Some("http://127.0.0.1:40403")
+        );
     }
 
     #[test]

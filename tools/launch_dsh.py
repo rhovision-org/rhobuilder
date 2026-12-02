@@ -353,6 +353,16 @@ def wallet_path(args: argparse.Namespace) -> Path:
     return (workspace / ".ops" / "wallet" / "wallet.json").resolve()
 
 
+def tenant_public() -> dict[str, str]:
+    """Public tenant identity supplied by the REV gateway; never a secret."""
+    tenant = {
+        "address": os.environ.get("RHOBUILDER_TENANT_ADDRESS", "").strip(),
+        "network": os.environ.get("RHOBUILDER_TENANT_NETWORK", "").strip(),
+        "exploreUrl": os.environ.get("RHOBUILDER_EXPLORE_URL", "").strip(),
+    }
+    return {key: value for key, value in tenant.items() if value}
+
+
 def wallet_public(args: argparse.Namespace) -> tuple[bool, str]:
     """Read only the public address fields of the wallet; never the ciphertext."""
     path = wallet_path(args)
@@ -1244,6 +1254,7 @@ def _ui_row(
                 "configured": wallet_configured,
                 **({"address": wallet_address} if wallet_configured else {}),
             },
+            **({"tenant": tenant_public()} if tenant_public() else {}),
             **({"legacyKeyHome": display_path(legacy[0])} if legacy else {}),
             "docsRoot": str((ROOT / "docs" / "book").resolve()),
             "defaults": {

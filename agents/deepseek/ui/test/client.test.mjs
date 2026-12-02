@@ -273,6 +273,27 @@ test('the deploy wallet card offers local create and import', () => {
   assert.match(words, /password is held only in this session|never written/i)
 })
 
+test('the wallet card offers the gateway sign-in key before a second wallet', () => {
+  const { WalletCard } = load().internals
+  const tree = expand(
+    WalletCard({
+      ctx: {},
+      compact: true,
+      initial: {
+        configured: false,
+        locked: true,
+        incoming: true,
+        tenant: { address: '1111tenant', network: 'testnet' },
+      },
+    }),
+  )
+  const words = text(tree)
+  assert.match(words, /Signed in as 1111tenant on testnet/)
+  assert.match(words, /Use the REV key you signed in with/)
+  assert.match(words, /Import sign-in key/)
+  assert.match(words, /encrypted copy/)
+})
+
 test('readiness rows expose fixes and provider setup', () => {
   const { Readiness } = load().internals
   const tree = expand(

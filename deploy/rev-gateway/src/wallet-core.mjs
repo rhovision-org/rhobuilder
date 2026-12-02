@@ -4,6 +4,7 @@
 
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
@@ -55,6 +56,103 @@ export function publicKeyBytes(publicKeyHex) {
   const bytes = unhex(publicKeyHex);
   if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("expected an uncompressed 65-byte public key");
   return bytes;
+}
+
+function randomBytes(length) {
+  const out = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(out);
+  return out;
+}
+
+function concatBytes(...parts) {
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+/** The Ethereum address field carried in a v3 keystore (not the REV address). */
+export function ethAddressOfPublicKey(publicKeyHex) {
+  return hex(keccak_256(publicKeyBytes(publicKeyHex).slice(1))).slice(-40);
+}
+
+export const ethAddressOf = (secretHex) => ethAddressOfPublicKey(publicKeyOf(secretHex));
+
+const SCRYPT = { N: 1 << 14, r: 8, p: 1, dkLen: 32 };
+
+/**
+ * Encrypt a 32-byte key into a Web3 v3 keystore, matching the Rust wallet import:
+ * scrypt-derived key, AES-128-CTR (full 128-bit counter) and a keccak MAC.
+ * The password and plaintext never leave the browser page.
+ */
+export async function encryptKeystore(secretHex, password, addressHex = "") {
+  const secret = unhex(secretHex);
+  if (secret.length !== 32) throw new Error("secret is not 32 bytes");
+  if (!password || password.length < 8) throw new Error("password must be at least 8 characters");
+  const salt = randomBytes(32);
+  const iv = randomBytes(16);
+  const id = randomBytes(16);
+  const derived = await scryptAsync(utf8(password), salt, SCRYPT);
+  const key = await globalThis.crypto.subtle.importKey("raw", derived.slice(0, 16), "AES-CTR", false, [
+    "encrypt",
+  ]);
+  const ciphertext = new Uint8Array(
+    await globalThis.crypto.subtle.encrypt(
+      { name: "AES-CTR", counter: iv, length: 128 },
+      key,
+      secret,
+    ),
+  );
+  const mac = keccak_256(concatBytes(derived.slice(16, 32), ciphertext));
+  const eth = addressHex || ethAddressOf(secretHex);
+  return JSON.stringify({
+    version: 3,
+    id: hex(id),
+    address: eth.toLowerCase(),
+    crypto: {
+      ciphertext: hex(ciphertext),
+      cipherparams: { iv: hex(iv) },
+      cipher: "aes-128-ctr",
+      kdf: "scrypt",
+      kdfparams: { dklen: 32, n: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, salt: hex(salt) },
+      mac: hex(mac),
+    },
+  });
+}
+
+/** Decrypt for round-trip tests and local verification; the Rust CLI is the real importer. */
+export async function decryptKeystore(document, password) {
+  const keystore = typeof document === "string" ? JSON.parse(document) : document;
+  if (keystore?.version !== 3) throw new Error("unsupported keystore version");
+  if (keystore.crypto?.cipher !== "aes-128-ctr" || keystore.crypto?.kdf !== "scrypt") {
+    throw new Error("unsupported keystore cipher/kdf");
+  }
+  const params = keystore.crypto.kdfparams;
+  const salt = unhex(params.salt);
+  const iv = unhex(keystore.crypto.cipherparams.iv);
+  const ciphertext = unhex(keystore.crypto.ciphertext);
+  const derived = await scryptAsync(utf8(password), salt, {
+    N: params.n,
+    r: params.r,
+    p: params.p,
+    dkLen: params.dklen,
+  });
+  const mac = hex(keccak_256(concatBytes(derived.slice(16, 32), ciphertext)));
+  if (mac !== String(keystore.crypto.mac).toLowerCase()) throw new Error("wrong password or corrupt keystore");
+  const key = await globalThis.crypto.subtle.importKey("raw", derived.slice(0, 16), "AES-CTR", false, [
+    "decrypt",
+  ]);
+  const secret = new Uint8Array(
+    await globalThis.crypto.subtle.decrypt(
+      { name: "AES-CTR", counter: iv, length: 128 },
+      key,
+      ciphertext,
+    ),
+  );
+  return hex(secret);
 }
 
 function base58(bytes) {

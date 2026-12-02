@@ -1097,10 +1097,12 @@ const WALLET_EMPTY = {
   address: '',
   networks: [],
   balance: null,
+  incoming: false,
+  tenant: {},
 }
 
-function WalletCard({ ctx, compact = false, onChanged }) {
-  const [wallet, setWallet] = React.useState(WALLET_EMPTY)
+function WalletCard({ ctx, compact = false, onChanged, initial }) {
+  const [wallet, setWallet] = React.useState({ ...WALLET_EMPTY, ...(initial || {}) })
   const [network, setNetwork] = React.useState('testnet')
   const [mode, setMode] = React.useState('unlock')
   const [password, setPassword] = React.useState('')
@@ -1127,6 +1129,13 @@ function WalletCard({ ctx, compact = false, onChanged }) {
   React.useEffect(() => {
     void refresh()
   }, [network])
+
+  React.useEffect(() => {
+    const tenantNetwork = wallet.tenant?.network
+    if (['devnet', 'testnet', 'mainnet'].includes(tenantNetwork) && tenantNetwork !== network) {
+      setNetwork(tenantNetwork)
+    }
+  }, [wallet.tenant?.network])
 
   const run = async (action, success) => {
     setBusy(true)
@@ -1184,6 +1193,17 @@ function WalletCard({ ctx, compact = false, onChanged }) {
     return run(
       () => walletPost('/wallet/import', body),
       'Wallet imported and encrypted locally.',
+    )
+  }
+
+  const importIncoming = () => {
+    if (!password) {
+      setError('Enter the studio wallet password you chose at sign-in.')
+      return
+    }
+    return run(
+      () => walletPost('/wallet/import-incoming', { password }),
+      'Sign-in key imported. This same REV key now signs your studio deploys.',
     )
   }
 
@@ -1270,6 +1290,59 @@ function WalletCard({ ctx, compact = false, onChanged }) {
       h('p', { style: { color: ERROR, margin: '6px 0 0', fontSize: 13 } }, error),
     notice &&
       h('p', { style: { color: OK, margin: '6px 0 0', fontSize: 13 } }, notice),
+    wallet.tenant?.address &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        `Signed in as ${wallet.tenant.address}${wallet.tenant.network ? ` on ${wallet.tenant.network}` : ''}.`,
+      ),
+    wallet.tenant?.network &&
+      !['devnet', 'testnet', 'mainnet'].includes(wallet.tenant.network) &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: 0, fontSize: 12 } },
+        `Studio deploys support devnet, testnet and mainnet; the tenant is signed in on ${wallet.tenant.network}.`,
+      ),
+    wallet.incoming &&
+      wallet.locked &&
+      h(
+        'div',
+        {
+          style: {
+            display: 'grid',
+            gap: 8,
+            marginTop: 8,
+            padding: 10,
+            borderRadius: 8,
+            border: `1px solid ${BORDER}`,
+            background: 'rgba(15,118,110,0.06)',
+          },
+        },
+        h(Badge, { tone: 'ok' }, 'Sign-in key ready'),
+        h(
+          'p',
+          { style: { margin: 0, fontSize: 13 } },
+          'Use the REV key you signed in with. The gateway stored only an encrypted copy; enter the studio wallet password you chose at sign-in.',
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+          h('input', {
+            type: 'password',
+            autoComplete: 'current-password',
+            placeholder: 'Studio wallet password',
+            value: password,
+            onChange: (event) => setPassword(event.target.value),
+            style: { ...field, flex: '1 1 180px' },
+          }),
+          action('Import sign-in key', importIncoming, true),
+        ),
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
+          'Use a different key only if you deliberately want a separate deploy wallet; it needs its own REV funding.',
+        ),
+      ),
     wallet.configured
       ? h(
           'div',
@@ -3978,7 +4051,8 @@ window.__ModuleLoader__.load({
                   loadWallet('testnet', false).catch(() => null),
                 ])
                 if (!live) return
-                const walletPending = !wallet || wallet.configured !== true || wallet.locked !== false
+                const walletPending =
+                  !wallet || wallet.incoming === true || wallet.configured !== true || wallet.locked !== false
                 setWalletNeedsSetup(walletPending)
                 if (routes.ok && routes.value.some((route) => route.id === 'rhobuilder-gateway')) {
                   setFirstRun(walletPending)
@@ -4063,7 +4137,8 @@ window.__ModuleLoader__.load({
               setKeyValue('')
               setSaved(true)
               const wallet = await loadWallet('testnet', false).catch(() => null)
-              const pending = !wallet || wallet.configured !== true || wallet.locked !== false
+              const pending =
+                !wallet || wallet.incoming === true || wallet.configured !== true || wallet.locked !== false
               setWalletNeedsSetup(pending)
               setFirstRun(pending)
               bumpProviderSetupVersion()
@@ -4141,7 +4216,12 @@ window.__ModuleLoader__.load({
             },
             onWalletChanged: async () => {
               const wallet = await loadWallet('testnet', false).catch(() => null)
-              setWalletNeedsSetup(!wallet || wallet.configured !== true || wallet.locked !== false)
+              setWalletNeedsSetup(
+                !wallet ||
+                  wallet.incoming === true ||
+                  wallet.configured !== true ||
+                  wallet.locked !== false,
+              )
             },
           })
         }

@@ -64,6 +64,15 @@
         <p class="mono" id="key-address">No key loaded.</p>
       </div>
 
+      <label class="field">
+        <span>Studio wallet password</span>
+        <input id="wallet-password" type="password" autocomplete="new-password"
+          placeholder="At least 8 characters">
+        <span class="hint">Your sign-in REV key is also your studio deploy key. The browser
+          encrypts it with this password; the gateway stores only the encrypted copy. You
+          will enter the password once more in the studio.</span>
+      </label>
+
       <div class="actions">
         <button class="button primary" id="sign-in" type="button">Sign the challenge</button>
         <a class="button ghost" href="/vault">Vault</a>

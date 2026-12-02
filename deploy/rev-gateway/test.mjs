@@ -37,6 +37,27 @@ test("deploy signatures verify and refuse changed data", () => {
   assert.equal(W.verifyDeploy(pub, { ...data, term: data.term + " " }, signature), false);
 });
 
+test("v3 keystore encryption round-trips and refuses a wrong password", async () => {
+  const key = W.generateKey();
+  const document = await W.encryptKeystore(key, "correct horse");
+  const parsed = JSON.parse(document);
+  assert.equal(parsed.version, 3);
+  assert.equal(parsed.crypto.cipher, "aes-128-ctr");
+  assert.equal(parsed.crypto.kdf, "scrypt");
+  assert.equal(parsed.address, W.ethAddressOf(key));
+  assert.doesNotMatch(document, /"secret"|correct horse/);
+  assert.equal(await W.decryptKeystore(document, "correct horse"), key);
+  await assert.rejects(() => W.decryptKeystore(document, "wrong password"), /wrong password/);
+  await assert.rejects(() => W.encryptKeystore(key, "short"), /at least 8/);
+});
+
+test("v3 keystore rejects a non-scrypt or non-CTR cipher", async () => {
+  const key = W.generateKey();
+  const parsed = JSON.parse(await W.encryptKeystore(key, "correct horse"));
+  parsed.crypto.cipher = "aes-256-gcm";
+  await assert.rejects(() => W.decryptKeystore(parsed, "correct horse"), /unsupported/);
+});
+
 test("canonical JSON is stable and vault terms carry no escaped payload", () => {
   assert.equal(W.canonicalJson({ b: 1, a: 2 }), W.canonicalJson({ a: 2, b: 1 }));
   const value = W.base64Utf8(W.canonicalJson({ format: "rhobuilder.vault/v1", files: {} }));

@@ -3,6 +3,7 @@
   const sessionKey = "rb_secret";
   let config = null;
   let current = null;
+  let walletReadyFor = null;
 
   const setError = (message) => {
     $("login-error").textContent = message || "";
@@ -47,6 +48,25 @@
     const data = await res.json();
     showSession(data);
     return data;
+  };
+
+  const uploadWallet = async () => {
+    if (!current?.tenantUrl) throw new Error("sign in before preparing the studio wallet");
+    const secret = sessionStorage.getItem(sessionKey);
+    if (!secret) throw new Error("the sign-in key is no longer in this tab");
+    const password = $("wallet-password").value;
+    if (password.length < 8) throw new Error("use at least 8 characters for the studio wallet password");
+    const keystore = JSON.parse(await RBWallet.encryptKeystore(secret, password));
+    const response = await fetch("/api/wallet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address: current.address, keystore }),
+    }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
+    if (!response.ok) throw new Error(response.data.error || "wallet handoff failed");
+    walletReadyFor = current.address;
+    $("wallet-password").value = "";
+    $("session-key-state").textContent =
+      `Wallet encrypted for tenant ${current.address}. Open the studio and enter the password once.`;
   };
 
   const loadConfig = async () => {
@@ -101,6 +121,10 @@
       setError("Generate or paste a secp256k1 key first.");
       return;
     }
+    if ($("wallet-password").value.length < 8) {
+      setError("Use at least 8 characters for the studio wallet password.");
+      return;
+    }
     const network = $("network").value;
     const button = $("sign-in");
     button.disabled = true;
@@ -130,6 +154,7 @@
       $("balance-note").textContent = `${login.data.balance} drops on ${login.data.network}`;
       $("balance-note").className = "tag";
       await loadSession();
+      await uploadWallet();
     } catch (error) {
       setError(error.message);
     } finally {
@@ -138,10 +163,31 @@
     }
   });
 
+  $("wallet-password").addEventListener("input", () => {
+    walletReadyFor = null;
+  });
+
+  $("open-studio").addEventListener("click", async (event) => {
+    if (walletReadyFor === current?.address) return;
+    event.preventDefault();
+    setError("");
+    const popup = window.open("about:blank", "_blank");
+    try {
+      await uploadWallet();
+      if (popup) popup.location = current.tenantUrl;
+      else setError("Allow the studio tab, then open the studio again.");
+    } catch (error) {
+      if (popup) popup.close();
+      setError(error.message);
+    }
+  });
+
   $("sign-out").addEventListener("click", async () => {
     await fetch("/api/logout", { method: "POST" }).catch(() => {});
     sessionStorage.removeItem(sessionKey);
     $("secret").value = "";
+    $("wallet-password").value = "";
+    walletReadyFor = null;
     current = null;
     $("session-card").hidden = true;
     $("balance-note").textContent = "No key loaded";

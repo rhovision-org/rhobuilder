@@ -107,8 +107,11 @@ secp256k1 challenge proves control of an address; the gateway checks the live
 `DSH_HOME` and one workspace. The vault page saves workspace files to the user's own
 signed registry slot: the browser signs the deploy and the user pays phlo. Provider keys
 and live DSH sessions stay in the tenant's local credential store and are never written
-on chain. See `deploy/rev-gateway/README.md` for topology, wildcard DNS/certificate,
-network failover, limits and operations.
+on chain. The same REV key becomes the tenant deploy wallet: the browser uploads only an
+encrypted V3 keystore, and the tenant imports it with the wallet password. The tenant env
+carries the public address, network and explore URL so wallet balance reads use the same
+node as the login gate. See `deploy/rev-gateway/README.md` for topology, wildcard
+DNS/certificate, network failover, limits and operations.
 
 ## What this deployment does not do
 

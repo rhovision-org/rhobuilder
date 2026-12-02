@@ -415,6 +415,22 @@ async function stopOldest(excludeId) {
   return false;
 }
 
+function tenantEnvPath(id) {
+  return path.join(TENANT_ENV_DIR, `${id}.env`);
+}
+
+async function writeTenantEnv(record, network) {
+  await fsp.mkdir(TENANT_ENV_DIR, { recursive: true, mode: 0o700 });
+  const exploreUrl = String(network.exploreUrl || network.url || "").replace(/\/+$/, "");
+  const lines = [
+    `RHOBUILDER_PORT=${record.port}`,
+    `RHOBUILDER_TENANT_ADDRESS=${record.address}`,
+    `RHOBUILDER_TENANT_NETWORK=${network.id}`,
+    `RHOBUILDER_EXPLORE_URL=${exploreUrl}`,
+  ];
+  await fsp.writeFile(tenantEnvPath(record.id), `${lines.join("\n")}\n`, { mode: 0o600 });
+}
+
 async function ensureTenant({ address, publicKey, network }) {
   const id = tenantIdFor(network, address);
   let record = tenants[id];
@@ -429,12 +445,7 @@ async function ensureTenant({ address, publicKey, network }) {
       lastSeen: Date.now(),
     };
     tenants[id] = record;
-    await fsp.mkdir(TENANT_ENV_DIR, { recursive: true, mode: 0o700 });
-    await fsp.writeFile(
-      path.join(TENANT_ENV_DIR, `${id}.env`),
-      `RHOBUILDER_PORT=${record.port}\n`,
-      { mode: 0o600 },
-    );
+    await writeTenantEnv(record, network);
     saveTenants();
     console.log(`tenant ${id}: created on port ${record.port}`);
   }
@@ -442,6 +453,7 @@ async function ensureTenant({ address, publicKey, network }) {
   record.address = address;
   record.publicKey = publicKey;
   record.network = network.id;
+  await writeTenantEnv(record, network);
   saveTenants();
 
   if (!(await isActive(id))) {
@@ -449,13 +461,8 @@ async function ensureTenant({ address, publicKey, network }) {
     if (active >= MAX_ACTIVE && !(await stopOldest(id))) {
       throw new Error("all studio slots are busy; try again shortly");
     }
-    if (!fs.existsSync(path.join(TENANT_ENV_DIR, `${id}.env`))) {
-      await fsp.mkdir(TENANT_ENV_DIR, { recursive: true, mode: 0o700 });
-      await fsp.writeFile(
-        path.join(TENANT_ENV_DIR, `${id}.env`),
-        `RHOBUILDER_PORT=${record.port}\n`,
-        { mode: 0o600 },
-      );
+    if (!fs.existsSync(tenantEnvPath(id))) {
+      await writeTenantEnv(record, network);
     }
     // The launcher writes the token URL before DSH is listening. Drop the previous
     // process's URL so the wait below cannot accept a stale token and hand the user
@@ -673,6 +680,57 @@ async function handleApi(req, res, url) {
       balance: amount,
       tenantUrl: tenant.url,
     });
+  }
+  if (pathname === "/api/wallet" && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin refused" });
+    const s = requireSession(req, res);
+    if (!s) return;
+    let body;
+    try {
+      body = await readJson(req, 64 * 1024);
+    } catch (error) {
+      return json(res, 400, { ok: false, error: error.message });
+    }
+    if (String(body.address || "") !== s.address) {
+      return json(res, 400, { ok: false, error: "wallet address does not match this session" });
+    }
+    const keystore = body.keystore;
+    if (!keystore || typeof keystore !== "object" || Array.isArray(keystore)) {
+      return json(res, 400, { ok: false, error: "keystore must be a JSON object" });
+    }
+    if (keystore.version !== 3) return json(res, 400, { ok: false, error: "unsupported keystore version" });
+    const cryptoBlock = keystore.crypto;
+    if (
+      !cryptoBlock ||
+      cryptoBlock.cipher !== "aes-128-ctr" ||
+      cryptoBlock.kdf !== "scrypt" ||
+      typeof cryptoBlock.ciphertext !== "string" ||
+      typeof cryptoBlock.mac !== "string" ||
+      !/^[0-9a-f]+$/i.test(cryptoBlock.ciphertext) ||
+      !/^[0-9a-f]+$/i.test(cryptoBlock.mac)
+    ) {
+      return json(res, 400, { ok: false, error: "unsupported keystore cipher/kdf" });
+    }
+    if (cryptoBlock.ciphertext.length !== 64) {
+      return json(res, 400, { ok: false, error: "keystore ciphertext is not a 32-byte key" });
+    }
+    if (JSON.stringify(body).match(/"(secret|privateKey|private_key|passphrase|password)"\s*:/i)) {
+      return json(res, 400, { ok: false, error: "keystore contains a plaintext field" });
+    }
+    const record = tenants[s.tenantId];
+    if (!record) return json(res, 404, { ok: false, error: "tenant not found" });
+    const walletDir = path.join(workspaceFor(record), ".ops", "wallet");
+    try {
+      await fsp.mkdir(walletDir, { recursive: true, mode: 0o755 });
+      const target = path.join(walletDir, "incoming.json");
+      await fsp.writeFile(target, `${JSON.stringify({ address: s.address, keystore })}\n`, {
+        mode: 0o644,
+      });
+      await fsp.chmod(target, 0o644);
+    } catch (error) {
+      return json(res, 500, { ok: false, error: `wallet handoff failed: ${error.message}` });
+    }
+    return json(res, 200, { ok: true, stored: true });
   }
   if (pathname === "/api/logout" && req.method === "POST") {
     const s = sessionFrom(req);

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Align the REV gateway and the studio wallet on one key: the gateway login now encrypts
+  the sign-in key as a V3 keystore and hands only ciphertext to the tenant, which imports
+  it with the wallet password. Tenant env carries the public address, network and explore
+  URL; wallet balance uses the explore endpoint and no longer hits the exhausted testnet
+  node. The duplicate `public-deployment-flags` branch is superseded by `c458a8e`.
 - Ask for both local keys on first run: the model-provider API key and an encrypted REV
   deploy wallet. Add `rhobuilder wallet create|import|status|unlock|balance|fund` and
   `deploy execute --wallet --password-stdin`; the wallet is a scrypt/AES-CTR/keccak
