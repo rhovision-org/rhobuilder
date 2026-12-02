@@ -151,8 +151,6 @@
 
   Promise.all([loadConfig(), loadSession()])
     .then(() => {
-      const secret = sessionStorage.getItem(sessionKey);
-      if (secret) $("secret").value = secret;
       setKeyState();
     })
     .catch((error) => setError(error.message));

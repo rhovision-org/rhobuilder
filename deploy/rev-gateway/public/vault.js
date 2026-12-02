@@ -210,8 +210,6 @@
         return;
       }
       $("vault-address").textContent = `${value.address} · ${value.network}`;
-      const stored = secretOf();
-      if (stored) $("secret").value = stored;
       showKey();
       return refresh();
     })
