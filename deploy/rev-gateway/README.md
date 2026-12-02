@@ -35,6 +35,24 @@ tenant imports it.
    workspace, credential store and loopback port. There is one DSH process per
    tenant; DSH is never shared between REV identities.
 
+### Test-network faucet
+
+On a writable network with a `faucet` entry, the login page shows **Get test REV**.
+The browser posts only the derived REV address to `POST /api/faucet`; the gateway
+calls the network's faucet, waits for the faucet deploy to succeed, and records a
+short-lived grant tied to that address. The browser then signs the normal login
+challenge and continues automatically. This avoids the usual copy-address →
+leave-the-site → faucet → wait → return loop.
+
+The faucet grant allows login while the REV balance is still waiting for
+finality on a test network. It is not a real-value faucet and it never bypasses
+the signature check: only the key that controls the address can use the grant.
+Grants expire (`FAUCET_GRANT_TTL_MS`, default 30 minutes). Requests are limited
+per address (`FAUCET_COOLDOWN_MS`, default 10 minutes) and per connection
+(`FAUCET_IP_LIMIT`/`FAUCET_IP_WINDOW_MS`, default 10 per hour), and concurrent
+requests for the same address are refused. The faucet is enabled only for
+networks whose config has a `faucet` URL and `writable: true`; history has none.
+
 ### One key for login and deploys
 
 The same REV key also becomes the tenant's rhobuilder deploy wallet. The login
@@ -118,7 +136,11 @@ chain. Copy it to `/etc/rhobuilder/networks.json`. Each entry may set:
   "exploreUrl": "http://167.99.43.214:40403",
   "deployUrl": null,
   "shard": "/testnet",
-  "writable": true
+  "writable": true,
+  "faucet": {
+    "url": "https://testnet.rhobot.net/api/v1/faucet",
+    "amount": 30000000
+  }
 }
 ```
 
@@ -126,7 +148,10 @@ chain. Copy it to `/etc/rhobuilder/networks.json`. Each entry may set:
 reads, and `deployUrl` overrides the deploy endpoint. The testnet entry points
 reads at node B because node A's explore budget is currently exhausted; replace
 that with a local observer or HTTPS endpoint for production. `writable: false`
-disables vault saves on that chain.
+disables vault saves on that chain. A `faucet` entry enables the **Get test REV**
+button for that network; omit it or use `writable: false` to leave the faucet
+off. The faucet URL is trusted configuration; do not expose an arbitrary
+user-supplied URL.
 
 The gateway writes the selected network’s `exploreUrl` into the tenant env, so the
 studio wallet balance uses the same read node as login. Studio **deploys** still use the
@@ -171,6 +196,11 @@ MAX_ACTIVE=3
 IDLE_MINUTES=30
 MIN_BALANCE_DROPS=1
 PHLO_LIMIT=2000000
+# Optional faucet limits (defaults shown). Faucets are configured per network.
+FAUCET_COOLDOWN_MS=600000
+FAUCET_IP_LIMIT=10
+FAUCET_IP_WINDOW_MS=3600000
+FAUCET_GRANT_TTL_MS=1800000
 ```
 
 Install `rhobuilder-broker.service` and `rhobuilder-tenant@.service` from this

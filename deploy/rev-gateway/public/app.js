@@ -69,6 +69,18 @@
       `Wallet encrypted for tenant ${current.address}. Open the studio and enter the password once.`;
   };
 
+  const networkById = (id) => config?.networks?.find((network) => network.id === id) || null;
+
+  const updateFaucet = () => {
+    const network = networkById($("network").value);
+    const available = Boolean(network?.writable && network?.faucet);
+    $("faucet").hidden = !available;
+    $("faucet-note").hidden = !available;
+    $("faucet-note").textContent = available
+      ? `The ${network.label} faucet can send test REV to the loaded key.`
+      : "";
+  };
+
   const loadConfig = async () => {
     config = await fetch("/api/config", { cache: "no-store" }).then((r) => r.json());
     const select = $("network");
@@ -80,6 +92,69 @@
       select.append(option);
     }
     if (!select.value && config.networks[0]) select.value = config.networks[0].id;
+    updateFaucet();
+  };
+
+  const validateStart = () => {
+    setError("");
+    const loaded = setKeyState();
+    if (!loaded) {
+      setError("Generate or paste a secp256k1 key first.");
+      return null;
+    }
+    if ($("wallet-password").value.length < 8) {
+      setError("Use at least 8 characters for the studio wallet password.");
+      return null;
+    }
+    return loaded;
+  };
+
+  const signIn = async () => {
+    setError("");
+    const loaded = validateStart();
+    if (!loaded) return false;
+    const network = $("network").value;
+    const button = $("sign-in");
+    const faucetButton = $("faucet");
+    button.disabled = true;
+    faucetButton.disabled = true;
+    button.textContent = "Waiting for the node…";
+    try {
+      const challenge = await fetch("/api/challenge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ network }),
+      }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
+      if (!challenge.ok) throw new Error(challenge.data.error || "could not get a challenge");
+      const signature = RBWallet.signChallenge(loaded.secret, challenge.data.challenge);
+      const login = await fetch("/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: challenge.data.id,
+          network,
+          publicKey: loaded.publicKey,
+          signature,
+        }),
+      }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
+      if (!login.ok) {
+        const hint = login.data.balance != null ? ` (balance ${login.data.balance} drops)` : "";
+        throw new Error((login.data.error || "sign-in refused") + hint);
+      }
+      const source = login.data.balanceSource === "faucet" ? " (faucet; finality pending)" : "";
+      $("balance-note").textContent = `${login.data.balance} drops on ${login.data.network}${source}`;
+      $("balance-note").className = "tag";
+      await loadSession();
+      await uploadWallet();
+      return true;
+    } catch (error) {
+      setError(error.message);
+      return false;
+    } finally {
+      button.disabled = false;
+      faucetButton.disabled = false;
+      button.textContent = "Sign the challenge";
+    }
   };
 
   $("generate").addEventListener("click", () => {
@@ -114,54 +189,41 @@
     setKeyState();
   });
 
-  $("sign-in").addEventListener("click", async () => {
+  $("network").addEventListener("change", updateFaucet);
+
+  $("faucet").addEventListener("click", async () => {
     setError("");
-    const loaded = setKeyState();
-    if (!loaded) {
-      setError("Generate or paste a secp256k1 key first.");
-      return;
-    }
-    if ($("wallet-password").value.length < 8) {
-      setError("Use at least 8 characters for the studio wallet password.");
-      return;
-    }
+    const loaded = validateStart();
+    if (!loaded) return;
     const network = $("network").value;
-    const button = $("sign-in");
+    const selected = networkById(network);
+    if (!selected?.writable || !selected?.faucet) {
+      setError(`${selected?.label || network} has no faucet configured.`);
+      return;
+    }
+    const button = $("faucet");
     button.disabled = true;
-    button.textContent = "Waiting for the node…";
+    button.textContent = "Requesting test REV…";
     try {
-      const challenge = await fetch("/api/challenge", {
+      const response = await fetch("/api/faucet", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ network }),
+        body: JSON.stringify({ network, address: loaded.address }),
       }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
-      if (!challenge.ok) throw new Error(challenge.data.error || "could not get a challenge");
-      const signature = RBWallet.signChallenge(loaded.secret, challenge.data.challenge);
-      const login = await fetch("/api/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          id: challenge.data.id,
-          network,
-          publicKey: loaded.publicKey,
-          signature,
-        }),
-      }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
-      if (!login.ok) {
-        const hint = login.data.balance != null ? ` (balance ${login.data.balance} drops)` : "";
-        throw new Error((login.data.error || "sign-in refused") + hint);
-      }
-      $("balance-note").textContent = `${login.data.balance} drops on ${login.data.network}`;
+      if (!response.ok) throw new Error(response.data.error || "faucet refused");
+      const amount = Number(response.data.amount || 0).toLocaleString();
+      $("balance-note").textContent = `Faucet sent ${amount} drops; signing in…`;
       $("balance-note").className = "tag";
-      await loadSession();
-      await uploadWallet();
+      await signIn();
     } catch (error) {
       setError(error.message);
     } finally {
       button.disabled = false;
-      button.textContent = "Sign the challenge";
+      button.textContent = "Get test REV";
     }
   });
+
+  $("sign-in").addEventListener("click", signIn);
 
   $("wallet-password").addEventListener("input", () => {
     walletReadyFor = null;
@@ -198,6 +260,7 @@
   Promise.all([loadConfig(), loadSession()])
     .then(() => {
       setKeyState();
+      updateFaucet();
     })
     .catch((error) => setError(error.message));
 })();

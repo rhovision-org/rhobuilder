@@ -11,6 +11,15 @@ test("public key, REV address and registry slot agree", () => {
   assert.match(W.registryUriOf(key), /^rho:id:[a-z0-9]+$/);
 });
 
+test("REV address validation accepts generated address and rejects a mutation", () => {
+  const key = W.generateKey();
+  const address = W.revAddressOf(key);
+  assert.equal(W.isRevAddress(address), true);
+  assert.equal(W.isRevAddress(address.slice(0, -1) + (address.endsWith("1") ? "2" : "1")), false);
+  assert.equal(W.isRevAddress("not-a-rev-address"), false);
+  assert.equal(W.isRevAddress(""), false);
+});
+
 test("challenge signatures verify and refuse a changed challenge", () => {
   const key = W.generateKey();
   const pub = W.publicKeyOf(key);
