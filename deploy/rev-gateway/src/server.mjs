@@ -795,6 +795,13 @@ async function handleApi(req, res, url) {
       const file = safeWorkspacePath(root, body.path);
       await fsp.mkdir(path.dirname(file), { recursive: true });
       const stat = await fsp.stat(root);
+      // A restore may create nested directories as root. Give every new parent
+      // back to the DynamicUser so the studio can keep editing the file.
+      let parent = path.dirname(file);
+      while (parent.startsWith(root + path.sep)) {
+        await fsp.chown(parent, stat.uid, stat.gid);
+        parent = path.dirname(parent);
+      }
       const temp = `${file}.${process.pid}.tmp`;
       await fsp.writeFile(temp, entry.content, { mode: 0o600 });
       await fsp.chown(temp, stat.uid, stat.gid);
