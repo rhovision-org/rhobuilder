@@ -46,6 +46,7 @@ formal-check:
 	fi
 	$(PY) tools/check_vendored.py
 	$(PY) tools/check_obligations.py
+	$(PY) tools/check_axioms.py
 
 unit-all:
 	$(PY) harness/run_suites.py

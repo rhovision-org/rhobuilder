@@ -23,6 +23,7 @@ FILES = [
     "parse_check.sh",
     "check_vendored.py",
     "check_obligations.py",
+    "check_axioms.py",
     "check_gates.py",
 ]
 SCHEMA = "rhobuilder.gates/v1"

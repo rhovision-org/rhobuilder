@@ -161,6 +161,97 @@ pub fn check(project: &Path) -> Result<Value, ScaffoldError> {
     }))
 }
 
+/// Remove Lean line and nested block comments so a declaration in a comment cannot
+/// satisfy an obligation.
+fn strip_lean_comments(text: &str) -> String {
+    let chars = text.chars().collect::<Vec<_>>();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    let mut block = 0usize;
+    let mut line = false;
+    while index < chars.len() {
+        let current = chars[index];
+        let next = chars.get(index + 1).copied();
+        if block > 0 {
+            if current == '/' && next == Some('-') {
+                block += 1;
+                index += 2;
+            } else if current == '-' && next == Some('/') {
+                block -= 1;
+                index += 2;
+            } else {
+                index += 1;
+            }
+        } else if line {
+            if current == '\n' {
+                line = false;
+                out.push('\n');
+            }
+            index += 1;
+        } else if current == '-' && next == Some('-') {
+            line = true;
+            index += 2;
+        } else if current == '/' && next == Some('-') {
+            block = 1;
+            index += 2;
+        } else {
+            out.push(current);
+            index += 1;
+        }
+    }
+    out
+}
+
+/// Find a `theorem`/`lemma` declaration by name and return its normalised statement and
+/// the first two body tokens. Comment-only matches never count.
+fn lean_declaration(text: &str, name: &str) -> Option<(String, String)> {
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let (keyword, rest) = if let Some(rest) = trimmed.strip_prefix("theorem ") {
+            ("theorem ", rest)
+        } else if let Some(rest) = trimmed.strip_prefix("lemma ") {
+            ("lemma ", rest)
+        } else {
+            offset += line.len();
+            continue;
+        };
+        let candidate = rest
+            .split(|ch: char| ch.is_whitespace() || matches!(ch, ':' | '('))
+            .next()
+            .unwrap_or("");
+        if candidate != name {
+            offset += line.len();
+            continue;
+        }
+        let start = offset + (line.len() - trimmed.len()) + keyword.len() + name.len();
+        let remainder = &text[start..];
+        let body_marker = remainder.find(":=");
+        let (statement_part, body_part) = match body_marker {
+            Some(index) => (&remainder[..index], &remainder[index + 2..]),
+            None => (remainder, ""),
+        };
+        let statement = statement_part
+            .trim()
+            .trim_start_matches(':')
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = body_part
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Some((statement, body));
+    }
+    None
+}
+
+fn mentions_identifier(text: &str, identifier: &str) -> bool {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .any(|word| word == identifier)
+}
+
 /// Refresh the vendored library from the rhobuilder checkout.
 /// Check the per-app flow obligations and forbidden Lean escapes.
 ///
@@ -177,7 +268,8 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
         .map_err(|error| ScaffoldError::Unresolved(format!("invalid flows JSON: {error}")))?;
     let mut obligations = Vec::new();
     let mut violations = Vec::new();
-    let mut named: Vec<(String, String)> = Vec::new();
+    let mut warnings = Vec::new();
+    let mut named: Vec<(String, String, Vec<String>)> = Vec::new();
     if let Some(components) = flows.get("components").and_then(Value::as_array) {
         for component in components {
             let arms: Vec<String> = component
@@ -203,6 +295,17 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
                 .and_then(Value::as_str)
                 .unwrap_or("missing");
             let theorem = component.get("lean").and_then(Value::as_str).unwrap_or("");
+            let predicates = component
+                .get("lean_predicates")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             if status == "missing" {
                 violations.push(format!("{id}: mutating arms have no lean_status"));
             } else if status == "owed" {
@@ -212,13 +315,14 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
             } else if theorem.is_empty() {
                 violations.push(format!("{id}: status {status} has no named theorem"));
             } else {
-                named.push((id.to_string(), theorem.to_string()));
+                named.push((id.to_string(), theorem.to_string(), predicates.clone()));
             }
             obligations.push(json!({
                 "component": id,
                 "arms": arms,
                 "lean_status": status,
                 "lean": theorem,
+                "lean_predicates": predicates,
             }));
         }
     }
@@ -247,8 +351,9 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
                     path: path.display().to_string(),
                     source,
                 })?;
+                let stripped = strip_lean_comments(&text);
                 for token in ["sorry", "admit", "axiom", "native_decide"] {
-                    if text
+                    if stripped
                         .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
                         .any(|word| word == token)
                     {
@@ -258,18 +363,47 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
                         ));
                     }
                 }
-                lean_text.push_str(&text);
+                lean_text.push_str(&stripped);
                 lean_text.push('\n');
             }
         }
     }
-    for (component, theorem) in named {
-        let present = lean_text.contains(&format!("theorem {theorem}"))
-            || lean_text.contains(&format!("lemma {theorem}"));
-        if !present {
+    for (component, theorem, predicates) in named {
+        let Some((statement, body)) = lean_declaration(&lean_text, &theorem) else {
             violations.push(format!(
                 "{component}: named theorem {theorem} is not in spec/lean"
             ));
+            continue;
+        };
+        if statement == "True" || body == "by trivial" {
+            violations.push(format!(
+                "{component}: theorem {theorem} is vacuous ({statement} / {body}); it cannot earn {component}'s status"
+            ));
+        }
+        if predicates.is_empty() {
+            let message = format!(
+                "{component}: theorem {theorem} declares no lean_predicates; the checker cannot tie it to the model"
+            );
+            if strict {
+                violations.push(message);
+            } else {
+                warnings.push(message);
+            }
+            continue;
+        }
+        if !predicates
+            .iter()
+            .any(|predicate| mentions_identifier(&statement, predicate))
+        {
+            let message = format!(
+                "{component}: theorem {theorem} does not mention any declared predicate ({})",
+                predicates.join(", ")
+            );
+            if strict {
+                violations.push(message);
+            } else {
+                warnings.push(message);
+            }
         }
     }
 
@@ -280,6 +414,7 @@ pub fn obligations(project: &Path, strict: bool) -> Result<Value, ScaffoldError>
         "obligations": obligations,
         "leanFiles": lean_files,
         "violations": violations,
+        "warnings": warnings,
     }))
 }
 
@@ -340,6 +475,63 @@ mod tests {
         assert_eq!(first, second);
         files.insert("c".to_string(), b"three".to_vec());
         assert_ne!(first, tree_hash(&files));
+    }
+
+    #[test]
+    fn a_comment_only_theorem_is_not_a_declaration() {
+        let text = strip_lean_comments(
+            "-- theorem fake : True := by trivial\n/- theorem hidden : True := by trivial -/\n",
+        );
+        assert!(lean_declaration(&text, "fake").is_none());
+        assert!(lean_declaration(&text, "hidden").is_none());
+    }
+
+    #[test]
+    fn a_vacuous_declaration_is_detected() {
+        let (statement, body) =
+            lean_declaration("theorem fake : True := by trivial\n", "fake").expect("declaration");
+        assert_eq!(statement, "True");
+        assert_eq!(body, "by trivial");
+    }
+
+    #[test]
+    fn an_obligation_rejects_a_vacuous_theorem_but_accepts_a_linked_one() {
+        let project = tempfile::tempdir().expect("project");
+        let flows = project.path().join("spec/flows");
+        std::fs::create_dir_all(&flows).expect("flows");
+        let lean = project.path().join("spec/lean");
+        std::fs::create_dir_all(&lean).expect("lean");
+        std::fs::write(
+            flows.join("core.yaml"),
+            json!({"components": [{
+                "id": "panel",
+                "arms": ["recordVerdict"],
+                "lean_status": "proved-model",
+                "lean": "voteOnce",
+                "lean_predicates": ["CanVote"]
+            }]})
+            .to_string(),
+        )
+        .expect("flows");
+        std::fs::write(
+            lean.join("Dispute.lean"),
+            "def CanVote (x : Nat) : Prop := x = 1\ntheorem voteOnce (x : Nat) : CanVote x → True := by intro _; trivial\n",
+        )
+        .expect("lean");
+        let report = obligations(project.path(), true).expect("obligations");
+        assert_eq!(report["ok"], true, "{report:?}");
+
+        std::fs::write(
+            lean.join("Dispute.lean"),
+            "theorem voteOnce : True := by trivial\n",
+        )
+        .expect("lean");
+        let report = obligations(project.path(), true).expect("obligations");
+        assert_eq!(report["ok"], false, "{report:?}");
+        let violations = report["violations"].as_array().expect("violations");
+        assert!(violations.iter().any(|violation| violation
+            .as_str()
+            .is_some_and(|text| text.contains("vacuous"))));
     }
 
     #[test]

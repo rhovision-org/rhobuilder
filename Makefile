@@ -6,9 +6,9 @@ SOURCE_ROOT ?= $(HOME)
 DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
-	docs docs-check dsh-check registry-check registry-drift vendor-install-check gates-check \
-	package-check chain-probe design-check design-refuse scaffold-e2e mcp-test baseline-plan \
-	baseline-preflight devnet-status formal-check clean
+	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
+	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
+	scaffold-e2e mcp-test baseline-plan baseline-preflight devnet-status formal-check clean
 
 help:
 	@echo "rhobuilder targets:"
@@ -18,6 +18,7 @@ help:
 	@echo "  make ui-test        check and test the rhobuilder DSH UI package"
 	@echo "  make launcher-test  python unittest for tools/"
 	@echo "  make docs-check     mdBook build plus docs/README link/status check"
+	@echo "  make doc-claims-check verify claimed counts and referenced paths"
 	@echo "  make dsh-check      read-only DeepSeek Harness preflight"
 	@echo "  make chain-probe    read-only testnet identity probe"
 	@echo "  make registry-check validate the committed registry"
@@ -33,7 +34,7 @@ help:
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test registry-check vendor-install-check gates-check package-check design-check docs-check
+check: rust-check plugin-test ui-test mcp-test launcher-test registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -65,6 +66,9 @@ docs:
 
 docs-check: docs
 	$(PY) tools/check_docs.py --book
+
+doc-claims-check:
+	$(PY) tools/check_doc_claims.py
 
 dsh-check:
 	$(PY) tools/launch_dsh.py --check

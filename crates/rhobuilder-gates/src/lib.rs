@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use serde::Serialize;
+use serde_json::{json, Value};
 use thiserror::Error;
 
 pub const STAGE: &str = "P2";
@@ -87,6 +88,78 @@ pub fn check(project: &Path, profile: &str) -> Result<CheckReport, GateError> {
         profile: profile.to_string(),
         gates,
     })
+}
+
+/// Build the persisted evidence record for a check run.
+///
+/// Raw gate output can contain local paths or accidental secrets, so only its hash and
+/// length are recorded unless `include_output` is set. `ok` is never true when a gate did
+/// not run, provenance is missing/mismatched, or traceability is structurally broken.
+pub fn evidence(
+    report: &CheckReport,
+    provenance: &Value,
+    subject: Value,
+    trace: Value,
+    include_output: bool,
+) -> Value {
+    let gates = report
+        .gates
+        .iter()
+        .map(|gate| {
+            let mut entry = json!({
+                "name": gate.name,
+                "status": gate.status,
+                "exitCode": gate.exit_code,
+                "outputSha256": rhobuilder_core::provenance::sha256(gate.output.as_bytes()),
+                "outputBytes": gate.output.len(),
+            });
+            if include_output {
+                entry["output"] = Value::String(gate.output.clone());
+            }
+            entry
+        })
+        .collect::<Vec<_>>();
+    let failed = report.gates.iter().any(|gate| gate.status == "fail");
+    let not_run = report.gates.iter().any(|gate| gate.status == "not_run");
+    let provenance_status = provenance
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("not_run");
+    let trace_status = trace
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("not_checked");
+    let provenance_ok = matches!(provenance_status, "verified" | "incomplete" | "not_checked");
+    let status = if failed {
+        "fail"
+    } else if provenance_status == "mismatch" {
+        "mismatch"
+    } else if trace_status == "broken" {
+        "broken"
+    } else if not_run || !provenance_ok {
+        "not_run"
+    } else {
+        "pass"
+    };
+    let ok = status == "pass";
+    let mut document = json!({
+        "schema": "rhobuilder.gate-evidence/v1",
+        "profile": report.profile,
+        "ok": ok,
+        "status": status,
+        "gates": gates,
+        "provenance": {
+            "status": provenance_status,
+            "digest": provenance.get("digest"),
+            "ok": provenance.get("ok"),
+        },
+        "trace": trace,
+        "subject": subject,
+    });
+    document["digest"] = Value::String(rhobuilder_core::provenance::sha256(
+        &serde_json::to_vec(&document).unwrap_or_default(),
+    ));
+    document
 }
 
 fn run_target(project: &Path, target: &str) -> Result<(&'static str, i32, String), String> {

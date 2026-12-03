@@ -26,14 +26,20 @@
 6. **Prove.** Lean model and flow obligations. `owed` is first-class; `proved-model` is the
    ceiling, never a refinement. See [Lean and RhoApp](formal.md).
 7. **Test.** Static gates, parser check when the pinned node is present, docs, formal, then
-   devnet install and behavioural suites. A not-run suite is not a pass. See
+   devnet install and behavioural suites. A not-run suite is not a pass. Record what ran
+   with `check --record`; map requirements with `rhobuilder trace`. See
    [Testing and gates](testing.md).
-8. **Plan deploy.** Reuse registered primitives, deploy only new contracts, and refuse a
+8. **Review and stage.** A reviewer records `rhobuilder review record --scope mvp` against
+   the current evidence, then `rhobuilder stage check --stage mvp --record` records the
+   gate. Editing any subject makes the review `stale`; a stale review or stage is not a
+   pass. Author/reviewer fields are self-attested. See
+   [Stages and risk gates](stages.md).
+9. **Plan deploy.** Reuse registered primitives, deploy only new contracts, and refuse a
    duplicate, missing dependency, identity mismatch or mainnet. `rhobuilder deploy plan` is
    read-only.
-9. **Execute (CLI only).** Signed deploy with the finality ladder and a manifest. Testnet
-   requires `--allow-live` and a confirmation token. See [Security model](security.md).
-10. **Close.** Audit registers, docs/status labels, manifests and next steps. Report
+10. **Execute (CLI only).** Signed deploy with the finality ladder and a manifest. Testnet
+    requires `--allow-live` and a confirmation token. See [Security model](security.md).
+11. **Close.** Audit registers, docs/status labels, manifests and next steps. Report
     `Scaffold`, `Implemented`, `Tested`, `Proved model`, `Owed` and `Not run` separately; do
     not collapse them into “done”.
 

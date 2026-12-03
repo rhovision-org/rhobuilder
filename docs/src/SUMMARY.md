@@ -27,6 +27,7 @@
 - [Lean and RhoApp](formal.md)
 - [Registry and reuse](registry.md)
 - [Testing and gates](testing.md)
+- [Stages and risk gates](stages.md)
 
 # Operate
 
@@ -45,6 +46,8 @@
 - [Security model](security.md)
 - [Canonical gates](gates.md)
 - [Evidence](evidence.md)
+- [Risk register](risks.md)
+- [Roadmap](roadmap.md)
 
 # Appendix
 

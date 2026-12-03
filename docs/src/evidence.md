@@ -11,6 +11,10 @@ They contain no keys. The studio renders both records, including suite statuses,
 raw-JSON disclosure. `evidence/testnet-campaign.template.json` is a template, not a record;
 the UI excludes `.template.json` files from the measured-evidence feed.
 
+Generated projects also carry their own evidence: `provenance.json` records the origin
+hashes, and `evidence/checks/<profile>.json` records what each gate run actually did. Both
+are project-local; neither is a signed record.
+
 ## Reading it
 
 - `baseline` names each app, its pinned commit, root URI, status and step count.

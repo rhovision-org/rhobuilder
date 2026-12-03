@@ -1,0 +1,20 @@
+# Declared documentation claims.
+#
+# A claim is a page span with `{probe}` holes. The declaration holds no measured value:
+# the checker substitutes each probe's measurement and requires the page to contain the
+# rendered span. A hole that is not a known probe, or a probe that measures zero, fails.
+# Editing this file cannot silence a false claim by inserting a number.
+
+schema = "rhobuilder.doc-claims/v1"
+
+[[claim]]
+page = "docs/src/index.md"
+template = '- The workspace has `{crates.workspace}` crates; the canonical gate set is `{gates.files}` files.'
+
+[[claim]]
+page = "docs/src/index.md"
+template = '- The DSH plugin registers `{plugin.tools}` tools; the MCP server exposes `{mcp.tools}` read-only/plan tools.'
+
+[[claim]]
+page = "docs/src/index.md"
+template = '- The design fixtures number `{fixtures.designs}`; the measured P5 devnet record has `{evidence.p5_devnet.suites}` suites.'

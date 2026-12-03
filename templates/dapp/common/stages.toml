@@ -1,0 +1,32 @@
+# Readable copy of the compiled-in stage definitions.
+#
+# The canonical definitions live in rhobuilder's crates/rhobuilder-core/src/stage.rs.
+# Editing this file does not change `rhobuilder stage check`; it is shipped so an
+# operator can read the requirements without opening the binary.
+
+schema = "rhobuilder.stages/v1"
+version = 1
+
+[stages.concept]
+order = 10
+label = "Concept"
+requirements = ["design.valid", "reuse.pass", "acceptance.present", "review.concept.current"]
+waivers = "allowed"
+
+[stages.demo]
+order = 20
+label = "Demo"
+requirements = ["design.valid", "reuse.pass", "acceptance.present", "provenance.verified", "demo.labeled", "trace.not_broken"]
+waivers = "allowed"
+
+[stages.mvp]
+order = 30
+label = "MVP"
+requirements = ["design.valid", "reuse.pass", "acceptance.present", "provenance.verified", "trace.complete", "gates.static.recorded", "formal.obligations.current", "tests.recorded", "review.mvp.current"]
+waivers = "allowed"
+
+[stages.release]
+order = 40
+label = "Release"
+requirements = ["design.valid", "reuse.pass", "acceptance.present", "provenance.strict", "trace.complete", "trace.tests.complete", "gates.full.recorded", "formal.obligations.strict", "tests.recorded", "review.release.current"]
+waivers = "forbidden"

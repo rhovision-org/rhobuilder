@@ -93,12 +93,45 @@ enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
+    /// Deterministic origin records for a generated project.
+    Provenance {
+        #[command(subcommand)]
+        command: ProvenanceCommand,
+    },
+    /// Report acceptance -> arm -> test -> theorem traceability for a project.
+    Trace {
+        #[arg(long)]
+        project: PathBuf,
+        /// Fail unless every requirement and arm is mapped.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Record or verify a hash-bound review of a project.
+    Review {
+        #[command(subcommand)]
+        command: ReviewCommand,
+    },
+    /// Evaluate a compiled-in project stage and write stage evidence.
+    Stage {
+        #[command(subcommand)]
+        command: StageCommand,
+    },
     /// Run the generated project's gates through its Makefile.
     Check {
         #[arg(long)]
         project: PathBuf,
         #[arg(long, default_value = "static")]
         profile: String,
+        /// Persist the run to evidence/checks/<profile>.json.
+        #[arg(long)]
+        record: bool,
+        /// Write the evidence record to this path instead of the default.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Include raw gate output in the persisted record (off by default because it
+        /// can contain local paths or accidental secrets).
+        #[arg(long)]
+        include_output: bool,
     },
     /// Plan or apply a new dApp skeleton.
     New {
@@ -172,6 +205,83 @@ enum ProjectCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum ReviewCommand {
+    /// Aggregate the current checks and write evidence/review.json.
+    Record {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long, default_value = "mvp")]
+        scope: String,
+        #[arg(long, default_value = "unknown")]
+        author: String,
+        #[arg(long, default_value = "unknown")]
+        reviewer: String,
+        /// Provider:model, recorded as self-attested metadata.
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Refuse a record that is incomplete, failing, or lacks distinct actors.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Recompute the subject hashes and report a stale or missing record.
+    Verify {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Print the stored record and its staleness.
+    Show {
+        #[arg(long)]
+        project: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum StageCommand {
+    /// Evaluate one stage and optionally write evidence/stage.json.
+    Check {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long, default_value = "mvp")]
+        stage: String,
+        #[arg(long)]
+        record: bool,
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        source_root: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProvenanceCommand {
+    /// Recompute the project's origin hashes and report drift.
+    Verify {
+        #[arg(long)]
+        project: PathBuf,
+        /// Re-check external inputs (template, gate manifest, primitive origins) against
+        /// a rhobuilder source checkout.
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        source_root: Option<PathBuf>,
+        /// Treat a change to a generated baseline file as a mismatch.
+        #[arg(long)]
+        strict_baseline: bool,
+    },
+    /// Write an adopted snapshot for a project this binary did not scaffold.
+    Record {
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 #[derive(Debug, Args)]
 struct DesignSourceArgs {
     /// Read the design from a file.
@@ -188,16 +298,24 @@ enum DesignCommand {
     Check {
         #[command(flatten)]
         source: DesignSourceArgs,
+        /// Refuse warnings such as an override without evidence or a non-owed theorem
+        /// without predicates.
+        #[arg(long)]
+        strict: bool,
     },
     /// Alias for check, used by the DSH tool.
     Validate {
         #[command(flatten)]
         source: DesignSourceArgs,
+        #[arg(long)]
+        strict: bool,
     },
     /// Alias for check; the JSON already carries the full design and reuse report.
     Report {
         #[command(flatten)]
         source: DesignSourceArgs,
+        #[arg(long)]
+        strict: bool,
     },
 }
 
@@ -482,9 +600,11 @@ async fn main() -> ExitCode {
             }
         },
         Command::Design { command } => match command {
-            DesignCommand::Check { source }
-            | DesignCommand::Validate { source }
-            | DesignCommand::Report { source } => design_check(cli.json, &cli.registry, &source),
+            DesignCommand::Check { source, strict }
+            | DesignCommand::Validate { source, strict }
+            | DesignCommand::Report { source, strict } => {
+                design_check(cli.json, &cli.registry, &source, strict)
+            }
         },
         Command::Baseline { command } => match command {
             BaselineCommand::Plan { network, apps } => {
@@ -570,7 +690,78 @@ async fn main() -> ExitCode {
         Command::Project { command } => match command {
             ProjectCommand::Status { project } => project_status(cli.json, &cli.registry, &project),
         },
-        Command::Check { project, profile } => check_project(cli.json, &project, &profile),
+        Command::Trace { project, strict } => trace(cli.json, &project, strict),
+        Command::Review { command } => match command {
+            ReviewCommand::Record {
+                project,
+                scope,
+                author,
+                reviewer,
+                model,
+                out,
+                strict,
+            } => review_record(
+                cli.json,
+                &cli.registry,
+                &project,
+                &scope,
+                &author,
+                &reviewer,
+                model.as_deref(),
+                out.as_deref(),
+                strict,
+            ),
+            ReviewCommand::Verify { project, strict } => review_verify(cli.json, &project, strict),
+            ReviewCommand::Show { project } => review_show(cli.json, &project),
+        },
+        Command::Stage { command } => match command {
+            StageCommand::Check {
+                project,
+                stage,
+                record,
+                strict,
+                source_root,
+            } => stage_check(
+                cli.json,
+                &cli.registry,
+                &project,
+                &stage,
+                record,
+                strict,
+                source_root.as_deref(),
+            ),
+        },
+        Command::Provenance { command } => match command {
+            ProvenanceCommand::Verify {
+                project,
+                strict,
+                source_root,
+                strict_baseline,
+            } => provenance_verify(
+                cli.json,
+                &project,
+                strict,
+                source_root.as_deref(),
+                strict_baseline,
+            ),
+            ProvenanceCommand::Record { project, force } => {
+                provenance_record(cli.json, &project, force)
+            }
+        },
+        Command::Check {
+            project,
+            profile,
+            record,
+            out,
+            include_output,
+        } => check_project(
+            cli.json,
+            &project,
+            &profile,
+            record,
+            out.as_deref(),
+            include_output,
+        ),
         Command::Deploy { command } => match command {
             DeployCommand::Plan {
                 project,
@@ -2155,11 +2346,23 @@ fn app_values(roots: &BTreeMap<String, String>, dummy: bool) -> BTreeMap<String,
 }
 
 fn demo_project(project: &Path) -> bool {
-    std::fs::read_to_string(project.join(".rhobuilder.json"))
+    let manifest_demo = read_json_file(&project.join(".rhobuilder.json"))
         .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.get("demo").and_then(Value::as_bool))
-        .unwrap_or(false)
+        .unwrap_or(false);
+    let provenance_demo = read_json_file(&project.join("provenance.json"))
+        .ok()
+        .and_then(|value| value.get("subject").cloned())
+        .and_then(|value| value.get("demo").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let design_demo = read_json_file(&project.join("design.json"))
+        .ok()
+        .map(|value| {
+            value.get("demo").and_then(Value::as_bool) == Some(true)
+                || value.get("workMode").and_then(Value::as_str) == Some("vibe")
+        })
+        .unwrap_or(false);
+    manifest_demo || provenance_demo || design_demo
 }
 
 fn demo_refusal(json: bool) -> ExitCode {
@@ -2719,6 +2922,18 @@ async fn deploy_plan(
     if demo_project(project) {
         return demo_refusal(json);
     }
+    let stage = stage_gate(project);
+    if network != "devnet" && stage.get("ok").and_then(Value::as_bool) != Some(true) {
+        return fail(
+            json,
+            "StageGate",
+            Some("stage"),
+            &format!(
+                "network {network} needs a current MVP or release stage record; run `rhobuilder stage check --stage mvp --record` after the evidence it binds to"
+            ),
+            5,
+        );
+    }
     let (profile, observed, checks) = match probe_checked(json, registry_path, network).await {
         Ok(value) => value,
         Err(code) => return code,
@@ -2767,6 +2982,8 @@ async fn deploy_plan(
         "missingDependencies": missing,
         "preview": preview,
         "execution": if network == "devnet" { "local" } else { "gated" },
+        "stage": stage,
+        "provenanceDigest": stage.get("provenanceDigest"),
     });
     if let Some(path) = out {
         let text = serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| envelope.to_string());
@@ -2789,6 +3006,19 @@ async fn deploy_plan(
         plan.app
     );
     println!("  planDigest: {plan_digest}");
+    if let Some(stage) = envelope.get("stage") {
+        println!(
+            "  stage: {} ({})",
+            stage
+                .get("stage")
+                .and_then(Value::as_str)
+                .unwrap_or("missing"),
+            stage
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("missing")
+        );
+    }
     if let Some(token) = envelope.get("confirmation").and_then(Value::as_str) {
         println!("  confirmation: {token}");
     }
@@ -2825,6 +3055,18 @@ async fn deploy_execute(
     }
     if demo_project(project) {
         return demo_refusal(json);
+    }
+    let stage = stage_gate(project);
+    if network != "devnet" && stage.get("ok").and_then(Value::as_bool) != Some(true) {
+        return fail(
+            json,
+            "StageGate",
+            Some("stage"),
+            &format!(
+                "network {network} needs a current MVP or release stage record; run `rhobuilder stage check --stage mvp --record` after the evidence it binds to"
+            ),
+            5,
+        );
     }
     let (profile, observed, checks) = match probe_checked(json, registry_path, network).await {
         Ok(value) => value,
@@ -2863,6 +3105,19 @@ async fn deploy_execute(
                 5,
             );
         }
+        if let Some(recorded_provenance) = expected.get("provenanceDigest").and_then(Value::as_str)
+        {
+            let current = stage.get("provenanceDigest").and_then(Value::as_str);
+            if current != Some(recorded_provenance) {
+                return fail(
+                    json,
+                    "State",
+                    Some("plan"),
+                    "the saved plan's provenance digest does not match the current project; re-plan",
+                    2,
+                );
+            }
+        }
     }
     if dry_run {
         let envelope = json!({
@@ -2876,6 +3131,8 @@ async fn deploy_execute(
             "identityDigest": identity_digest(&profile, &observed),
             "planDigest": plan_digest,
             "preview": preview,
+            "stage": stage,
+            "provenanceDigest": stage.get("provenanceDigest"),
         });
         if json {
             return print_json(envelope);
@@ -3225,14 +3482,23 @@ fn scaffold_new(
         .iter()
         .filter_map(|primitive| {
             primitive.component.as_ref().map(|component| {
-                (
-                    primitive.id.clone(),
+                (primitive.id.clone(), {
+                    let origin = registry_path
+                        .join("install")
+                        .join(&primitive.owner)
+                        .join(&primitive.pinned_commit)
+                        .join("ORIGIN.json");
+                    let origin_sha256 = std::fs::read(&origin)
+                        .ok()
+                        .map(|bytes| rhobuilder_core::provenance::sha256(&bytes));
                     rhobuilder_core::contracts::PrimitiveInfo {
                         component: component.clone(),
                         owner: primitive.owner.clone(),
                         resolve_arity: if primitive.owner == "r-gen" { 2 } else { 3 },
-                    },
-                )
+                        pinned_commit: primitive.pinned_commit.clone(),
+                        origin_sha256,
+                    }
+                })
             })
         })
         .collect();
@@ -3412,7 +3678,12 @@ fn read_design_source(
         .map_err(|error| error.to_string())
 }
 
-fn design_check(json: bool, registry_path: &Path, source: &DesignSourceArgs) -> ExitCode {
+fn design_check(
+    json: bool,
+    registry_path: &Path,
+    source: &DesignSourceArgs,
+    strict: bool,
+) -> ExitCode {
     let (design, source_name) = match read_design_source(source) {
         Ok(value) => value,
         Err(error) => return fail(json, "DesignError", None, &error, 2),
@@ -3423,7 +3694,10 @@ fn design_check(json: bool, registry_path: &Path, source: &DesignSourceArgs) -> 
         Err(error) => return fail(json, "RegistryError", None, &error.to_string(), 2),
     };
     let reuse = rhobuilder_registry::reuse::check(&design, &registry);
-    let ok = validation.ok && reuse.ok;
+    let warnings = validation.checks.iter().any(|check| check.status == "warn")
+        || reuse.checks.iter().any(|check| check.status == "warn");
+    let strict_failed = strict && warnings;
+    let ok = validation.ok && reuse.ok && !strict_failed;
     let owed: Vec<String> = design
         .components
         .iter()
@@ -3439,6 +3713,8 @@ fn design_check(json: bool, registry_path: &Path, source: &DesignSourceArgs) -> 
     let envelope = json!({
         "schema": rhobuilder_core::schema("design-check"),
         "ok": ok,
+        "strict": strict,
+        "strictFailed": strict_failed,
         "verdict": &reuse.verdict,
         "app": {"name": &design.app.name, "slug": &design.app.slug},
         "validation": &validation,
@@ -3477,6 +3753,8 @@ fn design_check(json: bool, registry_path: &Path, source: &DesignSourceArgs) -> 
     }
     if ok {
         ExitCode::SUCCESS
+    } else if strict_failed && validation.ok && reuse.ok {
+        ExitCode::from(1)
     } else {
         ExitCode::from(2)
     }
@@ -3957,6 +4235,949 @@ async fn chain_deploy_status(
     }
 }
 
+fn review_check(id: &str, status: &str, detail: impl Into<String>) -> Value {
+    json!({"id": id, "status": status, "detail": detail.into()})
+}
+
+fn recorded_profile(project: &Path, profile: &str) -> Value {
+    let evidence = rhobuilder_core::project::recorded_evidence(project);
+    let record = evidence
+        .get("records")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.get("profile").and_then(Value::as_str) == Some(profile))
+        })
+        .cloned();
+    match record {
+        Some(record) => {
+            let current = record.get("current").and_then(Value::as_bool) == Some(true);
+            let status = record
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("not_run");
+            json!({
+                "found": true,
+                "current": current,
+                "status": if current { status } else { "stale" },
+                "path": record.get("path"),
+            })
+        }
+        None => json!({"found": false, "current": false, "status": "missing"}),
+    }
+}
+
+fn review_checks(registry_path: &Path, project: &Path, scope: &str) -> Vec<Value> {
+    let mut checks = Vec::new();
+    let design = rhobuilder_core::design::load(&project.join("design.json"));
+    match &design {
+        Ok(design) => {
+            let validation = design.validate();
+            checks.push(review_check(
+                "design",
+                if validation.ok { "pass" } else { "fail" },
+                format!("{} design check(s)", validation.checks.len()),
+            ));
+            checks.push(review_check(
+                "acceptance",
+                if design.acceptance.is_empty() {
+                    "fail"
+                } else {
+                    "pass"
+                },
+                format!("{} acceptance criterion(s)", design.acceptance.len()),
+            ));
+        }
+        Err(error) => {
+            checks.push(review_check("design", "missing", error.to_string()));
+            checks.push(review_check("acceptance", "missing", "no design"));
+        }
+    }
+    match rhobuilder_registry::Registry::load(registry_path) {
+        Ok(registry) => {
+            if let Ok(design) = &design {
+                let reuse = rhobuilder_registry::reuse::check(design, &registry);
+                checks.push(review_check(
+                    "reuse",
+                    &reuse.verdict,
+                    format!("{} reuse check(s)", reuse.checks.len()),
+                ));
+            } else {
+                checks.push(review_check("reuse", "not_run", "no design"));
+            }
+        }
+        Err(error) => checks.push(review_check("reuse", "not_run", error.to_string())),
+    }
+    let provenance = match rhobuilder_core::provenance::verify(project, false, None, false) {
+        Ok(value) => value,
+        Err(rhobuilder_core::provenance::ProvenanceError::Missing(_)) => {
+            json!({"status": "missing"})
+        }
+        Err(error) => json!({"status": "not_run", "error": error.to_string()}),
+    };
+    checks.push(review_check(
+        "provenance",
+        provenance
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("not_run"),
+        "provenance verify",
+    ));
+    let trace = match rhobuilder_core::trace::report(project, false) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            checks.push(review_check("trace", "not_run", error.to_string()));
+            None
+        }
+    };
+    if let Some(trace) = &trace {
+        checks.push(review_check(
+            "trace",
+            trace
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("not_run"),
+            format!(
+                "{} of {} requirements covered",
+                trace
+                    .get("counts")
+                    .and_then(|value| value.get("coveredRequirements"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                trace
+                    .get("counts")
+                    .and_then(|value| value.get("requirements"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            ),
+        ));
+        let tests_complete = trace
+            .get("requirements")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        item.get("tests")
+                            .and_then(Value::as_array)
+                            .is_some_and(|tests| !tests.is_empty())
+                    })
+            });
+        checks.push(review_check(
+            "trace.tests",
+            if tests_complete {
+                "complete"
+            } else {
+                "incomplete"
+            },
+            "every requirement names a test",
+        ));
+    } else {
+        checks.push(review_check("trace.tests", "not_run", "no trace report"));
+    }
+    let static_gate = recorded_profile(project, "static");
+    checks.push(review_check(
+        "gates.static",
+        static_gate
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        static_gate
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("run `rhobuilder check --record`"),
+    ));
+    let full_gate = recorded_profile(project, "full");
+    checks.push(review_check(
+        "gates.full",
+        full_gate
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        full_gate
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("run `rhobuilder check --profile full --record`"),
+    ));
+    match rhobuilder_core::formal::obligations(project, false) {
+        Ok(value) => {
+            let status = if value.get("ok").and_then(Value::as_bool) != Some(true) {
+                "fail"
+            } else if value
+                .get("obligations")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        matches!(
+                            item.get("lean_status").and_then(Value::as_str),
+                            Some("owed") | Some("missing")
+                        )
+                    })
+                })
+            {
+                "owed"
+            } else {
+                "proved-model"
+            };
+            checks.push(review_check("formal", status, "model obligations"));
+        }
+        Err(error) => checks.push(review_check("formal", "not_run", error.to_string())),
+    }
+    match rhobuilder_core::formal::obligations(project, true) {
+        Ok(value) => checks.push(review_check(
+            "formal.strict",
+            if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                "pass"
+            } else {
+                "fail"
+            },
+            "strict obligations",
+        )),
+        Err(error) => checks.push(review_check("formal.strict", "not_run", error.to_string())),
+    }
+    let status = rhobuilder_core::project::status(project);
+    checks.push(review_check(
+        "tests",
+        status
+            .get("tested")
+            .and_then(|value| value.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("not_run"),
+        "recorded suite results",
+    ));
+    let stage = std::fs::read_to_string(project.join("evidence/stage.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    checks.push(review_check(
+        "stage",
+        stage
+            .as_ref()
+            .and_then(|value| value.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        "evidence/stage.json",
+    ));
+    let findings = std::fs::read_to_string(project.join("audit/registers/findings.yaml"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.get("findings").cloned())
+        .unwrap_or_else(|| json!([]));
+    let open = findings.as_array().map_or(0, |items| {
+        items
+            .iter()
+            .filter(|item| {
+                !matches!(
+                    item.get("status")
+                        .or_else(|| item.get("disposition"))
+                        .and_then(Value::as_str),
+                    Some("closed" | "fixed" | "accepted")
+                )
+            })
+            .count()
+    });
+    checks.push(review_check(
+        "findings",
+        if open == 0 { "pass" } else { "fail" },
+        format!("{open} open finding(s) for scope {scope}"),
+    ));
+    checks
+}
+
+#[allow(clippy::too_many_arguments)]
+fn review_record(
+    json: bool,
+    registry_path: &Path,
+    project: &Path,
+    scope: &str,
+    author: &str,
+    reviewer: &str,
+    model: Option<&str>,
+    out: Option<&Path>,
+    strict: bool,
+) -> ExitCode {
+    if !project.is_dir() {
+        return fail(
+            json,
+            "Io",
+            Some("project"),
+            &format!("{} is not a project directory", project.display()),
+            2,
+        );
+    }
+    let checks = review_checks(registry_path, project, scope);
+    let document =
+        match rhobuilder_core::review::record(project, scope, checks, author, reviewer, model) {
+            Ok(document) => document,
+            Err(error) => return fail(json, "ReviewError", None, &error.to_string(), 2),
+        };
+    let path = out.map_or_else(
+        || project.join("evidence").join("review.json"),
+        Path::to_path_buf,
+    );
+    if let Some(parent) = path.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            return fail(
+                json,
+                "ReviewError",
+                Some("evidence"),
+                &format!("cannot create {}: {error}", parent.display()),
+                2,
+            );
+        }
+    }
+    let bytes = match serde_json::to_vec_pretty(&document) {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(json, "ReviewError", None, &error.to_string(), 2),
+    };
+    if let Err(error) = std::fs::write(&path, bytes) {
+        return fail(
+            json,
+            "ReviewError",
+            Some("evidence"),
+            &format!("cannot write {}: {error}", path.display()),
+            2,
+        );
+    }
+    let verdict = document
+        .get("verdict")
+        .and_then(Value::as_str)
+        .unwrap_or("incomplete");
+    let warnings = document
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let strict_failed = strict && (verdict != "pass" || warnings > 0);
+    if json {
+        let mut envelope = document;
+        envelope["path"] = Value::String(path.display().to_string());
+        if let Err(error) = emit_json(&envelope) {
+            eprintln!("rhobuilder: cannot encode JSON: {error}");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!("review {scope}: {verdict}");
+        println!("  record: {}", path.display());
+        if warnings > 0 {
+            println!("  warning: {warnings} actor metadata warning(s)");
+        }
+    }
+    if strict_failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn review_verify(json: bool, project: &Path, strict: bool) -> ExitCode {
+    let report = match rhobuilder_core::review::verify(project, strict) {
+        Ok(report) => report,
+        Err(rhobuilder_core::review::ReviewError::Missing(path)) => {
+            return fail(
+                json,
+                "ReviewMissing",
+                Some("project"),
+                &format!("no review record at {path}; run `rhobuilder review record`"),
+                2,
+            )
+        }
+        Err(error) => return fail(json, "ReviewError", None, &error.to_string(), 2),
+    };
+    let ok = report.get("ok").and_then(Value::as_bool) == Some(true);
+    if json {
+        if let Err(error) = emit_json(&report) {
+            eprintln!("rhobuilder: cannot encode JSON: {error}");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!(
+            "review: {}{}",
+            report
+                .get("verdict")
+                .and_then(Value::as_str)
+                .unwrap_or("incomplete"),
+            if report.get("stale").and_then(Value::as_bool) == Some(true) {
+                " (stale)"
+            } else {
+                ""
+            }
+        );
+        for key in report
+            .get("changed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(key) = key.as_str() {
+                println!("  changed: {key}");
+            }
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn review_show(json: bool, project: &Path) -> ExitCode {
+    match rhobuilder_core::review::show(project) {
+        Ok(report) => {
+            if json {
+                print_json(report)
+            } else {
+                println!(
+                    "review: {} ({})",
+                    report
+                        .get("verdict")
+                        .and_then(Value::as_str)
+                        .unwrap_or("incomplete"),
+                    if report.get("stale").and_then(Value::as_bool) == Some(true) {
+                        "stale"
+                    } else {
+                        "current"
+                    }
+                );
+                ExitCode::SUCCESS
+            }
+        }
+        Err(rhobuilder_core::review::ReviewError::Missing(path)) => fail(
+            json,
+            "ReviewMissing",
+            Some("project"),
+            &format!("no review record at {path}; run `rhobuilder review record`"),
+            2,
+        ),
+        Err(error) => fail(json, "ReviewError", None, &error.to_string(), 2),
+    }
+}
+
+fn review_scope_status(project: &Path, scope: &str) -> Value {
+    match rhobuilder_core::review::verify(project, false) {
+        Ok(report) => {
+            let record = report.get("record").unwrap_or(&Value::Null);
+            let recorded_scope = record.get("scope").and_then(Value::as_str).unwrap_or("");
+            let verdict = record
+                .get("verdict")
+                .and_then(Value::as_str)
+                .unwrap_or("incomplete");
+            let status = if report.get("stale").and_then(Value::as_bool) == Some(true) {
+                "stale"
+            } else if recorded_scope != scope {
+                "missing"
+            } else {
+                verdict
+            };
+            json!({"status": status, "detail": format!("review scope {scope}")})
+        }
+        Err(rhobuilder_core::review::ReviewError::Missing(_)) => {
+            json!({"status": "missing", "detail": format!("no review record for {scope}")})
+        }
+        Err(error) => json!({"status": "not_run", "detail": error.to_string()}),
+    }
+}
+
+fn stage_checks(
+    registry_path: &Path,
+    project: &Path,
+    strict: bool,
+    source_root: Option<&Path>,
+) -> Vec<Value> {
+    let mut checks = Vec::new();
+    let design = rhobuilder_core::design::load(&project.join("design.json"));
+    match &design {
+        Ok(design) => {
+            let validation = design.validate();
+            checks.push(review_check(
+                "design.valid",
+                if validation.ok { "pass" } else { "fail" },
+                "design validation",
+            ));
+            checks.push(review_check(
+                "acceptance.present",
+                if design.acceptance.is_empty() {
+                    "fail"
+                } else {
+                    "pass"
+                },
+                format!("{} acceptance criterion(s)", design.acceptance.len()),
+            ));
+        }
+        Err(error) => {
+            checks.push(review_check("design.valid", "fail", error.to_string()));
+            checks.push(review_check("acceptance.present", "missing", "no design"));
+        }
+    }
+    match rhobuilder_registry::Registry::load(registry_path) {
+        Ok(registry) => match &design {
+            Ok(design) => {
+                let reuse = rhobuilder_registry::reuse::check(design, &registry);
+                checks.push(review_check(
+                    "reuse.pass",
+                    &reuse.verdict,
+                    format!("{} reuse check(s)", reuse.checks.len()),
+                ));
+            }
+            Err(_) => checks.push(review_check("reuse.pass", "not_run", "no design")),
+        },
+        Err(error) => checks.push(review_check("reuse.pass", "not_run", error.to_string())),
+    }
+    let provenance = rhobuilder_core::provenance::verify(project, false, None, false);
+    let provenance_status = provenance
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("missing")
+        .to_string();
+    checks.push(review_check(
+        "provenance.verified",
+        &provenance_status,
+        "provenance verify",
+    ));
+    let strict_source = if strict { source_root } else { None };
+    let strict_provenance =
+        rhobuilder_core::provenance::verify(project, true, strict_source, false);
+    let strict_status = strict_provenance
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("not_checked")
+        .to_string();
+    checks.push(review_check(
+        "provenance.strict",
+        &strict_status,
+        "strict external inputs",
+    ));
+    let demo_status = provenance
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("demo"))
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("not_checked");
+    checks.push(review_check(
+        "demo.labeled",
+        demo_status,
+        "demo consistency",
+    ));
+    let trace = rhobuilder_core::trace::report(project, false);
+    match &trace {
+        Ok(report) => {
+            let status = report
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("incomplete");
+            checks.push(review_check(
+                "trace.not_broken",
+                if status == "broken" { "broken" } else { "pass" },
+                format!("trace {status}"),
+            ));
+            checks.push(review_check("trace.complete", status, "trace coverage"));
+            let tests_complete = report
+                .get("requirements")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    !items.is_empty()
+                        && items.iter().all(|item| {
+                            item.get("tests")
+                                .and_then(Value::as_array)
+                                .is_some_and(|tests| !tests.is_empty())
+                        })
+                });
+            checks.push(review_check(
+                "trace.tests.complete",
+                if tests_complete {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+                "every requirement names a test",
+            ));
+        }
+        Err(error) => {
+            checks.push(review_check(
+                "trace.not_broken",
+                "not_run",
+                error.to_string(),
+            ));
+            checks.push(review_check("trace.complete", "not_run", "no trace"));
+            checks.push(review_check("trace.tests.complete", "not_run", "no trace"));
+        }
+    }
+    for (id, profile) in [
+        ("gates.static.recorded", "static"),
+        ("gates.full.recorded", "full"),
+    ] {
+        let gate = recorded_profile(project, profile);
+        checks.push(review_check(
+            id,
+            gate.get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("missing"),
+            gate.get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("run `rhobuilder check --record`"),
+        ));
+    }
+    match rhobuilder_core::formal::obligations(project, false) {
+        Ok(value) => checks.push(review_check(
+            "formal.obligations.current",
+            if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                "pass"
+            } else {
+                "fail"
+            },
+            "model obligations",
+        )),
+        Err(error) => checks.push(review_check(
+            "formal.obligations.current",
+            "not_run",
+            error.to_string(),
+        )),
+    }
+    match rhobuilder_core::formal::obligations(project, true) {
+        Ok(value) => checks.push(review_check(
+            "formal.obligations.strict",
+            if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                "pass"
+            } else {
+                "fail"
+            },
+            "strict obligations",
+        )),
+        Err(error) => checks.push(review_check(
+            "formal.obligations.strict",
+            "not_run",
+            error.to_string(),
+        )),
+    }
+    let status = rhobuilder_core::project::status(project);
+    checks.push(review_check(
+        "tests.recorded",
+        status
+            .get("tested")
+            .and_then(|value| value.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("not_run"),
+        "recorded suite results",
+    ));
+    checks.push(review_check(
+        "review.concept.current",
+        review_scope_status(project, "concept")
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        "concept review",
+    ));
+    checks.push(review_check(
+        "review.mvp.current",
+        review_scope_status(project, "mvp")
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        "MVP review",
+    ));
+    checks.push(review_check(
+        "review.release.current",
+        review_scope_status(project, "release")
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("missing"),
+        "release review",
+    ));
+    checks
+}
+
+fn stage_evidence_subject(project: &Path) -> Value {
+    rhobuilder_core::review::subject(project).unwrap_or_else(|_| json!({}))
+}
+
+fn stage_check(
+    json: bool,
+    registry_path: &Path,
+    project: &Path,
+    stage_name: &str,
+    record: bool,
+    strict: bool,
+    source_root: Option<&Path>,
+) -> ExitCode {
+    let Some(stage) = rhobuilder_core::stage::find(stage_name) else {
+        return fail(
+            json,
+            "StageError",
+            Some("stage"),
+            &format!("unknown stage {stage_name}; expected concept, demo, mvp or release"),
+            2,
+        );
+    };
+    let checks = stage_checks(registry_path, project, strict, source_root);
+    let report = rhobuilder_core::stage::evaluate(stage, checks, stage_evidence_subject(project));
+    if record {
+        let path = project.join("evidence").join("stage.json");
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return fail(
+                    json,
+                    "StageError",
+                    Some("evidence"),
+                    &format!("cannot create {}: {error}", parent.display()),
+                    2,
+                );
+            }
+        }
+        let bytes = match serde_json::to_vec_pretty(&report) {
+            Ok(bytes) => bytes,
+            Err(error) => return fail(json, "StageError", None, &error.to_string(), 2),
+        };
+        if let Err(error) = std::fs::write(&path, bytes) {
+            return fail(
+                json,
+                "StageError",
+                Some("evidence"),
+                &format!("cannot write {}: {error}", path.display()),
+                2,
+            );
+        }
+    }
+    let ok = report.get("ok").and_then(Value::as_bool) == Some(true);
+    if json {
+        if let Err(error) = emit_json(&report) {
+            eprintln!("rhobuilder: cannot encode JSON: {error}");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!(
+            "stage {}: {}",
+            stage.name,
+            report
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("incomplete")
+        );
+        for key in ["missing", "incomplete", "failed"] {
+            if let Some(items) = report.get(key).and_then(Value::as_array) {
+                for item in items {
+                    if let Some(id) = item.as_str() {
+                        println!("  {key}: {id}");
+                    }
+                }
+            }
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn stage_gate(project: &Path) -> Value {
+    let evidence = rhobuilder_core::stage::evidence(project).ok().flatten();
+    let current_digest = rhobuilder_core::provenance::verify(project, false, None, false)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let stage = evidence
+        .as_ref()
+        .and_then(|value| value.get("stage"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let status = evidence
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("missing");
+    let recorded_digest = evidence
+        .as_ref()
+        .and_then(|value| value.get("subject"))
+        .and_then(|value| value.get("provenanceDigest"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let current = current_digest.is_some() && recorded_digest == current_digest;
+    let ok = status == "pass" && matches!(stage, "mvp" | "release") && current;
+    json!({
+        "stage": stage,
+        "status": status,
+        "ok": ok,
+        "currentProvenance": current,
+        "provenanceDigest": current_digest,
+    })
+}
+
+fn trace(json: bool, project: &Path, strict: bool) -> ExitCode {
+    if !project.is_dir() {
+        return fail(
+            json,
+            "Io",
+            Some("project"),
+            &format!("{} is not a project directory", project.display()),
+            2,
+        );
+    }
+    let report = match rhobuilder_core::trace::report(project, strict) {
+        Ok(report) => report,
+        Err(error) => return fail(json, "TraceError", None, &error.to_string(), 2),
+    };
+    let status = report
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("broken");
+    if json {
+        if let Err(error) = emit_json(&report) {
+            eprintln!("rhobuilder: cannot encode JSON: {error}");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!("trace: {status}");
+        for key in ["unmappedRequirements", "unmappedArms"] {
+            if let Some(items) = report.get(key).and_then(Value::as_array) {
+                for item in items {
+                    if let Some(id) = item.as_str() {
+                        println!("  {key}: {id}");
+                    }
+                }
+            }
+        }
+        if let Some(items) = report.get("danglingRefs").and_then(Value::as_array) {
+            for item in items.iter().take(20) {
+                println!(
+                    "  dangling: {} {} ({})",
+                    item.get("requirement")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?"),
+                    item.get("ref").and_then(Value::as_str).unwrap_or("?"),
+                    item.get("detail").and_then(Value::as_str).unwrap_or(""),
+                );
+            }
+        }
+    }
+    if status == "broken" || (strict && status != "complete") {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn provenance_verify(
+    json: bool,
+    project: &Path,
+    strict: bool,
+    source_root: Option<&Path>,
+    strict_baseline: bool,
+) -> ExitCode {
+    if !project.is_dir() {
+        return fail(
+            json,
+            "Io",
+            Some("project"),
+            &format!("{} is not a project directory", project.display()),
+            2,
+        );
+    }
+    let report = match rhobuilder_core::provenance::verify(
+        project,
+        strict,
+        source_root,
+        strict_baseline,
+    ) {
+        Ok(report) => report,
+        Err(rhobuilder_core::provenance::ProvenanceError::Missing(path)) => {
+            return fail(
+                json,
+                "ProvenanceMissing",
+                Some("project"),
+                &format!(
+                    "no provenance record at {path}; scaffold with `rhobuilder new` or record an adopted snapshot"
+                ),
+                2,
+            )
+        }
+        Err(error) => return fail(json, "ProvenanceError", None, &error.to_string(), 2),
+    };
+    let ok = report.get("ok").and_then(Value::as_bool) == Some(true);
+    if json {
+        if let Err(error) = emit_json(&report) {
+            eprintln!("rhobuilder: cannot encode JSON: {error}");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!(
+            "provenance: {}",
+            report
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+        );
+        if let Some(files) = report.get("files") {
+            for key in ["missing", "mismatch", "modified"] {
+                if let Some(items) = files.get(key).and_then(Value::as_array) {
+                    for item in items.iter().take(20) {
+                        println!(
+                            "  {key}: {}",
+                            item.get("path")
+                                .and_then(Value::as_str)
+                                .unwrap_or("(subject)")
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(external) = report.get("inputs") {
+            if let Some(status) = external.get("status").and_then(Value::as_str) {
+                println!("  external inputs: {status}");
+            }
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn provenance_record(json: bool, project: &Path, force: bool) -> ExitCode {
+    if !project.is_dir() {
+        return fail(
+            json,
+            "Io",
+            Some("project"),
+            &format!("{} is not a project directory", project.display()),
+            2,
+        );
+    }
+    let report = match rhobuilder_core::provenance::record(project, force) {
+        Ok(report) => report,
+        Err(rhobuilder_core::provenance::ProvenanceError::Exists(path)) => {
+            return fail(
+                json,
+                "ProvenanceExists",
+                Some("provenance"),
+                &format!("{path} already exists; pass --force to replace it"),
+                1,
+            )
+        }
+        Err(error) => return fail(json, "ProvenanceError", None, &error.to_string(), 2),
+    };
+    if json {
+        return print_json(report);
+    }
+    println!(
+        "provenance record: {} files, origin {}, digest {}",
+        report.get("files").and_then(Value::as_u64).unwrap_or(0),
+        report
+            .get("origin")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown"),
+        report.get("digest").and_then(Value::as_str).unwrap_or("?")
+    );
+    ExitCode::SUCCESS
+}
+
 fn project_status(json: bool, registry_path: &Path, project: &Path) -> ExitCode {
     if !project.is_dir() {
         return fail(
@@ -4023,13 +5244,85 @@ fn project_status(json: bool, registry_path: &Path, project: &Path) -> ExitCode 
     ExitCode::SUCCESS
 }
 
-fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
+fn check_project(
+    json: bool,
+    project: &Path,
+    profile: &str,
+    record: bool,
+    out: Option<&Path>,
+    include_output: bool,
+) -> ExitCode {
     let report = match rhobuilder_gates::check(project, profile) {
         Ok(report) => report,
         Err(error) => return fail(json, "GateError", None, &error.to_string(), 2),
     };
     let failed = report.gates.iter().any(|gate| gate.status == "fail");
     let not_run = !report.ok && !failed;
+    let mut evidence_summary: Option<Value> = None;
+    let mut evidence_code = 0;
+    if record {
+        let provenance = match rhobuilder_core::provenance::verify(project, false, None, false) {
+            Ok(value) => value,
+            Err(rhobuilder_core::provenance::ProvenanceError::Missing(_)) => {
+                json!({"ok": false, "status": "missing", "digest": Value::Null})
+            }
+            Err(error) => json!({"ok": false, "status": "not_run", "error": error.to_string()}),
+        };
+        let subject =
+            rhobuilder_core::provenance::subject_hashes(project).unwrap_or_else(|_| json!({}));
+        let trace = json!({
+            "schema": "rhobuilder.trace/v1",
+            "ok": false,
+            "status": "not_checked",
+            "note": "traceability is added in a later slice",
+        });
+        let evidence =
+            rhobuilder_gates::evidence(&report, &provenance, subject, trace, include_output);
+        let path = out.map_or_else(
+            || {
+                project
+                    .join("evidence")
+                    .join("checks")
+                    .join(format!("{profile}.json"))
+            },
+            Path::to_path_buf,
+        );
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return fail(
+                    json,
+                    "EvidenceWrite",
+                    Some("evidence"),
+                    &format!("cannot create {}: {error}", parent.display()),
+                    2,
+                );
+            }
+        }
+        let bytes = match serde_json::to_vec_pretty(&evidence) {
+            Ok(bytes) => bytes,
+            Err(error) => return fail(json, "EvidenceWrite", None, &error.to_string(), 2),
+        };
+        if let Err(error) = std::fs::write(&path, bytes) {
+            return fail(
+                json,
+                "EvidenceWrite",
+                Some("evidence"),
+                &format!("cannot write {}: {error}", path.display()),
+                2,
+            );
+        }
+        evidence_code = match evidence.get("status").and_then(Value::as_str) {
+            Some("fail") | Some("mismatch") | Some("broken") => 1,
+            Some("not_run") => 2,
+            _ => 0,
+        };
+        evidence_summary = Some(json!({
+            "path": path.display().to_string(),
+            "status": evidence.get("status"),
+            "ok": evidence.get("ok"),
+            "digest": evidence.get("digest"),
+        }));
+    }
     if json {
         let mut envelope = json!(report);
         if not_run {
@@ -4044,6 +5337,9 @@ fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
                 error["hint"] = Value::String(hint.to_string());
             }
             envelope["error"] = error;
+        }
+        if let Some(evidence) = &evidence_summary {
+            envelope["evidence"] = evidence.clone();
         }
         if let Err(error) = emit_json(&envelope) {
             eprintln!("rhobuilder: cannot encode JSON: {error}");
@@ -4068,6 +5364,16 @@ fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
                 }
             }
         }
+        if let Some(evidence) = &evidence_summary {
+            println!(
+                "  evidence         {} ({})",
+                evidence.get("path").and_then(Value::as_str).unwrap_or("?"),
+                evidence
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+            );
+        }
         if not_run {
             if let (_, Some(hint)) = error_copy("GateNotRun") {
                 println!("  next: {hint}");
@@ -4078,6 +5384,8 @@ fn check_project(json: bool, project: &Path, profile: &str) -> ExitCode {
         ExitCode::from(1)
     } else if !report.ok {
         ExitCode::from(2)
+    } else if evidence_code != 0 {
+        ExitCode::from(evidence_code)
     } else {
         ExitCode::SUCCESS
     }
@@ -4231,6 +5539,34 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "plan_write",
             Some("Choose a writable path for the saved plan, then retry `deploy plan --out`."),
         ),
+        "ProvenanceMissing" => (
+            "missing_provenance",
+            Some("Scaffold with `rhobuilder new`, or record an adopted snapshot with `rhobuilder provenance record --force`."),
+        ),
+        "ProvenanceError" | "ProvenanceExists" | "EvidenceWrite" => (
+            "provenance_error",
+            Some("Fix the named project file or path, then re-run `rhobuilder provenance verify` or `rhobuilder check --record`."),
+        ),
+        "TraceError" => (
+            "trace_error",
+            Some("Fix design.json or the flow manifest, then re-run `rhobuilder trace`."),
+        ),
+        "ReviewMissing" => (
+            "missing_review",
+            Some("Run `rhobuilder review record` after the evidence it should bind to."),
+        ),
+        "ReviewError" => (
+            "review_error",
+            Some("Fix the project evidence or the review path, then re-run `rhobuilder review`."),
+        ),
+        "StageGate" => (
+            "stage_gate",
+            Some("Run `rhobuilder stage check --stage mvp --record` after the evidence it binds to; a non-demo testnet/mainnet deploy needs a current pass."),
+        ),
+        "StageError" => (
+            "stage_error",
+            Some("Fix the project evidence or the stage name, then re-run `rhobuilder stage check`."),
+        ),
         "WrongPassword" => (
             "wrong_password",
             Some("The wallet password is wrong. It is never stored; re-enter it in the studio."),
@@ -4356,6 +5692,10 @@ fn print_json(value: Value) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// The endpoint tests mutate process-wide environment variables; serialize them so
+    /// the read and write cases cannot observe each other's settings.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn every_known_error_kind_has_a_hint() {
         for kind in [
@@ -4386,6 +5726,15 @@ mod tests {
             "State",
             "MissingPlan",
             "PlanWrite",
+            "ProvenanceMissing",
+            "ProvenanceError",
+            "ProvenanceExists",
+            "EvidenceWrite",
+            "TraceError",
+            "ReviewMissing",
+            "ReviewError",
+            "StageGate",
+            "StageError",
             "GateNotRun",
             "FormalVendor",
             "GateFailure",
@@ -4450,6 +5799,9 @@ mod tests {
 
     #[test]
     fn wallet_read_endpoint_prefers_the_profile_explore_endpoint() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|_| panic!("endpoint env lock"));
         let mut profile = rhobuilder_chain::NetworkProfile {
             schema: None,
             network: "testnet".into(),
@@ -4478,6 +5830,9 @@ mod tests {
 
     #[test]
     fn wallet_read_endpoint_uses_a_matching_tenant_explore_url() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|_| panic!("endpoint env lock"));
         let profile = rhobuilder_chain::NetworkProfile {
             schema: None,
             network: "testnet".into(),
@@ -4643,6 +5998,14 @@ mod tests {
         ])
         .expect("parse");
         assert!(cli.json);
+    }
+
+    #[test]
+    fn a_stage_gate_without_evidence_is_not_ok() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let gate = stage_gate(directory.path());
+        assert_eq!(gate["ok"], false);
+        assert_eq!(gate["status"], "missing");
     }
 
     #[test]

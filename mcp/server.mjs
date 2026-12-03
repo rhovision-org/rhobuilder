@@ -155,6 +155,23 @@ export const TOOLS = [
     tool: 'formal',
     args: (args) => ({ action: 'check', ...args }),
   },
+  {
+    name: 'rhobuilder_review_show',
+    description: 'Read a project review record and its staleness. It never records a review.',
+    inputSchema: schema({ project: { type: 'string' } }, ['project']),
+    tool: 'review',
+    args: (args) => ({ action: 'show', ...args }),
+  },
+  {
+    name: 'rhobuilder_review_verify',
+    description: 'Verify that a review record still matches the current project subject.',
+    inputSchema: schema(
+      { project: { type: 'string' }, strict: { type: 'boolean' } },
+      ['project'],
+    ),
+    tool: 'review',
+    args: (args) => ({ action: 'verify', ...args }),
+  },
 ]
 
 export function parseArgs(argv) {

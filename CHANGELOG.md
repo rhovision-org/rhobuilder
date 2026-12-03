@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- Add repository governance and a documentation-claim gate. `docs/claims.toml` declares
+  page spans with probe names; `tools/check_doc_claims.py` substitutes measured counts,
+  fails on a zero probe, refuses a declaration that carries a value, and checks referenced
+  paths. `docs/src/stages.md`, `risks.md` and `roadmap.md` record the stage DoD, risk
+  register and six-slice roadmap; `CONTRIBUTING.md` and the issue/PR templates require a
+  bounded outcome, owner, first slice, acceptance evidence and non-goals.
+- Add compiled-in project stages. `rhobuilder stage check --stage concept|demo|mvp|release`
+  evaluates the fixed requirement vocabulary and writes `evidence/stage.json` with
+  `--record`; missing, stale or `not_run` evidence cannot pass. Non-demo testnet/mainnet
+  `deploy plan` now requires a current MVP or release stage and refuses with `StageGate`
+  (exit 5); devnet plans report `stage.ok: false` and continue. Deploy plans carry a
+  `provenanceDigest`, and `deploy execute --plan` rejects a mismatch. `project status`
+  adds a `Stage` badge, and `stages.toml` is shipped as a readable copy of the compiled-in
+  definitions.
+- Add hash-bound review records. `rhobuilder review record --scope concept|mvp|release`
+  aggregates design, reuse, provenance, trace, formal, recorded gates, tests and findings
+  into `evidence/review.json`; `review verify` marks it stale after any subject edit;
+  `review show` prints it. Author/reviewer/model fields are recorded as self-attested, and
+  `--strict` requires distinct actors and a passing verdict. The plugin and MCP expose only
+  show/verify; recording stays in the CLI. `project status` adds a `Review` badge, and the
+  reviewer/prover prompts and coordination/testing skills now require the record and name
+  the vacuous-theorem and axiom-audit rules.
+- Add requirement traceability. `design.json` acceptance criteria can name `components`,
+  `arms`, `tests` and a `waiver`; components can declare `armSpecs` with acceptance ids
+  and refusal/idempotency tests. `rhobuilder trace` reports `complete`, `incomplete` or
+  `broken` and names dangling/ambiguous refs; `--strict` requires complete coverage.
+  Scaffolded flow and arm registers carry the acceptance/tests mapping and a coverage
+  block; `project status` adds a `Traceability` badge.
+- Harden proof and demo honesty. A non-owed Lean obligation now has to name a real
+  declaration (comment-only matches do not count), cannot be vacuous (`: True` or
+  `by trivial`), and must mention a declared `leanPredicates` entry; `--strict` fails
+  missing predicate linkage. The generated `make formal-check` adds `check_axioms.py`,
+  which parses `#print axioms` for every claimed theorem and rejects `sorryAx` or
+  unexpected axioms (`not_run` without lake). Reuse overrides may carry `evidence`, which
+  the reuse report records with a SHA-256 when it is a local file; `design check --strict`
+  refuses an override without evidence. `deploy plan` refuses a project marked demo by its
+  manifest, provenance or design, not only `.rhobuilder.json`.
+- Add the provenance spine for generated projects. `rhobuilder new` writes a
+  deterministic `provenance.json` covering the design, reuse report, template, gate files,
+  vendored Lean and each primitive's pinned `ORIGIN.json`. `rhobuilder provenance verify`
+  recomputes the hashes; protected origin drift exits 1, generated implementation edits
+  are reported as `modified`, and `--strict --source-root` re-checks external inputs.
+  `rhobuilder check --record` persists `evidence/checks/<profile>.json` with gate status,
+  exit code and output hash (raw output only with `--include-output`), and
+  `rhobuilder project status` reports `Provenance` and `Gates (recorded)` badges and marks
+  stale evidence. `provenance record --force` writes an adopted snapshot for old projects.
 - Fix the launch dead end behind issue #18 and audit every user-facing surface for the
   same class. A configured-but-locked wallet no longer opens the provider modal or blocks
   the composer; provider saves show a success/next-step notice; Retry/Skip and the wallet

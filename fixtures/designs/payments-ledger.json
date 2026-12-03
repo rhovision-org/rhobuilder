@@ -32,6 +32,15 @@
       "whyUnique": "Receipt notes tied to an app ledger are not a registered primitive; accounts and transfers are r-cash's surface.",
       "noRegisteredAlternative": ["rcash.account-factory"],
       "arms": ["record", "read"],
+      "armSpecs": [
+        {
+          "id": "record",
+          "acceptance": ["record-note"],
+          "refusalTest": "suite:refusal",
+          "idempotencyTest": "suite:idempotency"
+        },
+        { "id": "read", "acceptance": ["record-note"] }
+      ],
       "invariants": ["a note is appended by the ledger owner only"]
     }
   ],
@@ -68,7 +77,9 @@
       "id": "record-note",
       "given": "an open ledger",
       "when": "the operator records a note",
-      "then": "the note is visible and the ledger remains open"
+      "then": "the note is visible and the ledger remains open",
+      "arms": ["ledger-notes.record", "ledger-notes.read"],
+      "tests": ["suite:ledger"]
     }
   ]
 }

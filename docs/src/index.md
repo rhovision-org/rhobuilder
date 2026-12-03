@@ -67,6 +67,15 @@ graph, the design composer, project status, evidence and testnet blockers. The *
 button opens the manual at `/docs`. Read the setup hints; a `setup` item is not a pass.
 Continue with [Quickstart](start.md) and the [Studio contract](studio-spec.md).
 
+## Project facts
+
+- The workspace has `6` crates; the canonical gate set is `6` files.
+- The DSH plugin registers `8` tools; the MCP server exposes `14` read-only/plan tools.
+- The design fixtures number `4`; the measured P5 devnet record has `9` suites.
+
+These counts are probed by `tools/check_doc_claims.py`; the claims file holds the probe
+names, not the measured values.
+
 ## Docs map
 
 | Part | Start here | Also |

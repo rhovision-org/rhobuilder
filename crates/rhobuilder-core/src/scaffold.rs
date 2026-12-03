@@ -83,6 +83,8 @@ pub enum ScaffoldError {
     TargetNotEmpty(String),
     #[error("target escapes the workspace: {0}")]
     OutsideWorkspace(String),
+    #[error("provenance: {0}")]
+    Provenance(String),
 }
 
 fn read_dir_sorted(path: &Path) -> Result<Vec<PathBuf>, ScaffoldError> {
@@ -378,6 +380,13 @@ fn generated_files(
     files.insert("spec/graph/vertices.yaml".into(), yaml_json(&vertices)?);
     files.insert("spec/graph/edges.yaml".into(), yaml_json(&edges)?);
 
+    let arm_acceptance = crate::trace::arm_acceptance(design);
+    let component_acceptance = crate::trace::component_acceptance(design);
+    let tests_by_acceptance: BTreeMap<&str, Vec<String>> = design
+        .acceptance
+        .iter()
+        .map(|acceptance| (acceptance.id.as_str(), acceptance.tests.clone()))
+        .collect();
     let components: Vec<Value> = design
         .components
         .iter()
@@ -389,8 +398,12 @@ fn generated_files(
                 "adapter": component.adapter,
                 "kind": component.kind,
                 "arms": component.arms,
+                "arm_specs": component.arm_specs,
+                "acceptance": component_acceptance.get(&component.id).cloned().unwrap_or_default(),
                 "lean_status": component.lean_status.as_deref().unwrap_or("owed"),
-                "lean": component.lean.as_deref().unwrap_or("")
+                "lean": component.lean.as_deref().unwrap_or(""),
+                "lean_predicates": component.lean_predicates,
+                "lean_module": component.lean_module,
             })
         })
         .collect();
@@ -402,15 +415,63 @@ fn generated_files(
     });
     files.insert("spec/flows/core.yaml".into(), yaml_json(&flows)?);
 
-    let arms = json!({
-        "schema": "rhobuilder.audit.arms/v1",
-        "arms": design.components.iter().flat_map(|component| {
-            component.arms.iter().map(move |arm| json!({
+    let mut arm_rows = Vec::new();
+    let mut covered_arms = 0usize;
+    for component in &design.components {
+        for arm in &component.arms {
+            let qualified = format!("{}.{}", component.id, arm);
+            let acceptance = arm_acceptance.get(&qualified).cloned().unwrap_or_default();
+            let mut tests = acceptance
+                .iter()
+                .flat_map(|id| {
+                    tests_by_acceptance
+                        .get(id.as_str())
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            if let Some(spec) = component.arm_specs.iter().find(|spec| spec.id == *arm) {
+                if let Some(test) = &spec.refusal_test {
+                    tests.push(test.clone());
+                }
+                if let Some(test) = &spec.idempotency_test {
+                    tests.push(test.clone());
+                }
+            }
+            tests.sort();
+            tests.dedup();
+            if !acceptance.is_empty() {
+                covered_arms += 1;
+            }
+            arm_rows.push(json!({
                 "component": component.id,
                 "arm": arm,
+                "acceptance": acceptance,
+                "tests": tests,
+                "leanStatus": component.lean_status.as_deref().unwrap_or("owed"),
+                "lean": component.lean.as_deref().unwrap_or(""),
                 "status": "scaffold",
-            }))
-        }).collect::<Vec<_>>(),
+            }));
+        }
+    }
+    let covered_requirements = design
+        .acceptance
+        .iter()
+        .filter(|acceptance| {
+            !acceptance.components.is_empty()
+                || !acceptance.arms.is_empty()
+                || acceptance.waiver.is_some()
+        })
+        .count();
+    let arms = json!({
+        "schema": "rhobuilder.audit.arms/v1",
+        "arms": arm_rows,
+        "coverage": {
+            "requirements": design.acceptance.len(),
+            "coveredRequirements": covered_requirements,
+            "arms": design.components.iter().map(|component| component.arms.len()).sum::<usize>(),
+            "coveredArms": covered_arms,
+        },
     });
     files.insert("audit/registers/arms.yaml".into(), yaml_json(&arms)?);
     files.insert(
@@ -508,6 +569,16 @@ fn render(
     if demo {
         apply_demo_markers(&mut files);
     }
+
+    // Provenance covers the exact bytes written, including demo markers and vendored
+    // files. It excludes itself so the record is stable across re-renders.
+    let provenance =
+        crate::provenance::build(&files, template_root, design, template, reuse, primitives)?;
+    files.insert(
+        "provenance.json".into(),
+        serde_json::to_vec_pretty(&provenance)
+            .map_err(|error| ScaffoldError::Provenance(error.to_string()))?,
+    );
 
     let file_list = files.keys().cloned().collect::<Vec<_>>();
     let plan = ScaffoldPlan {

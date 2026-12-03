@@ -103,12 +103,23 @@ pub struct Component {
     pub no_registered_alternative: Vec<String>,
     #[serde(default)]
     pub arms: Vec<String>,
+    /// Optional per-arm requirement and test references. `armSpecs` is additive; the
+    /// plain `arms` list stays authoritative for the flow manifest.
+    #[serde(default)]
+    pub arm_specs: Vec<ArmSpec>,
     #[serde(default)]
     pub invariants: Vec<String>,
     #[serde(default)]
     pub lean_status: Option<String>,
     #[serde(default)]
     pub lean: Option<String>,
+    /// Predicates the named theorem must mention. A non-owed obligation needs at least
+    /// one; the checker treats a missing mention as a warning and `--strict` fails it.
+    #[serde(default)]
+    pub lean_predicates: Vec<String>,
+    /// Lean module that should contain the theorem, for reviewer context.
+    #[serde(default)]
+    pub lean_module: Option<String>,
     #[serde(default, rename = "override")]
     pub override_: Option<Override>,
 }
@@ -124,6 +135,10 @@ pub struct Override {
     pub approved_at: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// A path or URL that supports the override. Missing evidence is a warning; the
+    /// author's approval remains self-attested.
+    #[serde(default)]
+    pub evidence: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -192,6 +207,46 @@ pub struct Acceptance {
     pub when: String,
     #[serde(default)]
     pub then: String,
+    /// Component ids this requirement covers. A component ref is enough for a reused
+    /// capability that has no app-level arms.
+    #[serde(default)]
+    pub components: Vec<String>,
+    /// Arm refs, either `component.arm` or a bare arm unique across components.
+    #[serde(default)]
+    pub arms: Vec<String>,
+    /// Tests or suites that exercise this requirement, e.g. `suite:refusal`.
+    #[serde(default)]
+    pub tests: Vec<String>,
+    #[serde(default)]
+    pub waiver: Option<Waiver>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiver {
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub approved_by: String,
+    #[serde(default)]
+    pub approved_at: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArmSpec {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+    #[serde(default)]
+    pub refusal_test: Option<String>,
+    #[serde(default)]
+    pub idempotency_test: Option<String>,
+    #[serde(default)]
+    pub conservation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -343,6 +398,8 @@ impl Design {
         }
 
         let mut component_ids = std::collections::BTreeSet::new();
+        let mut component_arms: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
         for component in &self.components {
             if component.id.trim().is_empty() {
                 checks.fail("components", "component id is required");
@@ -355,6 +412,7 @@ impl Design {
                 );
                 continue;
             }
+            component_arms.insert(component.id.clone(), component.arms.clone());
             match component.tag.as_str() {
                 "reuse" => {
                     if component.primitive.as_deref().unwrap_or("").is_empty() {
@@ -437,6 +495,27 @@ impl Design {
                     format!("{} has unknown tag {other:?}", component.id),
                 ),
             }
+            let non_owed = component
+                .lean_status
+                .as_deref()
+                .is_some_and(|status| !matches!(status, "owed" | "missing"));
+            if non_owed {
+                if component.lean.as_deref().unwrap_or("").trim().is_empty() {
+                    checks.warn(
+                        "components",
+                        format!("{} is {non_owed} but names no theorem", component.id),
+                    );
+                }
+                if component.lean_predicates.is_empty() {
+                    checks.warn(
+                        "components",
+                        format!(
+                            "{} is non-owed but declares no leanPredicates; the checker cannot tie the theorem to the model",
+                            component.id
+                        ),
+                    );
+                }
+            }
             if let Some(override_) = &component.override_ {
                 if override_.reason.trim().is_empty()
                     || override_.approved_by.trim().is_empty()
@@ -453,6 +532,21 @@ impl Design {
                     checks.ok(
                         "components",
                         format!("{} carries an approved override", component.id),
+                    );
+                }
+                if override_
+                    .evidence
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+                {
+                    checks.warn(
+                        "components",
+                        format!(
+                            "{} override has no evidence; approvedBy is self-attested",
+                            component.id
+                        ),
                     );
                 }
             }
@@ -497,12 +591,131 @@ impl Design {
                 checks.fail("concurrency", "each risk needs a mechanism");
             }
         }
+        let mut arm_index: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for (component, arms) in &component_arms {
+            for arm in arms {
+                arm_index
+                    .entry(arm.clone())
+                    .or_default()
+                    .push(component.clone());
+            }
+        }
+        let mut acceptance_ids = std::collections::BTreeSet::new();
+        let mut covered_arms = std::collections::BTreeSet::new();
         for item in &self.acceptance {
+            if item.id.trim().is_empty() {
+                checks.fail("acceptance", "acceptance id is required");
+            } else if !acceptance_ids.insert(item.id.clone()) {
+                checks.fail("acceptance", format!("duplicate acceptance {}", item.id));
+            }
             if item.given.trim().is_empty()
                 || item.when.trim().is_empty()
                 || item.then.trim().is_empty()
             {
                 checks.fail("acceptance", format!("{} is incomplete", item.id));
+            }
+            if let Some(waiver) = &item.waiver {
+                if waiver.reason.trim().is_empty()
+                    || waiver.approved_by.trim().is_empty()
+                    || waiver.approved_at.trim().is_empty()
+                {
+                    checks.fail(
+                        "acceptance",
+                        format!("{} waiver needs reason, approvedBy and approvedAt", item.id),
+                    );
+                }
+            }
+            for component in &item.components {
+                if !component_ids.contains(component) {
+                    checks.fail(
+                        "acceptance",
+                        format!("{} names unknown component {component}", item.id),
+                    );
+                }
+            }
+            for arm_ref in &item.arms {
+                match arm_ref.split_once('.') {
+                    Some((component, arm)) => {
+                        let known = component_arms
+                            .get(component)
+                            .is_some_and(|arms| arms.iter().any(|item| item == arm));
+                        if known {
+                            covered_arms.insert(arm_ref.clone());
+                        } else {
+                            checks.fail(
+                                "acceptance",
+                                format!("{} names unknown arm {arm_ref}", item.id),
+                            );
+                        }
+                    }
+                    None => match arm_index.get(arm_ref) {
+                        Some(components) if components.len() == 1 => {
+                            covered_arms.insert(format!("{}.{arm_ref}", components[0]));
+                        }
+                        Some(components) if components.len() > 1 => checks.fail(
+                            "acceptance",
+                            format!(
+                                "{} uses ambiguous bare arm {arm_ref}; qualify it as component.arm",
+                                item.id
+                            ),
+                        ),
+                        _ => checks.fail(
+                            "acceptance",
+                            format!("{} names unknown arm {arm_ref}", item.id),
+                        ),
+                    },
+                }
+            }
+            if item.components.is_empty() && item.arms.is_empty() && item.waiver.is_none() {
+                checks.warn(
+                    "acceptance",
+                    format!(
+                        "{} maps to no component or arm; add components/arms or a waiver",
+                        item.id
+                    ),
+                );
+            }
+        }
+        for component in &self.components {
+            for spec in &component.arm_specs {
+                if !component.arms.iter().any(|arm| arm == &spec.id) {
+                    checks.fail(
+                        "components",
+                        format!(
+                            "{} armSpec {} is not one of the declared arms",
+                            component.id, spec.id
+                        ),
+                    );
+                }
+                for acceptance in &spec.acceptance {
+                    if !acceptance_ids.contains(acceptance) {
+                        checks.fail(
+                            "components",
+                            format!(
+                                "{} armSpec {} names unknown acceptance {acceptance}",
+                                component.id, spec.id
+                            ),
+                        );
+                    }
+                }
+                if !spec.acceptance.is_empty() {
+                    covered_arms.insert(format!("{}.{}", component.id, spec.id));
+                }
+            }
+            if component.tag == "new" {
+                for arm in &component.arms {
+                    let qualified = format!("{}.{arm}", component.id);
+                    if !covered_arms.contains(&qualified) {
+                        checks.warn(
+                            "components",
+                            format!(
+                                "{} new arm {arm} is not covered by an acceptance criterion",
+                                component.id
+                            ),
+                        );
+                    }
+                }
             }
         }
         if self.acceptance.is_empty() {
@@ -565,9 +778,12 @@ mod tests {
             why_extend: None,
             no_registered_alternative: vec![],
             arms: vec!["fund".into()],
+            arm_specs: vec![],
             invariants: vec![],
             lean_status: None,
             lean: None,
+            lean_predicates: vec![],
+            lean_module: None,
             override_: None,
         });
         assert!(!design.validate().ok);
@@ -587,9 +803,12 @@ mod tests {
             why_extend: None,
             no_registered_alternative: vec![],
             arms: vec![],
+            arm_specs: vec![],
             invariants: vec![],
             lean_status: None,
             lean: None,
+            lean_predicates: vec![],
+            lean_module: None,
             override_: None,
         });
         assert!(!design.validate().ok);

@@ -101,6 +101,13 @@ export function buildInvocation(tool, args = {}, cfg = {}) {
       if (action === 'preflight' && args.strict === true) argv.push('--strict')
       break
     }
+    case 'review': {
+      const action = requireEnum(args, 'action', ['show', 'verify'])
+      const project = requireString(args, 'project')
+      argv = [...base, 'review', action, '--project', project]
+      if (action === 'verify' && args.strict === true) argv.push('--strict')
+      break
+    }
     case 'formal': {
       const action = requireEnum(args, 'action', ['check', 'sync'])
       const project = requireString(args, 'project')

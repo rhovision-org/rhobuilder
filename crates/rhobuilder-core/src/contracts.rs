@@ -20,6 +20,10 @@ pub struct PrimitiveInfo {
     pub component: String,
     pub owner: String,
     pub resolve_arity: usize,
+    /// The registry pin this primitive was resolved at.
+    pub pinned_commit: String,
+    /// SHA-256 of `registry/install/<owner>/<commit>/ORIGIN.json`, when present.
+    pub origin_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -387,9 +391,12 @@ mod tests {
                     why_extend: None,
                     no_registered_alternative: vec![],
                     arms: vec![],
+                    arm_specs: vec![],
                     invariants: vec![],
                     lean_status: None,
                     lean: None,
+                    lean_predicates: vec![],
+                    lean_module: None,
                     override_: None,
                 },
                 Component {
@@ -403,9 +410,12 @@ mod tests {
                     why_extend: None,
                     no_registered_alternative: vec!["rcash.account-factory".into()],
                     arms: vec!["record".into()],
+                    arm_specs: vec![],
                     invariants: vec![],
                     lean_status: None,
                     lean: None,
+                    lean_predicates: vec![],
+                    lean_module: None,
                     override_: None,
                 },
             ],
@@ -428,6 +438,8 @@ mod tests {
                 component: "component:account-factory".into(),
                 owner: "r-cash".into(),
                 resolve_arity: 3,
+                pinned_commit: String::new(),
+                origin_sha256: None,
             },
         );
         let generated = generate(&design(), &primitives).unwrap_or_else(|_| panic!("generate"));
