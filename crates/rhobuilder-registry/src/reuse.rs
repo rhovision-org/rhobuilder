@@ -5,6 +5,7 @@
 //! gate never treats an extension as permission to edit a sibling repository.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use rhobuilder_core::design::{Component, Design};
 use serde::Serialize;
@@ -45,6 +46,16 @@ pub struct Conflict {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OverrideEvidence {
+    pub component: String,
+    pub evidence: String,
+    /// SHA-256 when `evidence` is a readable local file; URLs and missing files are
+    /// recorded without a hash rather than silently dropped.
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReuseReport {
     pub schema: String,
     pub verdict: String,
@@ -55,6 +66,7 @@ pub struct ReuseReport {
     pub new: Vec<String>,
     pub conflicts: Vec<Conflict>,
     pub missing: Vec<String>,
+    pub overrides: Vec<OverrideEvidence>,
     pub graph: ReuseGraph,
 }
 
@@ -69,6 +81,7 @@ struct Gate {
     checks: Vec<ReuseCheck>,
     conflicts: Vec<Conflict>,
     missing: Vec<String>,
+    overrides: Vec<OverrideEvidence>,
 }
 
 impl Gate {
@@ -77,6 +90,7 @@ impl Gate {
             checks: Vec::new(),
             conflicts: Vec::new(),
             missing: Vec::new(),
+            overrides: Vec::new(),
         }
     }
 
@@ -110,6 +124,45 @@ impl Gate {
             primitive: primitive.to_string(),
             detail: detail.into(),
         });
+    }
+
+    fn record_override(&mut self, component: &Component) {
+        let Some(override_) = &component.override_ else {
+            return;
+        };
+        if !has_override(component) {
+            return;
+        }
+        let evidence = override_.evidence.as_deref().unwrap_or("").trim();
+        if evidence.is_empty() {
+            self.warn(
+                "override",
+                format!(
+                    "{} has an approved override without evidence; approvedBy is self-attested",
+                    component.id
+                ),
+            );
+            return;
+        }
+        let sha256 = Path::new(evidence)
+            .is_file()
+            .then(|| std::fs::read(evidence).ok())
+            .flatten()
+            .map(|bytes| rhobuilder_core::provenance::sha256(&bytes));
+        let hashed = sha256.is_some();
+        self.overrides.push(OverrideEvidence {
+            component: component.id.clone(),
+            evidence: evidence.to_string(),
+            sha256,
+        });
+        self.ok(
+            "override",
+            format!(
+                "{} records override evidence {evidence}{}",
+                component.id,
+                if hashed { " (hashed)" } else { "" }
+            ),
+        );
     }
 }
 
@@ -219,6 +272,7 @@ fn check_extend(gate: &mut Gate, registry: &Registry, component: &Component) {
 }
 
 fn check_new(gate: &mut Gate, registry: &Registry, component: &Component) {
+    gate.record_override(component);
     let kind = component.kind.as_deref().unwrap_or("");
     let mut existing: Vec<&str> = registry
         .primitives
@@ -389,6 +443,7 @@ pub fn check(design: &Design, registry: &Registry) -> ReuseReport {
         new,
         conflicts: gate.conflicts,
         missing: gate.missing,
+        overrides: gate.overrides,
         graph: ReuseGraph {
             vertices: registry.vertices.clone(),
             edges: registry.edges.clone(),
@@ -457,6 +512,39 @@ mod tests {
             .checks
             .iter()
             .any(|check| check.id == "new" && check.status == "warn"));
+    }
+
+    #[test]
+    fn an_override_without_evidence_warns_and_with_evidence_is_hashed() {
+        let without_evidence = design(serde_json::json!([
+            {"id": "my-escrow", "tag": "new", "kind": "escrow",
+             "whyUnique": "unique", "noRegisteredAlternative": ["rsure.policy"],
+             "arms": ["fund"],
+             "override": {"reason": "different remedy", "approvedBy": "PatrickMockridge",
+                          "approvedAt": "2026-11-25", "scope": "local-app-only"}}
+        ]));
+        let report = check(&without_evidence, &registry());
+        assert!(report.ok, "{report:?}");
+        assert!(report
+            .checks
+            .iter()
+            .any(|check| check.id == "override" && check.status == "warn"));
+        assert!(report.overrides.is_empty());
+
+        let evidence = tempfile::NamedTempFile::new().expect("evidence");
+        std::fs::write(evidence.path(), "decision record\n").expect("write");
+        let with_evidence = design(serde_json::json!([
+            {"id": "my-escrow", "tag": "new", "kind": "escrow",
+             "whyUnique": "unique", "noRegisteredAlternative": ["rsure.policy"],
+             "arms": ["fund"],
+             "override": {"reason": "different remedy", "approvedBy": "PatrickMockridge",
+                          "approvedAt": "2026-11-25", "scope": "local-app-only",
+                          "evidence": evidence.path().to_string_lossy()}}
+        ]));
+        let report = check(&with_evidence, &registry());
+        assert!(report.ok, "{report:?}");
+        assert_eq!(report.overrides.len(), 1);
+        assert!(report.overrides[0].sha256.is_some());
     }
 
     #[test]

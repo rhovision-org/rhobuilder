@@ -292,6 +292,37 @@ test('project status maps to the read-only CLI', () => {
   ])
 })
 
+test('review maps to show and verify; record is not exposed', () => {
+  const show = buildInvocation(
+    'review',
+    { action: 'show', project: '/tmp/app' },
+    CONFIG,
+  )
+  assert.deepEqual(show.args, [
+    '--json',
+    'review',
+    'show',
+    '--project',
+    '/tmp/app',
+  ])
+  const verify = buildInvocation(
+    'review',
+    { action: 'verify', project: '/tmp/app', strict: true },
+    CONFIG,
+  )
+  assert.deepEqual(verify.args, [
+    '--json',
+    'review',
+    'verify',
+    '--project',
+    '/tmp/app',
+    '--strict',
+  ])
+  assert.throws(() =>
+    buildInvocation('review', { action: 'record', project: '/tmp/app' }, CONFIG),
+  )
+})
+
 test('design stdin uses --stdin and no path', () => {
   const invocation = buildInvocation(
     'design',

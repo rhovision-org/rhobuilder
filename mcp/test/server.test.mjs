@@ -55,6 +55,8 @@ test('tools/list exposes the read-only surface', async () => {
     'rhobuilder_baseline_verify',
     'rhobuilder_check',
     'rhobuilder_formal_check',
+    'rhobuilder_review_show',
+    'rhobuilder_review_verify',
   ])
   assert.equal(names.length, TOOLS.length)
   for (const tool of response.result.tools) {

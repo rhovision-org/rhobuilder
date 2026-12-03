@@ -8,7 +8,12 @@ pub mod contracts;
 pub mod design;
 pub mod formal;
 pub mod project;
+pub mod provenance;
+pub mod review;
 pub mod scaffold;
+pub mod stage;
+pub mod status;
+pub mod trace;
 
 /// The product name used in JSON envelopes and docs.
 pub const PRODUCT: &str = "rhobuilder";

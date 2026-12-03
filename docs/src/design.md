@@ -48,19 +48,57 @@ Tags:
   is immutable; this never edits a sibling.
 - `new` — a genuinely uncovered capability. It needs `whyUnique`, a non-empty
   `noRegisteredAlternative`, arms, and — if it duplicates a protected kind — an approved
-  override with `reason`, `approvedBy`, `approvedAt` and `scope`.
+  override with `reason`, `approvedBy`, `approvedAt`, `scope` and, ideally, `evidence`.
+  The override's `approvedBy` is self-attested; `design check --strict` refuses an
+  override without evidence and the reuse report records a local evidence file's SHA-256.
+- A non-`owed` component names a `lean` theorem and at least one `leanPredicates` entry.
+  The checker rejects a vacuous theorem (`: True` or `by trivial`) and requires the
+  theorem statement to mention a declared predicate. `leanModule` is reviewer context.
 
 Protected kinds: accounts, payments, escrow, insurance-claim, knowledge-claim, provenance,
 identity, booking, publication, bridge. The r-sure claim and r-gen claim are different
 kinds.
 
+## Traceability
+
+Acceptance criteria may name what they cover. The fields are additive; an old design
+without them is valid but reports `incomplete` from `rhobuilder trace`.
+
+```json
+"acceptance": [{
+  "id": "panel-once",
+  "given": "an open dispute",
+  "when": "a panelist votes twice",
+  "then": "the second vote is refused",
+  "components": ["panel-selection"],
+  "arms": ["panel-selection.recordVerdict"],
+  "tests": ["suite:refusal", "suite:idempotency"],
+  "waiver": null
+}]
+```
+
+- `components` covers a reused capability that has no app-level arms.
+- `arms` entries are `component.arm`; a bare arm is accepted only when it is unique
+  across components. An unknown or ambiguous ref is `broken`, not a warning.
+- `tests` name the suites or cases that exercise the requirement.
+- A `waiver` needs `reason`, `approvedBy` and `approvedAt`; it records a deliberate gap.
+
+`components[].armSpecs` can attach acceptance ids, a refusal test and an idempotency test
+to a specific arm. `rhobuilder trace --strict` is complete only when every requirement and
+every declared arm is mapped.
+
 ## The gate
 
 ```sh
 rhobuilder --json design check --path fixtures/designs/booking.json
+rhobuilder --json design check --path fixtures/designs/booking.json --strict
 rhobuilder --json design check --path fixtures/designs/duplicate-escrow.json  # exits 2
 printf '%s' "$(cat design.json)" | rhobuilder --json design validate --stdin
 ```
+
+`--strict` refuses warnings as well as failures, with exit 1. That includes an override
+without evidence and a non-owed component without `leanPredicates`; the default check
+reports them but exits 0.
 
 The report names every conflict (`component`, existing `primitive`, remediation) and lists
 `owed` components. A core-to-extension graph edge must be `optional`; the core never calls

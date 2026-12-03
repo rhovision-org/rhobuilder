@@ -66,11 +66,14 @@ is decrypted in-process and the deploy gate is unchanged. See [Wallet and deploy
 
 ```sh
 rhobuilder --json design check --path fixtures/designs/booking.json
+rhobuilder --json design check --path fixtures/designs/booking.json --strict
 printf '%s' "$(cat design.json)" | rhobuilder --json design validate --stdin
 ```
 
-A refusal or invalid design exits 2. The envelope includes `validation`, `reuse`, `owed`,
-`writes: false` and `source`.
+A refusal or invalid design exits 2. `--strict` additionally refuses warnings with exit 1
+(an override without evidence, or a non-owed component without `leanPredicates`). The
+envelope includes `validation`, `reuse`, `owed`, `strict`, `strictFailed`, `writes: false`
+and `source`.
 
 ### `baseline`
 
@@ -99,7 +102,7 @@ for compatibility and does not change the outcome.
 
 | Command | Key flags | Purpose |
 |---|---|---|
-| `plan` | `--project`, `--network`, `--out` | Read-only app plan; refuses duplicates, missing dependencies (exit 3), identity mismatch and mainnet. `--out` saves the envelope for `execute --plan`. |
+| `plan` | `--project`, `--network`, `--out` | Read-only app plan; refuses duplicates, missing dependencies (exit 3), identity mismatch, mainnet and — on testnet/mainnet for a non-demo project — a missing current MVP/release stage record (`StageGate`, exit 5). `--out` saves the envelope for `execute --plan`. |
 | `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. `--plan` is the file saved by `deploy plan --out`. |
 
 ### `project status`
@@ -109,17 +112,88 @@ rhobuilder --json project status --project <dir>
 ```
 
 Read-only report over `design.json`, `.rhobuilder.json`, `.rhobuilder-contracts.json`,
-`spec/flows`, `spec/lean` and `deployments/`. It never runs `make`, Docker or the network.
-Badges are `Scaffold`, `Implemented`, `Tested`, `Proved model`, `Owed`, `Not run`,
-`Refused` and `Draft` (saved workspace design).
+`spec/flows`, `spec/lean`, `provenance.json`, `evidence/checks/` and `deployments/`. It
+never runs `make`, Docker or the network. Badges are `Provenance`, `Gates (recorded)`,
+`Scaffold`, `Implemented`, `Tested`, `Proved model`, `Owed`, `Not run`, `Refused` and
+`Draft` (saved workspace design). A recorded gate result whose subject hashes no longer
+match is reported as `stale`, not as a pass.
+
+### `provenance`
+
+```sh
+rhobuilder --json provenance verify --project <dir>
+rhobuilder --json provenance verify --project <dir> --strict --source-root .
+rhobuilder --json provenance record --project <dir> --force
+```
+
+`verify` recomputes the hashes in `provenance.json`; it never trusts the stored values.
+Protected origin files (`design.json`, `reuse-report.json`, `.rhobuilder.json`, the gate
+scripts and the vendored Lean library) are a mismatch when changed. Generated contract,
+flow and app files are expected to change during implementation: they are reported as
+`modified` and only fail with `--strict-baseline`. `--strict` re-checks the template, the
+gate manifest and each primitive's pinned `ORIGIN.json` against `--source-root`; an
+unpinned primitive is `incomplete`, never a pass.
+
+`record --force` writes an honestly labelled `adopted`/`snapshot` record for a project
+this binary did not scaffold. It is not a scaffold claim.
 
 ### `check`
 
 ```sh
 rhobuilder --json check --project <dir> --profile static|formal|full
+rhobuilder --json check --project <dir> --profile static --record
+rhobuilder --json check --project <dir> --profile static --record --out <file>
 ```
 
 Runs the generated project’s Makefile gates. Exit 1 on a failed gate, 2 when nothing ran.
+`--record` writes `evidence/checks/<profile>.json` with each gate's status, exit code and
+output hash. Raw output is omitted by default because it can contain local paths or
+accidental secrets; pass `--include-output` to keep it. A `not_run` gate, missing
+provenance or provenance mismatch makes the evidence `ok: false`. The command's exit code
+follows the gates; with `--record` a mismatch exits 1 and a `not_run` exits 2.
+
+### `trace`
+
+```sh
+rhobuilder --json trace --project <dir>
+rhobuilder --json trace --project <dir> --strict
+```
+
+Reports acceptance → component/arm → test → model claim coverage as
+`rhobuilder.trace/v1`. `complete` means every requirement and every declared arm is
+mapped; `incomplete` names the gaps; `broken` means a dangling/ambiguous reference or a
+duplicate acceptance id. Default exits 0 unless `broken`; `--strict` exits 1 unless
+`complete`. Mappings are authored in `design.json`; they are never inferred.
+
+### `review`
+
+```sh
+rhobuilder --json review record --project <dir> --scope concept|mvp|release \
+  --author <id> --reviewer <id> --model <provider:id>
+rhobuilder --json review verify --project <dir> [--strict]
+rhobuilder --json review show --project <dir>
+```
+
+`record` aggregates design, reuse, provenance, trace, formal, recorded gates, tests and
+findings into `evidence/review.json` (`rhobuilder.review/v1`) and binds them to the
+current subject hashes. It does not run `make`; run `check --record` first. `verify`
+recomputes the subject and reports `stale` after any edit. `--strict` requires a passing
+record with non-empty, distinct author and reviewer ids. Actor and model fields are
+self-attested; the record never proves independent review. `review record` is CLI-only;
+the plugin and MCP can only show and verify.
+
+### `stage`
+
+```sh
+rhobuilder --json stage check --project <dir> --stage concept|demo|mvp|release
+rhobuilder --json stage check --project <dir> --stage mvp --record
+rhobuilder --json stage check --project <dir> --stage release --strict --source-root .
+```
+
+Evaluates the compiled-in stage requirements and writes `evidence/stage.json` with
+`--record`. A stage passes only when every requirement is `pass`/`current`/`verified`/
+`complete`; `not_run`, `stale` and missing evidence do not pass. `--strict` requires the
+external-input re-check for `provenance.strict`. See [Stages and risk gates](stages.md).
 
 ### `new`
 

@@ -11,7 +11,7 @@ function harness() {
   }
 }
 
-test('apply registers the seven rhobuilder tools', () => {
+test('apply registers the eight rhobuilder tools', () => {
   const { ctx, tools } = harness()
   apply(ctx, { command: '/usr/bin/rhobuilder' })
   assert.deepEqual([...tools.keys()], [
@@ -20,6 +20,7 @@ test('apply registers the seven rhobuilder tools', () => {
     'rhobuilder_scaffold',
     'rhobuilder_check',
     'rhobuilder_status',
+    'rhobuilder_review',
     'rhobuilder_plan',
     'rhobuilder_chain',
   ])

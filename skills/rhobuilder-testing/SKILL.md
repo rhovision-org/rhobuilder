@@ -23,7 +23,9 @@ harness/
 ```
 
 Every suite writes its result to `deployments/suite-results.json`. A suite that cannot
-reach a healthy node is `not_run` and exits 2; it never reports pass.
+reach a healthy node is `not_run` and exits 2; it never reports pass. `rhobuilder trace`
+maps acceptance criteria to arms and tests; `rhobuilder review record` binds the result to
+the current subject. A stale review is not a pass.
 
 ## What every mutating arm needs
 

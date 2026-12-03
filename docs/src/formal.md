@@ -51,8 +51,16 @@ rhobuilder --json formal sync  --project /path/to/app --source /path/to/rhobuild
 
 `check_obligations.py` reads `spec/flows/core.yaml`. Every component with mutating arms must
 declare `lean_status`; `owed` is accepted by default and rejected by `--strict`; a non-`owed`
-status must name a theorem. `sorry`, `admit`, `axiom` and `native_decide` are forbidden.
-This checks the model obligation, not a refinement of deployed Rholang.
+status must name a theorem. The checker parses the actual declaration line (a comment-only
+match does not count), rejects a vacuous theorem (`: True` or `by trivial`), and requires
+the theorem statement to mention one of the component's `lean_predicates`. A missing
+predicate list or mention is a warning by default and a failure under `--strict`.
+`sorry`, `admit`, `axiom` and `native_decide` are forbidden.
+
+`check_axioms.py` runs `lake env lean` on the app's `Audit.lean`, parses `#print axioms`,
+rejects `sorryAx` and any axiom outside `propext`, `Classical.choice` and `Quot.sound`,
+and requires every claimed theorem to be printed. Without `lake` it exits 2 (`not_run`),
+never a pass. This checks the model obligation, not a refinement of deployed Rholang.
 
 ## Status vocabulary
 
@@ -62,9 +70,11 @@ needs a theorem, a corpus vector and a suite assertion. `owed` is first-class. N
 
 The `bookable-service` example carries a shallow dispute model: `voteOnce` proves the second
 vote precondition fails, provider exclusion is explicit, and `settleConserves` proves
-`settled + refund = amount`. Its `spec/flows/core.yaml` names `voteOnce` as `proved-model`,
-so `formal check --strict` passes for that example. Generic scaffolds keep their arms
-`owed`.
+`settled + refund = amount`. Its `spec/flows/core.yaml` names `voteOnce` as `proved-model`
+with `lean_predicates: [CanVote, Conserved]`; the example's `Audit.lean` prints all three
+theorems, so `formal check --strict` and the generated `make formal-check` pass. Generic
+scaffolds keep their arms `owed`; their scaffold `True` lemmas are never claimed and cannot
+earn a `proved-model` status.
 
 The app keeps its own `Basic`, `Invariants`, `Emit`, `Audit` and `Model/*`; `Emit` and
 `Audit` are app-specific names and vectors and are not moved into `RhoApp`.

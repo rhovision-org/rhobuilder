@@ -9,6 +9,11 @@ use serde_json::{json, Value};
 
 use crate::design;
 use crate::formal;
+use crate::provenance;
+use crate::review;
+use crate::stage;
+use crate::status;
+use crate::trace;
 
 fn read_json(path: &Path) -> Option<Value> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -60,6 +65,59 @@ fn count_suites(document: &Value) -> Value {
             "detail": document.get("checks").and_then(Value::as_str).unwrap_or(""),
         }],
     })
+}
+
+/// The recorded gate evidence and its staleness. Public so `review record` binds to the
+/// same view `project status` shows.
+pub fn recorded_evidence(project: &Path) -> Value {
+    let directory = project.join("evidence").join("checks");
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return json!({"present": false, "records": [], "latest": Value::Null});
+    };
+    let current = provenance::subject_hashes(project).ok();
+    let mut records = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(document) = read_json(&path) else {
+            records.push(json!({
+                "profile": path.file_stem().and_then(|name| name.to_str()).unwrap_or("?"),
+                "path": path.strip_prefix(project).unwrap_or(&path).display().to_string(),
+                "status": "invalid",
+                "ok": false,
+                "current": false,
+            }));
+            continue;
+        };
+        let subject = document.get("subject").cloned().unwrap_or(Value::Null);
+        let is_current = [
+            "designSha256",
+            "reuseReportSha256",
+            "contractsManifestSha256",
+            "manifestSha256",
+            "makefileSha256",
+            "gateFiles",
+        ]
+        .iter()
+        .all(|key| subject.get(*key) == current.as_ref().and_then(|value| value.get(*key)));
+        records.push(json!({
+            "profile": document.get("profile").and_then(Value::as_str).unwrap_or("?"),
+            "path": path.strip_prefix(project).unwrap_or(&path).display().to_string(),
+            "status": if is_current { document.get("status").and_then(Value::as_str).unwrap_or(status::NOT_RUN) } else { status::STALE },
+            "ok": is_current && document.get("ok").and_then(Value::as_bool) == Some(true),
+            "current": is_current,
+            "digest": document.get("digest"),
+        }));
+    }
+    records.sort_by(|left, right| {
+        left.get("profile")
+            .and_then(Value::as_str)
+            .cmp(&right.get("profile").and_then(Value::as_str))
+    });
+    let latest = records.last().cloned().unwrap_or(Value::Null);
+    json!({"present": !records.is_empty(), "records": records, "latest": latest})
 }
 
 fn deployment_records(project: &Path) -> Vec<Value> {
@@ -226,7 +284,174 @@ pub fn status(project: &Path) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("not_run");
 
+    let provenance = match provenance::verify(project, false, None, false) {
+        Ok(value) => value,
+        Err(provenance::ProvenanceError::Missing(_)) => {
+            json!({"ok": false, "status": status::MISSING, "detail": "no provenance.json; run `rhobuilder provenance record --force` only for an adopted snapshot"})
+        }
+        Err(error) => {
+            json!({"ok": false, "status": status::NOT_RUN, "detail": error.to_string()})
+        }
+    };
+    let provenance_state = match provenance.get("status").and_then(Value::as_str) {
+        Some(status::VERIFIED) => "ok",
+        Some(status::MISMATCH) | Some(status::MISSING) => "fail",
+        Some(status::INCOMPLETE) => "warn",
+        _ => "neutral",
+    };
+    let evidence = recorded_evidence(project);
+    let evidence_records = evidence
+        .get("records")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let evidence_state = if evidence_records
+        .iter()
+        .any(|record| record.get("status").and_then(Value::as_str) == Some(status::FAIL))
+    {
+        "fail"
+    } else if evidence_records
+        .iter()
+        .any(|record| record.get("ok").and_then(Value::as_bool) == Some(true))
+    {
+        "ok"
+    } else if evidence_records.is_empty() {
+        "neutral"
+    } else {
+        "warn"
+    };
+    let evidence_detail = if evidence_records.is_empty() {
+        "no recorded gate evidence; run `rhobuilder check --record`".to_string()
+    } else {
+        evidence_records
+            .iter()
+            .filter_map(|record| {
+                Some(format!(
+                    "{}: {}",
+                    record.get("profile").and_then(Value::as_str)?,
+                    record.get("status").and_then(Value::as_str)?
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+
+    let trace_report = match trace::report(project, false) {
+        Ok(value) => value,
+        Err(error) => json!({"ok": false, "status": "not_checked", "error": error.to_string()}),
+    };
+    let trace_state = match trace_report.get("status").and_then(Value::as_str) {
+        Some("complete") => "ok",
+        Some("incomplete") => "warn",
+        Some("broken") => "fail",
+        _ => "neutral",
+    };
+    let trace_detail = match trace_report.get("status").and_then(Value::as_str) {
+        Some("complete") => "every requirement and arm is mapped".to_string(),
+        Some("incomplete") => format!(
+            "{} unmapped requirement(s), {} unmapped arm(s)",
+            trace_report
+                .get("unmappedRequirements")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
+            trace_report
+                .get("unmappedArms")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
+        ),
+        Some("broken") => format!(
+            "{} dangling reference(s)",
+            trace_report
+                .get("danglingRefs")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        ),
+        _ => "traceability was not checked".to_string(),
+    };
+
+    let review_report = match review::show(project) {
+        Ok(value) => value,
+        Err(error) => json!({
+            "ok": false,
+            "verdict": "incomplete",
+            "stale": false,
+            "detail": error.to_string(),
+        }),
+    };
+    let review_state = match review_report.get("verdict").and_then(Value::as_str) {
+        Some("pass") if review_report.get("stale").and_then(Value::as_bool) != Some(true) => "ok",
+        Some("refuse") => "fail",
+        Some("incomplete") => "warn",
+        _ => "neutral",
+    };
+    let review_detail = match review_report.get("verdict").and_then(Value::as_str) {
+        Some(verdict) if review_report.get("stale").and_then(Value::as_bool) == Some(true) => {
+            format!("{verdict}, stale after a subject edit")
+        }
+        Some(verdict) => format!("{verdict}; author/reviewer metadata is self-attested"),
+        None => "no review record; run `rhobuilder review record`".to_string(),
+    };
+
+    let stage_evidence = stage::evidence(project).ok().flatten();
+    let stage_state = match stage_evidence
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+    {
+        Some("pass") => "ok",
+        Some("fail") => "fail",
+        Some("incomplete") => "warn",
+        _ => "neutral",
+    };
+    let stage_detail = match stage_evidence.as_ref() {
+        Some(value) => format!(
+            "{}: {}",
+            value
+                .get("stage")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown"),
+            value
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("incomplete")
+        ),
+        None => "no stage evidence; run `rhobuilder stage check --record`".to_string(),
+    };
+
     let badges = vec![
+        json!({
+            "label": "Stage",
+            "state": stage_state,
+            "detail": stage_detail,
+        }),
+        json!({
+            "label": "Review",
+            "state": review_state,
+            "detail": review_detail,
+        }),
+        json!({
+            "label": "Traceability",
+            "state": trace_state,
+            "detail": trace_detail,
+        }),
+        json!({
+            "label": "Provenance",
+            "state": provenance_state,
+            "detail": provenance.get("detail").and_then(Value::as_str).unwrap_or_else(|| {
+                match provenance.get("status").and_then(Value::as_str) {
+                    Some(status::VERIFIED) => "origin hashes match",
+                    Some(status::INCOMPLETE) => "local hashes match; external inputs not checked",
+                    Some(status::MISMATCH) => "a protected origin file or subject hash changed",
+                    Some(status::MISSING) => "provenance.json is missing",
+                    _ => "provenance was not checked",
+                }
+            }),
+        }),
+        json!({
+            "label": "Gates (recorded)",
+            "state": evidence_state,
+            "detail": evidence_detail,
+        }),
         json!({
             "label": "Scaffold",
             "state": if scaffold["present"].as_bool() == Some(true) { "ok" } else { "neutral" },
@@ -269,6 +494,11 @@ pub fn status(project: &Path) -> Value {
         },
         "design": design,
         "scaffold": scaffold,
+        "provenance": provenance,
+        "evidence": evidence,
+        "trace": trace_report,
+        "review": review_report,
+        "stage": stage_evidence,
         "tested": tested,
         "provedModel": {
             "state": formal_state,

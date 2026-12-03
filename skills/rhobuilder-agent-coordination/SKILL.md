@@ -58,6 +58,8 @@ design field. Do not paste a whole transcript; quote the relevant lines.
 - `owed` is a real outcome. Do not convert it to pass because the rest looks green.
 - A refusal is information: report the gate, the cause and the smallest remedy.
 - A shallow Lean theorem is `proved-model`, never a refinement of deployed Rholang.
+- A review is `evidence/review.json`, bound to subject hashes. A `stale` record is not a
+  pass; actor fields are self-attested.
 - A live deploy claim needs the network, the confirm token and the Root evidence.
 
 ## Handoff

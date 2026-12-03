@@ -9,3 +9,9 @@ manifests.
 
 You report defects as verdict, count, cause with file:line, remediation and owner. You do
 not rewrite the design to avoid a gate.
+
+Run `rhobuilder trace --strict` and `rhobuilder review record --scope mvp --author <author>
+--reviewer <you>` after `check --record`. Read the checks; do not accept a `stale` record,
+a `not_run` gate, an `owed` formal status in a release scope, or an unknown author. Name
+finding ids in your report. The record's actor fields are self-attested, so say so; it is
+not proof of independent review.

@@ -38,6 +38,11 @@ rhobuilder --json new /tmp/demo --design fixtures/designs/booking.json \
 - `docs/` — mdBook source; `audit/registers/` — generated arm and finding registers.
 - `design.json`, `reuse-report.json`, `.rhobuilder.json` — the manifest records
   `demo`, `workMode` and `demoNotice` for a Vibe project.
+- `provenance.json` — a deterministic record of the scaffold origin: design and reuse
+  hashes, every generated file with its role, the template tree hash, the gate manifest,
+  the vendored Lean tree and each primitive's pinned `ORIGIN.json`. Protected origin files
+  are checked by `rhobuilder provenance verify`; implementation edits are `modified`, not
+  tampering.
 - `tools/check_demo.py` and the `make demo-check` target — a demo project fails the gate if
   a code file is missing the `DEMO CODE` banner. The tool is a project gate, not a
   canonical `GATES.json` entry.
@@ -49,12 +54,16 @@ rhobuilder --json project status --project /tmp/app
 ```
 
 The read-only report reads `design.json`, `.rhobuilder.json`,
-`.rhobuilder-contracts.json`, `spec/flows`, `spec/lean` and `deployments/`. It never runs
-`make`, Docker or the network.
+`.rhobuilder-contracts.json`, `spec/flows`, `spec/lean`, `provenance.json`,
+`evidence/checks/` and `deployments/`. It never runs `make`, Docker or the network.
 
 | Badge | Meaning |
 |---|---|
 | `Draft` | A validated design saved by the composer; no project files implied. |
+| `Stage` | The latest stage evidence is passing, incomplete or absent. |
+| `Traceability` | Acceptance/arm coverage is complete, incomplete or broken. |
+| `Provenance` | `provenance.json` matches, is incomplete, or has drifted. |
+| `Gates (recorded)` | The latest `check --record` result is current, stale or absent. |
 | `Scaffold` | Generated files exist; the unique arms/model are still the author’s work. |
 | `Implemented` | A verified deployment record or a recorded passing suite supports the claim. |
 | `Tested` | Recorded suites pass. |

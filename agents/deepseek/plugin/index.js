@@ -141,6 +141,24 @@ function renderStatus(_args, value) {
   }
 }
 
+function renderReview(_args, value) {
+  try {
+    const record = value?.record ?? value ?? {}
+    const lines = [
+      `review ${record?.scope ?? '?'}: ${record?.verdict ?? value?.verdict ?? '?'}`,
+    ]
+    if (value?.stale) {
+      const changed = Array.isArray(value?.changed) ? value.changed : []
+      lines.push(`stale${changed.length > 0 ? `: ${changed.join(', ')}` : ''}`)
+    }
+    const warnings = Array.isArray(record?.warnings) ? record.warnings : []
+    for (const warning of warnings) lines.push(`warning: ${warning}`)
+    return content(lines.join('\n'))
+  } catch {
+    return renderJson(_args, value)
+  }
+}
+
 function renderPlan(_args, value) {
   try {
     const steps = value?.preview?.steps ?? value?.deploys ?? []
@@ -326,6 +344,34 @@ export function apply(ctx, config = {}) {
         return runBridge('project', { action: 'status', project: args.project }, cfg, exec)
       },
       render: renderStatus,
+    }),
+  )
+
+  ctx.tools.register(
+    tool({
+      name: 'rhobuilder_review',
+      description:
+        'Read a project review record or verify that it still matches the current subject. Recording a review is CLI-only; this tool never writes one.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['show', 'verify'] },
+          project: { type: 'string', description: 'project directory' },
+          strict: {
+            type: 'boolean',
+            description: 'fail unless the record is current, passing and has distinct actors',
+          },
+        },
+        required: ['action', 'project'],
+        additionalProperties: false,
+      },
+      timeoutMs: cfg.timeoutMs,
+      execute: (args, exec) => {
+        requireAction(args, ['show', 'verify'])
+        requireString(args, 'project')
+        return runBridge('review', args, cfg, exec)
+      },
+      render: renderReview,
     }),
   )
 
