@@ -18,9 +18,7 @@ REGISTRY = ROOT / "registry"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 OWNERS = {"r-cash", "r-sure", "r-gen", "r-share", "r-print", "r-bridge", "rholo"}
 STATUSES = {"scaffold", "implemented", "tested", "deployed", "unverified"}
-TESTNET_ID = "testnet-133b1d307b175012"
-TESTNET_SHARD = "/testnet"
-TESTNET_GENESIS = "133b1d307b1750129cf0cfb69c4c8f950da21c4e8db2a6a076464d0ccfd98d44"
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def load(path: Path) -> dict:
@@ -37,6 +35,8 @@ def check() -> dict[str, object]:
         "primitives.json",
         "networks/devnet.json",
         "networks/testnet.json",
+        "networks/testnet.release.json",
+        "install/testnet.json",
         "networks/mainnet.json",
     ]
     for name in required:
@@ -64,12 +64,32 @@ def check() -> dict[str, object]:
             errors.append(f"pins.json: {name} claims authority without a 40-hex rev")
 
     testnet = load(REGISTRY / "networks" / "testnet.json")
-    if testnet.get("networkId") != TESTNET_ID:
-        errors.append(f"networks/testnet.json: networkId must be {TESTNET_ID}")
-    if testnet.get("shardId") != TESTNET_SHARD:
-        errors.append(f"networks/testnet.json: shardId must be {TESTNET_SHARD}")
-    if testnet.get("genesisBlockHash") != TESTNET_GENESIS:
-        errors.append("networks/testnet.json: genesisBlockHash must be the measured 133b… value")
+    release = load(REGISTRY / "networks" / "testnet.release.json")
+    install = load(REGISTRY / "install" / "testnet.json")
+    template = load(ROOT / "templates/dapp/common/configs/testnet.json")
+    if release.get("schema") != "rholo.client-release/v1" or release.get("network") != "testnet":
+        errors.append("networks/testnet.release.json: expected a v1 testnet release")
+    for field, matcher in (("sourceSha", HEX40), ("genesisBlockHash", HEX64), ("binarySha256", HEX64)):
+        if not matcher.fullmatch(str(release.get(field))):
+            errors.append(f"networks/testnet.release.json: missing or invalid {field}")
+    for field in ("networkId", "shardId", "genesisBlockHash"):
+        if not release.get(field) or any(entry.get(field) != release[field] for entry in (testnet, install)):
+            errors.append(f"testnet profile and install manifest must match release {field}")
+    for field, key in (("networkId", "networkId"), ("shard_id", "shardId"),
+                       ("genesisBlockHash", "genesisBlockHash"), ("node", "endpoint")):
+        if template.get(field) != release.get(key):
+            errors.append(f"testnet scaffold must match the release {key}")
+    if testnet.get("endpoint") != release.get("endpoint"):
+        errors.append("testnet endpoint must match the client release")
+    if testnet.get("observed", {}).get("nodeBuild") != release.get("sourceSha"):
+        errors.append("testnet observed build must match the client release source")
+    for app, entry in install.get("apps", {}).items():
+        if entry.get("root") != release.get("roots", {}).get(app, {}).get("uri"):
+            errors.append(f"testnet install root for {app} must come from the client release")
+    for app, entry in release.get("roots", {}).items():
+        if (not str(entry.get("uri", "")).startswith("rho:id:")
+                or not str(entry.get("evidence", "")).startswith("https://")):
+            errors.append(f"testnet root for {app} is missing a registry URI or evidence")
     if testnet.get("deploy") != "gated":
         errors.append("networks/testnet.json: deploy must be gated")
     if not testnet.get("faucet"):

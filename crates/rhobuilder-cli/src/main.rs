@@ -2289,6 +2289,38 @@ fn app_plan(project: &Path) -> Result<(InstallPlan, PathBuf), String> {
 }
 
 fn network_roots(registry: &Path, network: &str) -> BTreeMap<String, String> {
+    if network == "testnet" {
+        // A testnet reset invalidates earlier roots even when the endpoint stays the same.
+        let release = read_json_file(&registry.join("networks").join("testnet.release.json"));
+        let profile = read_json_file(&registry.join("networks").join("testnet.json"));
+        if let (Ok(release), Ok(profile)) = (release, profile) {
+            let identity_matches = ["networkId", "shardId", "genesisBlockHash", "endpoint"]
+                .iter()
+                .all(|field| {
+                    release
+                        .get(field)
+                        .and_then(Value::as_str)
+                        .is_some_and(|pin| {
+                            !pin.is_empty()
+                                && profile.get(field).and_then(Value::as_str) == Some(pin)
+                        })
+                });
+            if release["schema"] == "rholo.client-release/v1" && identity_matches {
+                if let Some(apps) = release["roots"].as_object() {
+                    return apps
+                        .iter()
+                        .filter_map(|(app, entry)| {
+                            let uri = entry["uri"].as_str()?.strip_prefix("rho:id:")?;
+                            let evidence = entry["evidence"].as_str()?;
+                            (!uri.is_empty() && evidence.starts_with("https://"))
+                                .then(|| (app.clone(), format!("rho:id:{uri}")))
+                        })
+                        .collect();
+                }
+            }
+        }
+        return BTreeMap::new();
+    }
     let mut roots = BTreeMap::new();
     let install = registry.join("install").join(format!("{network}.json"));
     if let Some(value) = std::fs::read_to_string(&install)
@@ -5695,6 +5727,36 @@ mod tests {
     /// The endpoint tests mutate process-wide environment variables; serialize them so
     /// the read and write cases cannot observe each other's settings.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn testnet_roots_are_scoped_to_the_published_genesis() {
+        let dir = tempfile::tempdir().expect("temporary registry");
+        let networks = dir.path().join("networks");
+        std::fs::create_dir(&networks).expect("network registry");
+        let mut profile = json!({
+            "networkId": "active", "shardId": "/testnet",
+            "genesisBlockHash": "2".repeat(64), "endpoint": "https://example.test",
+            "roots": {"r-cash": {"committedManifest": "rho:id:old", "verified": false}}
+        });
+        let mut release = profile.clone();
+        release["schema"] = json!("rholo.client-release/v1");
+        release["roots"] = json!({
+            "r-gen": {"uri": "rho:id:current", "evidence": "https://example.test/witness"},
+            "r-share": {"uri": "rho:id:no-evidence"}
+        });
+        let write = |path, value: &Value| {
+            std::fs::write(networks.join(path), value.to_string()).expect("write fixture");
+        };
+        write("testnet.json", &profile);
+        write("testnet.release.json", &release);
+        assert_eq!(
+            network_roots(dir.path(), "testnet"),
+            BTreeMap::from([("r-gen".to_owned(), "rho:id:current".to_owned())])
+        );
+        profile["genesisBlockHash"] = json!("1".repeat(64));
+        write("testnet.json", &profile);
+        assert!(network_roots(dir.path(), "testnet").is_empty());
+    }
 
     #[test]
     fn every_known_error_kind_has_a_hint() {

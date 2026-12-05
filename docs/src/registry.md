@@ -43,18 +43,16 @@ primitive; BYOID/FreeTrust are external references.
 ## Networks
 
 - Devnet: shard `/root`.
-- Testnet (measured 2026-11-25): `https://testnet.rhobot.net`, network id
-  `testnet-133b1d307b175012`, shard `/testnet`, genesis
-  `133b1d307b1750129cf0cfb69c4c8f950da21c4e8db2a6a076464d0ccfd98d44` from
-  `/api/blocks/0/0`, four validators.
+- Testnet uses the pinned [Rholo client release](https://github.com/rhovision-org/rholo/blob/2dcc69929320e47b28eb57e12eda796a809325df/spec/audit/runbooks/client-release/testnet.json).
+  It records the December 4 network `testnet-c21611d1de2d748`, shard `/testnet` and genesis.
+  The builder compares the profile with a read-only observation of the endpoint.
 - Mainnet: no live rhovision rholo mainnet; the profile is read-only and refuses deploys.
 
 ## Testnet baseline
 
-The committed r-cash manifest is partial; a newer candidate is unverified. Treat all
-testnet roots as `candidate/unverified` until a signed Root resolve succeeds. The canonical
-blocker list, pins and approval checkpoints live in [Public testnet](baseline.md); do not
-restate them here.
+The client release publishes no verified application roots for the December 4 genesis.
+Earlier candidate addresses belong to an earlier chain. See the [public testnet baseline](baseline.md)
+for blockers and approval checkpoints.
 
 `rhobuilder baseline verify` re-resolves every recorded root; a stored manifest is evidence,
 not authority. A testnet reset invalidates it.
