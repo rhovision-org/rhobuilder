@@ -1,9 +1,9 @@
 {
   "schema": "rhobuilder.app.config/v1",
   "network": "testnet",
-  "networkId": "testnet-133b1d307b175012",
+  "networkId": "testnet-c21611d1de2d748",
   "shard_id": "/testnet",
-  "genesisBlockHash": "133b1d307b1750129cf0cfb69c4c8f950da21c4e8db2a6a076464d0ccfd98d44",
+  "genesisBlockHash": "c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3",
   "node": "https://testnet.rhobot.net",
   "faucet": {
     "path": "/api/faucet",

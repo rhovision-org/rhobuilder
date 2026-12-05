@@ -1,9 +1,10 @@
 {
   "schema": "rhobuilder.install-manifest/v1",
   "network": "testnet",
-  "networkId": "testnet-133b1d307b175012",
+  "networkId": "testnet-c21611d1de2d748",
   "shardId": "/testnet",
   "status": "not_installed",
   "apps": {},
-  "note": "No signed public-testnet baseline has been executed. r-cash candidate roots remain unverified; r-gen, r-share, r-sure and r-print have no testnet roots recorded."
+  "note": "No application roots have been verified on the December 4 testnet genesis.",
+  "genesisBlockHash": "c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3"
 }

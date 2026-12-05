@@ -236,7 +236,11 @@ pub async fn probe(profile: &NetworkProfile) -> Result<NetworkObservation, Probe
 
     let genesis_block_hash = blocks
         .as_array()
-        .and_then(|items| items.first())
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|block| block.get("blockNumber").and_then(Value::as_i64) == Some(0))
+        })
         .and_then(|block| block.get("blockHash"))
         .and_then(Value::as_str)
         .map(str::to_owned);

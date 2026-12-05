@@ -40,14 +40,14 @@ performs no key load, no signing and no POST. See [Security model](security.md).
 
 ## Testnet blocker
 
-All five apps require r-cash `component:account-factory`. The committed testnet manifest
-leaves `account_factory_uri` null and the candidate roots (`rho:id:7srr…`, `rho:id:dzaz…`,
-account factory `rho:id:d9qp…`) are unverified. The executor must adopt only after a signed
-Root resolve proves every required key. A partial candidate stops the campaign; automated
-partial completion is not implemented, because the root refuses duplicate registrations and
-a wrong skip would deploy a duplicate component. Completing a partial root requires manual
-reconciliation and an explicit operator override. A full r-cash deploy is the fallback when
-no candidate verifies; a second r-cash root is never created.
+All five apps require r-cash `component:account-factory`. The client release manifest has
+no verified application roots for the December 4 genesis. Verify existing roots and their required
+keys at a finalized block before adoption. A partial candidate stops the campaign and requires
+manual reconciliation.
+
+The pinned r-cash SDK still signs the historical deploy preimage. Updating the testnet identity
+qualifies read-only probes. A signed campaign on the current chain requires D-1 signing support,
+HTTP admission support, and a separate approved execution window.
 
 ## Pins and notes
 

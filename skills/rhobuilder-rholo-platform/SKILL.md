@@ -10,14 +10,12 @@ description: Operate rholo: networks, genesis/system contracts, deploy and final
 | Network | Endpoint | Shard | Identity | Deploy |
 |---|---|---|---|---|
 | devnet | `http://localhost:40403` | `/root` | local genesis | allowed |
-| testnet | `https://testnet.rhobot.net` | `/testnet` | network id `testnet-133b1d307b175012` (measured 2026-11-25) | gated, `--allow-live` |
+| testnet | `https://testnet.rhobot.net` | `/testnet` | network id `testnet-c21611d1de2d748` (December 4 genesis) | gated, `--allow-live` |
 | mainnet | none for rhovision rholo | — | — | refused |
 
-The testnet is an idle chain: four validators at 250 each, `proposeOnDeploy:true`,
-`autopropose:false`, faucet live. It is not production and its chain can be reset. The
-documented `c596bef4…` genesis is stale; the live network id encodes the genesis prefix and
-matches r-gen's config `133b1d307b…98d44`. Probe before every campaign and refuse a
-mismatch. `/api/v1/status` does not expose the full genesis.
+Use `registry/networks/testnet.release.json` for the expected identity. Probe the endpoint and
+block zero before a campaign. A reset requires a reviewed update to the committed pins. The
+pinned r-cash SDK needs D-1 signing support for signed actions on the current chain.
 
 ## Genesis and system surfaces
 

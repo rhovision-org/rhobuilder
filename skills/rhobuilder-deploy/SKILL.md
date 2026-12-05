@@ -26,8 +26,9 @@ Probe `/api/v1/status`, `/api/v1/capabilities`, `/api/v1/shards` and
 the registry's manifest; refuse a mismatch. The full genesis is not exposed by status, so
 take it from a verified config/genesis artifact and record the basis.
 
-Testnet measured 2026-11-25: networkId `testnet-133b1d307b175012`, shard `/testnet`, four
-validators, `proposeOnDeploy:true`, faucet live. The docs' `c596bef4…` is stale.
+Read the committed `registry/networks/testnet.release.json` for current pins. Probe block zero
+and compare it with the manifest before planning. The pinned SDK still needs genesis-bound signing
+before a signed campaign on the December 4 chain.
 
 ## Planning rules
 
