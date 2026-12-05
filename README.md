@@ -74,11 +74,12 @@ sidebar, Studio mode cards and readiness all show the same selected mode; see
   the planner hierarchy, actionable readiness and provider quota/billing guidance are
   implemented. The mdBook manual is served at `/docs`. Live model turns are not part of CI.
 - **P6 is code-complete but live-gated.** The all-five public-testnet plan, dry-run,
-  executor, keys, funding and Root verification exist. No signed testnet deploy, faucet
-  spend or consolidation has run.
-- **The shared testnet blocker is real.** The r-cash `component:account-factory` candidate
-  is unverified, four app roots are missing, and r-share/r-print pins are
-  `TBD-review-required`. See [Public testnet](docs/src/baseline.md).
+  executor, keys, funding and Root verification exist. The first release is read-only;
+  no signed testnet deploy, faucet spend or consolidation has run.
+- **The shared testnet blocker is real.** The December 4 client release publishes no
+  verified application roots (including r-cash `component:account-factory`), and
+  r-share/r-print pins are `TBD-review-required`. See
+  [Public testnet](docs/src/baseline.md#first-release-scope).
 - **`owed` and `not_run` are outcomes, not failures to hide.** A shallow Lean theorem is
   `proved-model`, never a Rholang refinement. A check that did not run is not a pass.
 - **Mainnet is refused.** There is no live rhovision mainnet profile that deploys.
@@ -185,8 +186,8 @@ python3 tools/devnet.py status --json
 ```
 
 An unhealthy devnet returns `healthy:false` with a `nextCommand`; it is not treated as a
-pass. The testnet preflight reports the current blockers, including the unverified
-account-factory and the TBD pins. That is the real state.
+pass. The testnet preflight reports the current blockers, including the missing verified
+roots and the TBD pins. That is the real state.
 
 The full author path is in [Quickstart](docs/src/start.md); the full command surface is in
 [Command reference](docs/src/command-reference.md).

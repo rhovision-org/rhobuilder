@@ -58,8 +58,10 @@ The main risks are:
 ## Network gates
 
 - **Mainnet** is unavailable and every deploy path refuses it before HTTP.
-- **Testnet** needs explicit campaign approval, `--allow-live`, a funded key and a
-  `--confirm` token binding `network`, `networkId`, `genesis` and the plan digest.
+- **Testnet** first-release use is read-only (`chain probe`, `registry verify`,
+  `baseline preflight|plan|run --dry-run`). A signed campaign needs explicit campaign
+  approval, `--allow-live`, a funded key and a `--confirm` token binding `network`,
+  `networkId`, `genesis` and the plan digest.
 - **Devnet** onboarding is CLI-only and explicit (`devnet.py onboard --execute`). `devnet.py
   up --execute --consent local-devnet` may recreate a broken devnet from RNodeRust; it
   removes stopped containers, preserves volumes, and never deploys, signs or funds.

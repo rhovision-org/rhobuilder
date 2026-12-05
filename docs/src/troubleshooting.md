@@ -78,7 +78,7 @@ check did not execute.
 | `WalletExists` | Creating/importing would replace an existing wallet. | Reuse the existing wallet or pass `--force` from the CLI after backing it up. |
 | Wallet says no key after import | The encrypted wallet is present but locked. | Unlock with the wallet password; the address alone is public. |
 | Exit 5 on `--execute` | Missing `--allow-live`, funded key or confirmation token. | Run the dry-run, get approval, then pass the exact token. |
-| Testnet preflight has blockers | r-cash account-factory unverified, missing roots, TBD pins. | Resolve pins/candidates; do not execute a partial campaign. |
+| Testnet preflight has blockers | No verified application roots and TBD pins; signed writes are deferred. | Keep the first-release path read-only; resolve pins and verify roots before a signed campaign. |
 | Mainnet refused | No live rhovision mainnet. | Read-only profile only. |
 
 ## Docs and UI

@@ -21,6 +21,91 @@ blockers remain. The campaign evidence template is
 `docs/src/evidence/testnet-campaign.template.json`; it is not evidence and must not be
 filled until an approved campaign actually runs.
 
+## First-release scope
+
+The first release declares **read-only public-testnet support**. The supported operations
+are:
+
+- `rhobuilder --json chain probe --network testnet` — read `/api/v1/status`,
+  `/api/blocks/0/0`, `/api/v1/capabilities`, `/api/v1/shards` and
+  `/api/last-finalized-block`; compare network id, shard, genesis, node build and faucet.
+  It loads no key, signs nothing and sends no POST.
+- `rhobuilder --json registry verify --network testnet` — the same read-only identity
+  comparison plus manifest-claim reporting. It is not a root proof.
+- `rhobuilder --json baseline preflight --network testnet` — a registry-only pins, roots,
+  funding and blocker report. It exits 1 while blockers remain.
+- `rhobuilder --json baseline plan --network testnet` and
+  `rhobuilder --json baseline run --network testnet --dry-run` — planning and dry-run only;
+  the dry-run loads no key, produces no signed bytes and sends no POST.
+
+Signed writes are **deferred for the first release**. The pinned r-cash SDK (`49b441d…`)
+still signs the historical deploy preimage; D-1 signing is tracked in
+[r-cash#12](https://github.com/rhovision-org/r-cash/issues/12). Testnet HTTP admission is
+tracked in [rholo#729](https://github.com/rhovision-org/rholo/issues/729). The client
+release publishes no verified application roots for the December 4 genesis. The published
+profile keeps `deploy: gated`; mainnet stays `refused`. Live signing remains behind
+`--allow-live`, the confirmation token, the stage gate and the wallet boundary in
+[Security model](security.md). No signed integration owner is named while the signed path
+is out of scope.
+
+Live signing stays gated until the
+[#26](https://github.com/rhovision-org/rhobuilder/issues/26) checks pass:
+
+1. Adopt a D-1-capable r-cash SDK and validate the reviewed client release pins with the
+   CLI from the qualification environment.
+2. Verify each required application root and its keys against the current genesis at a
+   finalized block. A missing, partial or previous-genesis root keeps that dependency
+   unavailable.
+3. Complete the Testnet HTTP admission rollout.
+4. In an approved window, execute the signed path with a funded disposable wallet and
+   record the SDK and builder commits, node artifact digest, genesis, deploy ID, inclusion
+   block and finalized success, plus the identity-mismatch and unattested-root refusal
+   checks.
+
+## Read-only qualification
+
+The December 4 identity was qualified read-only on 2026-12-05 from a clean checkout of this
+commit, using the debug CLI. No key was loaded and no signed or unsigned transaction was
+sent.
+
+```sh
+cargo build -p rhobuilder-cli
+./target/debug/rhobuilder --json chain probe --network testnet
+./target/debug/rhobuilder --json registry verify --network testnet
+```
+
+`chain probe` returned `ok: true` with:
+
+| Field | Observed |
+|---|---|
+| `networkId` | `testnet-c21611d1de2d748` |
+| `shardId` | `/testnet` |
+| `genesisBlockHash` | `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3` (block zero) |
+| `nodeVersion` | `rholo node 0.1.0 (f7517ee122689f29a1448380dd881e30d3b44b5d)` |
+| `nodeBuild` | `f7517ee122689f29a1448380dd881e30d3b44b5d` |
+
+The `networkId`, `shardId`, `genesisBlockHash`, `nodeBuild` and `faucet` checks were all
+`ok`. At capture the node reported height 35 and finalized height 31; only the identity
+fields above are durable.
+
+The pinned client release (`registry/networks/testnet.release.json`) records `sourceSha`
+`f7517ee122689f29a1448380dd881e30d3b44b5d` and `binarySha256`
+`0a2b7fdce8ba9036b40e58a05bde46e2b1a7a8799e1ef94fa5f8b3ceb31c6b35`; its evidence is
+[rholo#686](https://github.com/rhovision-org/rholo/issues/686#issuecomment-7401014429).
+The probe observes the node build, not the binary digest.
+
+`registry verify` returned `ok: true` with the same identity checks and manifest claims
+`candidate: 3`, `missing: 13`; it reports no `verified` testnet root. The three `candidate`
+entries are previous-chain catalog entries retained in `registry/primitives.json`; testnet
+dependency resolution excludes them, and no signed Root resolve has proved them.
+
+`baseline preflight` reported nine blockers and exited 1, as documented; `baseline plan`
+returned `ok` with `execution: gated`; and `baseline run --dry-run` produced the all-five
+preview with no key load, signed bytes or POST.
+
+This is a read-only identity qualification, not a deploy or signing record. It does not
+satisfy the signed-path checks above.
+
 ## What is implemented
 
 - Vendored, pinned terms for r-cash, r-gen, r-share, r-sure and r-print under

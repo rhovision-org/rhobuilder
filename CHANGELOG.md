@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Declare the first release's public-testnet scope as read-only. `chain probe`,
+  `registry verify`, `baseline preflight`, `baseline plan` and `baseline run --dry-run`
+  are supported without a key, signing or POST; signed writes are deferred. Record the
+  December 4 identity qualification (`testnet-c21611d1de2d748`, genesis
+  `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3`, node build
+  `f7517ee122689f29a1448380dd881e30d3b44b5d`, client release binary SHA-256
+  `0a2b7fdce8ba9036b40e58a05bde46e2b1a7a8799e1ef94fa5f8b3ceb31c6b35`) and keep live
+  signing gated. See [Public testnet](docs/src/baseline.md#first-release-scope).
 - Add repository governance and a documentation-claim gate. `docs/claims.toml` declares
   page spans with probe names; `tools/check_doc_claims.py` substitutes measured counts,
   fails on a zero probe, refuses a declaration that carries a value, and checks referenced
