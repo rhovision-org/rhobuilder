@@ -44,8 +44,10 @@ primitive; BYOID/FreeTrust are external references.
 
 - Devnet: shard `/root`.
 - Testnet uses the pinned [Rholo client release](https://github.com/rhovision-org/rholo/blob/2dcc69929320e47b28eb57e12eda796a809325df/spec/audit/runbooks/client-release/testnet.json).
-  It records the December 4 network `testnet-c21611d1de2d748`, shard `/testnet` and genesis.
-  The builder compares the profile with a read-only observation of the endpoint.
+  It records the December 4 network `testnet-c21611d1de2d748`, shard `/testnet` and genesis
+  `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3` (from `/api/blocks/0/0`).
+  The builder compares the profile with a read-only observation of the endpoint. The first
+  release supports read-only use; signed writes stay gated.
 - Mainnet: no live rhovision rholo mainnet; the profile is read-only and refuses deploys.
 
 ## Testnet baseline

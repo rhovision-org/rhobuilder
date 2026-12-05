@@ -26,6 +26,13 @@ roadmap by default.
 
 ## Next
 
+- Execute the deferred signed-write prerequisites for the first release: adopt the
+  D-1-capable r-cash SDK ([r-cash#12](https://github.com/rhovision-org/r-cash/issues/12)),
+  complete Testnet HTTP admission
+  ([rholo#729](https://github.com/rhovision-org/rholo/issues/729)), verify application roots
+  at a finalized block, then record an approved signed campaign. Until then the first
+  release stays read-only; see
+  [Public testnet](baseline.md#first-release-scope).
 - Close the TBD registry pins so `provenance verify --strict` can reach `verified` for
   every booked primitive.
 - Decide whether a release stage should require a distinct reviewer when the actor is a

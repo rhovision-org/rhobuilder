@@ -31,12 +31,16 @@ every root at a finalized block. See [Testing and gates](testing.md) for status 
 
 ## What is deliberately absent
 
-- No public-testnet execution record, because no live campaign has been approved.
+- No signed public-testnet execution record, because no live campaign has been approved.
+  The read-only identity qualification for the December 4 network is recorded in
+  [Public testnet](baseline.md#read-only-qualification); it is not a deploy or signing
+  record.
 - No key material.
 - No claim of Rholang refinement; per-app Lean obligations remain `owed`.
 
 ## Read next
 
-- [Public testnet](baseline.md) — why there is no testnet evidence yet.
+- [Public testnet](baseline.md) — the read-only first-release scope, qualification and why
+  there is no signed run yet.
 - [Local devnet](devnet.md) — how P5 was measured.
 - [Testing and gates](testing.md) — how to reproduce the checks.

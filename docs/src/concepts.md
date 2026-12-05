@@ -73,9 +73,9 @@ for a Lean theorem or a static check.
 ## Networks
 
 - **Devnet** — local disposable chain; deploys allowed, keys may live in the installation.
-- **Testnet** — public, live, gated; requires explicit approval, a funded key and an
-  identity/plan confirmation token. The r-cash account-factory candidate is the current
-  blocker.
+- **Testnet** — public, live, gated; first-release use is read-only. A signed campaign
+  requires explicit approval, a funded key and an identity/plan confirmation token. The
+  December 4 client release publishes no verified application roots.
 - **Mainnet** — no live rhovision rholo mainnet; the profile is read-only and refuses
   deploys before HTTP.
 

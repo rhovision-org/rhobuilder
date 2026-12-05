@@ -107,8 +107,10 @@ address. See [Wallet and deploys](wallet.md), [Public testnet](baseline.md) and
 
 - P5 devnet: five primitive roots and a generated app are measured and verified; nine suites
   pass.
-- P6 testnet: plan/dry-run/executor are implemented; live execution is gated and has not
-  run. The r-cash account-factory candidate is the shared blocker.
+- P6 testnet: plan/dry-run/executor are implemented; the first release is read-only and
+  live signing is gated and has not run. The December 4 client release publishes no
+  verified application roots, including r-cash account-factory. See
+  [Public testnet](baseline.md#first-release-scope).
 - Generated scaffolds are not finished apps. `owed` is a real status; `proved-model` is a
   shallow model, never a Rholang refinement.
 

@@ -21,11 +21,12 @@ This is the canonical status table. Other pages summarize and link here.
 | Design gate + scaffolder | design gate and full/headless scaffold implemented; `bookable-service` is hand-authored; other designs get generic contracts and an install manifest; canonical gates are vendored and hash-checked |
 | Lean `RhoApp` + obligations | shared RhoApp, hash check and per-arm obligation gate implemented; `bookable-service` has a shallow `proved-model`; generic scaffolds remain `owed` |
 | Devnet end-to-end | P5 measured: r-cash core, r-gen, r-share, r-sure and r-print verified; app root verified; nine suites pass |
-| Public-testnet baseline | P6 code-complete: preflight/plan/dry-run/executor/keys/Root verification; live gated and not run; r-cash account-factory is the shared blocker |
+| First-release testnet scope | read-only: `chain probe`, `registry verify`, `baseline preflight`, `baseline plan`, `baseline run --dry-run`; no key load, signing or POST; signed writes deferred |
+| Public-testnet baseline | P6 code-complete: preflight/plan/dry-run/executor/keys/Root verification implemented; signed writes deferred; live gated and not run; the December 4 client release publishes no verified application roots, including r-cash account-factory |
 | MCP server | read-only/plan server implemented with both protocol lanes |
 
-P5 evidence is in [Evidence](evidence.md); the P6 blockers are in
-[Public testnet](baseline.md). Mainnet is refused.
+P5 evidence is in [Evidence](evidence.md); the first-release scope, read-only
+qualification and P6 blockers are in [Public testnet](baseline.md). Mainnet is refused.
 
 ## Three modes
 

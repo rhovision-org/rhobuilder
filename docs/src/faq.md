@@ -35,9 +35,10 @@ production deployment service.
 
 ## Has the public testnet campaign run?
 
-No signed public-testnet deploy, faucet spend or consolidation has run. The r-cash
-`component:account-factory` candidate is unverified and r-share/r-print pins are
-`TBD-review-required`. See [Public testnet](baseline.md).
+No signed public-testnet deploy, faucet spend or consolidation has run. The first release
+is read-only; the December 4 client release publishes no verified application roots, and
+r-share/r-print pins are `TBD-review-required`. See
+[Public testnet](baseline.md#first-release-scope).
 
 ## What do P5 and P6 mean?
 
