@@ -69,8 +69,8 @@ sidebar, Studio mode cards and readiness all show the same selected mode; see
 - **P5 is measured on devnet.** Five primitive roots and a generated `bookable-service`
   app root were installed and verified; nine behavioural suites pass. See
   [Evidence](docs/src/evidence.md).
-- **The studio is usable now.** One launch opens the studio; three gated work modes,
-  provider onboarding, always-available key replacement, session controls, skill packs,
+- **The studio is usable now.** One launch opens the studio; three always-selectable work
+  modes, provider onboarding, always-available key replacement, session controls, skill packs,
   the planner hierarchy, actionable readiness and provider quota/billing guidance are
   implemented. The mdBook manual is served at `/docs`. Live model turns are not part of CI.
 - **The public-testnet signed path is implemented but live-gated.** The D-1 signer,

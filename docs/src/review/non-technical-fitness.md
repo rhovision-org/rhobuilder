@@ -3,8 +3,9 @@
 This is historical acceptance evidence from the original audit, not the current user guide.
 The product has changed since the verdict; use the [User manual](../manual.md),
 [Modes](../modes.md), [Quickstart](../start.md) and [Studio tour](../ui.md) for current
-instructions. The current build adds gated Vibe/SysDev/End-to-end modes, demo labelling and
-a `/docs` manual; the findings below describe the earlier state.
+instructions. The current build adds always-selectable Vibe/SysDev/End-to-end modes, demo
+labelling and a `/docs` manual; the findings below describe the earlier state. The current
+UI assessment is the [studio UI adversarial review](ui-adversarial-review.md).
 
 **Verdict at review time:** rhobuilder was a strong, honest developer/CI engine and a weak
 non-technical product. The technical gate was roughly **7.5/10**; the one-stop-shop
@@ -37,7 +38,7 @@ addresses it.
 
 | ID | Finding | Evidence | Disposition |
 |---|---|---|---|
-| P1-1 | Curated skills omit the rho-calculus, CoC and Lean 4 skills that the build procedure tells the model to read. | `agents/deepseek/harness.toml:22-30`, `skills/rhobuilder-build.md:40-41` | **Fixed**: add the three skills to the curated set |
+| P1-1 | Curated skills omit the rho-calculus, CoC and Lean 4 skills that the build procedure tells the model to read. | `agents/deepseek/harness.toml:22-30`, `agents/deepseek/skills/rhobuilder-build.md:40-41` | **Fixed**: add the three skills to the curated set |
 | P1-2 | Exit code 2 is overloaded across refusal, usage, identity and `not_run`. | `crates/rhobuilder-cli/src/main.rs:3-4`, `:2141`, `:2758-2763` | **Fixed**: error envelopes carry `status` and `hint`; exit codes stay compatible |
 | P1-3 | Errors are developer jargon rather than actionable copy. | e.g. `main.rs:947`, `:1036-1040`, `:697-699` | **Fixed**: every emitted kind has a status and hint, and bridge errors lead with per-kind prose before the detail |
 | P1-4 | First build may silently clone `r-cash` and need network; no preflight. | `Cargo.toml` `rcash-sdk` git pin; `launch_dsh.py:74-77` | **Fixed**: readiness reports the source-build/network path |
@@ -90,6 +91,10 @@ linear cells, `owed`, `not_run`, `proved-model` and the network terms.
 
 ## Boundary
 
-The UI may read, plan, validate, start conversations and save a validated `design.json`.
-It must not write code, apply a scaffold, sign, fund, hold keys or execute deploys. Those
-operations remain CLI-only with explicit gates.
+At review time the UI could only read, plan, validate, start conversations and save a
+validated `design.json`. It now also creates or imports an encrypted wallet, reads balance,
+funds from the testnet faucet or devnet validator, and executes a planned, explicitly
+confirmed deploy through the host CLI live gate. It still never writes code, applies a
+scaffold, holds a plaintext signing key or signs directly; the encrypted wallet and the
+CLI-owned signing boundary remain. See [Wallet and deploys](../wallet.md) and
+[Security model](../security.md).

@@ -17,6 +17,9 @@ const React = {
   useMemo(factory) {
     return factory()
   },
+  useRef(initial) {
+    return { current: initial }
+  },
   useSyncExternalStore(_subscribe, getSnapshot) {
     return getSnapshot()
   },
@@ -1002,7 +1005,7 @@ test('the starters fill and submit the composer', () => {
 test('the dashboard exposes readiness, composer, status and CLI sections', () => {
   const dashboard = load().get('main').component
   const words = text(expand(dashboard({})))
-  assert.match(words, /Workspace · no signing/)
+  assert.match(words, /Workspace · keys stay local/)
   assert.match(words, /Session controls/)
   assert.match(words, /Provider setup/)
   assert.match(words, /Readiness/)
@@ -1013,7 +1016,7 @@ test('the dashboard exposes readiness, composer, status and CLI sections', () =>
   assert.match(words, /Measured evidence/)
   assert.match(words, /Testnet campaign/)
   assert.match(words, /CLI handoff/)
-  assert.match(words, /Signed, funded and live actions stay in the terminal/)
+  assert.match(words, /Signing and the live gate stay in the CLI/)
   assert.match(words, /Truthful status/)
 })
 

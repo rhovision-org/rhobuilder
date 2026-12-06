@@ -533,7 +533,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC35 | The studio shows one selected mode across the sidebar, Studio mode cards and readiness; prerequisites are warnings, never “optional” against a hidden mode. | Client test. |
 | AC36 | A stopped, missing or broken devnet is recoverable from the UI/agent path; `devnet.py up` detects the empty/read-only `/genesis` mount, recreates containers, preserves volumes and never passes `--fresh` automatically. | Devnet/host tests. |
 | AC37 | A mode change after the first turn offers Rebranch, not a blank session; the primary Start/Rebranch action lives in the mode card. | Client test + manual check. |
-| AC38 | A saved design offers “Plan scaffold (no writes)” against the saved path and refuses escaping paths. | Host/client tests. |
+| AC38 | A saved design can be reloaded into the composer or offered “Plan scaffold (no writes)” against the saved path after a browser reload, and escaping paths are refused. | Host/client tests. |
 | AC39 | The skill-pack term is consistent in the UI, docs and API alias; always-included procedures appear in the skill count. | Client test + docs check. |
 | AC40 | The UX red-team report is published, linked from the README and studio spec, and its fixes map to code/tests. | Docs check. |
 | AC41 | A hosted launch uses one user, one process and one `DSH_HOME`; `--hosted` requires explicit `--dsh-home` and `--workspace`. | Launcher tests. |

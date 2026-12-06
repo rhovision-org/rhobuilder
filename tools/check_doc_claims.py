@@ -22,6 +22,18 @@ HOLE = re.compile(r"\{([^}]*)\}")
 INLINE_PATH = re.compile(
     r"`((?:crates|docs|gates|templates|registry|fixtures|tools|agents|mcp|formal|skills)/[^`\s]+)`"
 )
+LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+# Paths that exist only inside a scaffolded project, not in this tree.
+GENERATED_PATHS = {
+    "tools/check_demo.py",
+    "tools/check_obligations.py",
+    "tests/check_vendored.py",
+    "tools/check_vendored.py",
+}
+# MCP protocol method names, not filesystem paths.
+TOOL_API_NAMES = {"tools/call", "tools/list"}
+# Build output: present after `make docs`, absent in a clean checkout.
+GENERATED_TREES = ("docs/book",)
 
 
 def count_crates(root: Path) -> int:
@@ -82,6 +94,44 @@ def load_claims(root: Path = ROOT) -> list[dict]:
     return tomllib.loads(path.read_text(encoding="utf-8")).get("claim", [])
 
 
+def clean_path(token: str) -> str:
+    """Drop a trailing line anchor, fragment or sentence punctuation from a path."""
+    clean = token.rstrip(".,;:")
+    clean = LINE_SUFFIX.sub("", clean)
+    clean = clean.split("#", 1)[0]
+    return clean.rstrip(".,;:")
+
+
+def lint_paths(root: Path = ROOT) -> list[str]:
+    """Fail every backtick path that does not exist, on every docs page and README.
+
+    Claim pages alone are not enough: a stale path on a non-claim page is still a broken
+    instruction. Placeholders and generated-project-only files are skipped explicitly.
+    """
+    errors: list[str] = []
+    sources = sorted((root / "docs" / "src").rglob("*.md"))
+    readme = root / "README.md"
+    if readme.is_file():
+        sources.append(readme)
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        for token in INLINE_PATH.findall(text):
+            clean = clean_path(token)
+            if not clean or any(marker in clean for marker in "*{<"):
+                continue
+            if clean in GENERATED_PATHS or clean in TOOL_API_NAMES:
+                continue
+            if any(clean == tree or clean.startswith(f"{tree}/") for tree in GENERATED_TREES):
+                continue
+            if not (root / clean).exists():
+                try:
+                    label = str(source.relative_to(root))
+                except ValueError:
+                    label = str(source)
+                errors.append(f"{label}: referenced path does not exist: {clean}")
+    return errors
+
+
 def check(root: Path = ROOT) -> tuple[int, list[str]]:
     errors: list[str] = []
     try:
@@ -116,13 +166,7 @@ def check(root: Path = ROOT) -> tuple[int, list[str]]:
             rendered = rendered.replace(f"{{{hole}}}", str(value))
         if rendered not in pages[page_name]:
             errors.append(f"{page_name}: claim is not present: {rendered}")
-    for page_name, text in pages.items():
-        for token in INLINE_PATH.findall(text):
-            clean = token.rstrip(".,;:")
-            if any(marker in clean for marker in "*{<"):
-                continue
-            if not (root / clean).exists():
-                errors.append(f"{page_name}: referenced path does not exist: {clean}")
+    errors.extend(lint_paths(root))
     return (1 if errors else 0), errors
 
 

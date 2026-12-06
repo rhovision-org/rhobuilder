@@ -11,14 +11,15 @@ checkout.
 | Node | 24.9.0+ for DSH 0.2.2-rc.5 (the package declares `engines.node >=24.9.0`). DSH 0.2.3-alpha.2 declares `^24.22.3 || >=26.13.1`. Older Node may start DSH but is unsupported. |
 | Rust | 1.95.0; the repository pins it in `rust-toolchain.toml`. |
 | Python | 3.11+ for the launcher (`tomllib`), devnet tool, checkers and release packager. |
-| Docker | Required for Rholo SysDev and End-to-end; not for Vibe. |
-| Lean / `lake` | Required for Rholo SysDev and End-to-end; a missing tool locks those modes, not Vibe. |
+| Docker | Used by Rholo SysDev and End-to-end; missing is a warning, not a mode lock. |
+| Lean / `lake` | Used by Rholo SysDev and End-to-end; a missing tool is a warning and its checks report `not_run`. |
 | mdBook | Only to rebuild this book; release tarballs ship `docs/book` at `/docs`. |
 | git + network | The first source build fetches the pinned `rcash-sdk` git dependency. |
 
 The modes and their exact prerequisites are in [Modes](modes.md). Vibe is the minimum
-path: Node, Python, the rhobuilder CLI and DSH. SysDev and End-to-end require Lean 4.12 +
-lake, Docker and a healthy devnet.
+path: Node, Python, the rhobuilder CLI and DSH. SysDev and End-to-end use Lean 4.12 + lake,
+Docker and a healthy devnet when available; without them the modes stay selectable and the
+dependent checks report `not_run`.
 
 ## Check first
 
@@ -39,8 +40,9 @@ Typical results:
 - `ok` — Node at or above the DSH engine floor, DSH, CLI, plugin, UI, Python, registry and
   templates.
 - `warn` — npx/network fetch, source-build fallback, missing mdBook, unset `RHOLO_DIR`.
-- `setup` — Node below the DSH `engines.node` floor, API key for a headless run, or a
-  prerequisite of the selected work mode (Docker/devnet, Lean/lake, unexported skills).
+- `setup` — a broken core runtime, Node below the DSH `engines.node` floor, or an API key
+  for a headless run. Missing Docker/devnet or Lean/lake is a mode warning, not `setup`;
+  unexported skills remain `setup` because the launcher writes them.
 
 See [Troubleshooting](troubleshooting.md) for each setup item.
 

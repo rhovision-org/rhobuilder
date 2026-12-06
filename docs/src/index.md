@@ -89,7 +89,7 @@ names, not the measured values.
 | Build loop | [Workflow](workflow.md) | [Design](design.md), [Scaffold](scaffold.md), [Formal](formal.md), [Registry](registry.md), [Testing](testing.md) |
 | Operate | [DeepSeek Harness](dsh.md) | [Devnet](devnet.md), [Testnet](baseline.md), [MCP](mcp.md), [Command reference](command-reference.md), [Troubleshooting](troubleshooting.md), [FAQ](faq.md) |
 | Understand | [Architecture](architecture.md) | [Security](security.md), [Gates](gates.md), [Evidence](evidence.md) |
-| Appendix | [Contributing](contributing.md) | [Fitness review](review/non-technical-fitness.md) |
+| Appendix | [Contributing](contributing.md) | [Fitness review](review/non-technical-fitness.md), [UI adversarial review](review/ui-adversarial-review.md) |
 
 ## What it targets
 

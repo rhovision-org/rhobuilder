@@ -11,10 +11,11 @@ python3 tools/launch_dsh.py --check --json
 ```
 
 Read `setupRequired`, `modes` and each `hint`. A `setup` item is not a pass. The default
-Vibe verdict needs only Node at the DSH engine floor, Python and the rhobuilder runtime; a
-missing Lean/lake or Docker/devnet locks SysDev and End-to-end rather than blocking a demo.
-A missing provider key is a `warn` for the studio: the setup dialog will ask for one. See
-[Modes](modes.md) and [Troubleshooting](troubleshooting.md).
+mode is End-to-end; missing Lean/lake, Docker or a devnet is a warning, so every mode stays
+selectable, `--check` exits 0 and the dependent checks report `not_run`. Only a broken core
+runtime leaves `setupRequired` and exits 2. A missing provider key is a `warn` for the
+studio: the setup dialog will ask for one. See [Modes](modes.md) and
+[Troubleshooting](troubleshooting.md).
 
 ## 2. Build and launch
 
@@ -37,9 +38,11 @@ server, use one `--hosted` instance per user behind a TLS reverse proxy; see
 [Studio contract](studio-spec.md).
 
 Choose **Vibe coding** for a demo. It writes the `DEMO CODE` banner into every code file
-and the project cannot deploy. Choose **Rholo SysDev** only after the full stack is
-installed; choose **End-to-end** for the all-bases flow. If End-to-end is unavailable, the
-studio starts Vibe and says so. The last mode is remembered per workspace.
+and the project cannot deploy. Choose **Rholo SysDev** for formal verification or
+**End-to-end** for the all-bases flow. All three are always selectable; a missing Lean,
+lake, Docker or devnet is a warning and the dependent checks report `not_run`. Selecting
+End-to-end without the stack still starts End-to-end and says what is degraded; nothing is
+silently downgraded to Vibe. The last mode is remembered per workspace.
 
 ## 3. Start a design
 

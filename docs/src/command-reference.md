@@ -276,14 +276,17 @@ values), `hosted` and, under `--hosted`, `hostedScrubbedRefs` (the provider ref 
 from the environment, never values), `wallet` (path, configured, address only), and
 `legacyKeyHome` when a key lives only in an older checkout-local store. The
 `checks[]` entries include `hint` where a remedy exists and `requiredFor` for mode-only
-checks. `modes` reports each work mode’s `available`, `missing`, `requires`, `recommends`,
-`family`, `skillProfile` and `hint`; `selectedMode` defaults to Vibe and `modeNotice`
+checks. `modes` reports each work mode’s `selectable`, `missing`, `requires`, `recommends`,
+`family`, `skillProfile` and `hint`; `selectedMode` defaults to the configured
+`default_work_mode` (End-to-end unless `--work-mode` overrides it) and `modeNotice`
 summarises per-mode warnings.
 
-`--check --work-mode vibe|sysdev|end-to-end` evaluates that mode. SysDev/End-to-end require
-Lean 4/lake, Docker and a healthy devnet, and exit 2 while anything is missing. The
-launcher also accepts `--work-mode` as the default session mode and `--no-docs-build` to
-skip the mdBook build. The studio serves the built manual at `/docs`.
+`--check --work-mode vibe|sysdev|end-to-end` evaluates that mode. SysDev/End-to-end use
+Lean 4/lake, Docker and a healthy devnet when available; a missing tool is a warning, so
+the mode stays selectable, the dependent checks report `not_run` and `--check` exits 0.
+Only a broken core runtime keeps `setupRequired` and exits 2. The launcher also accepts
+`--work-mode` as the default session mode and `--no-docs-build` to skip the mdBook build.
+The studio serves the built manual at `/docs`.
 
 ## Environment
 

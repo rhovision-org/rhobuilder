@@ -4,16 +4,17 @@
 
 **Vibe coding** is for a front-end/prototype demo with demo Rholang; it needs only the
 minimum runtime and labels every code file `DEMO CODE`. **Rholo SysDev** is for formal
-verification and design soundness and requires Lean 4/lake, Docker and a healthy devnet.
-**End-to-end** is the existing all-bases flow with the same full stack. Mode is a
-per-session choice; see [Modes](modes.md).
+verification and design soundness and uses Lean 4/lake, Docker and a healthy devnet when
+available. **End-to-end** is the existing all-bases flow with the same full stack. Mode is
+a per-session choice; see [Modes](modes.md).
 
-## How do I unlock Rholo SysDev?
+## What does Rholo SysDev need?
 
-Install Lean 4.12 + lake, Docker and a healthy devnet, then Re-check:
-`python3 tools/launch_dsh.py --check --work-mode sysdev --json` names every missing tool.
-The studio shows SysDev as Locked with the same hint. End-to-end without the stack visibly
-starts as Vibe.
+Lean 4.12 + lake, Docker and a healthy devnet are recommended, not a mode lock. Install
+them and Re-check; `python3 tools/launch_dsh.py --check --work-mode sysdev --json` names
+every missing tool. The studio shows SysDev as selectable with warnings and the same hints,
+and the dependent checks report `not_run` until the tools are ready. End-to-end without the
+stack stays End-to-end with warnings; it is never silently switched to Vibe.
 
 ## Is Vibe code deployable?
 
@@ -58,10 +59,13 @@ See [Glossary](glossary.md) and [Testing and gates](testing.md).
 
 ## Can the studio sign, fund or hold keys?
 
-No. The UI writes one validated `design.json` and a contained session skill root; it never
-writes code, a scaffold, a key or a deploy. Keygen, funding, signing, deploy execute,
-baseline execute and deep verification are CLI-only with explicit gates. The studio shows
-status and copyable commands.
+The studio never holds a plaintext signing key and never signs directly. It can create or
+import an encrypted local wallet, read the public address and balance, request the testnet
+faucet or devnet validator funding, and run a planned, explicitly confirmed `deploy
+execute` through the CLI live gate in the host process. The wallet password is memory-only;
+the encrypted bundle stays at `.ops/wallet/wallet.json` (0600). Keygen, baseline execute
+and deep verify remain CLI-only with explicit gates. The UI writes one validated
+`design.json` and a contained session skill root; it never writes code or a scaffold.
 
 ## Do I need DeepSeek Harness or an API key?
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Publish the adversarial studio UI review and harden the client. A saved design can be
+  reloaded into the composer and planned after a browser reload; validate/save/plan have
+  one in-flight request, separate failure copy and unsaved-change protection. Readiness
+  follows the remembered mode, Re-check forces the shared sidebar store, wallet failures
+  keep the CLI remedy hint, and silent catalog/default-model failures are named. Dialogs
+  trap Tab, close on Escape and restore focus; wallet controls are labelled; the collapsed
+  status adds shape to colour; long ids wrap; the signed-out page follows dark mode. The
+  client tests gain a stateful hook runtime, and the docs gate now lints paths on every
+  page with a narrow guard against the stale locked/Vibe-downgrade copy. See
+  [Studio UI adversarial review](docs/src/review/ui-adversarial-review.md).
 - Unblock the signed write path behind the existing live gates. Adopt the D-1-capable
   `rcash-sdk` (`a27e3a8…`), pin the trusted network/shard/genesis from the registry, refuse
   a missing or mismatched identity before signing, segment operation caches by genesis and
