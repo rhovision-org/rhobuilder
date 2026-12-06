@@ -235,9 +235,9 @@ function useApi(path, initial) {
     setLoading(true)
     setError(null)
     const target = nonce === 0 ? path : `${path}${path.includes('?') ? '&' : '?'}refresh=1`
-    fetch(target, { credentials: 'same-origin' })
+    studioFetch(target)
       .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}; open the harness with its token link`)
+        if (!response.ok) throw new Error(`The studio returned HTTP ${response.status}. Reload and try again.`)
         return response.json()
       })
       .then((data) => live && setValue(data))
@@ -441,9 +441,8 @@ function DesignComposer() {
   const validate = () => {
     setReport(null)
     setSave({ state: 'idle' })
-    fetch('/rhobuilder/api/design-validate', {
+    studioFetch('/rhobuilder/api/design-validate', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(draft),
     })
@@ -457,9 +456,8 @@ function DesignComposer() {
   const saveDesign = (overwrite = false) => {
     if (!report?.ok) return
     setSave({ state: 'saving' })
-    fetch('/rhobuilder/api/design-save', {
+    studioFetch('/rhobuilder/api/design-save', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         design: draft,
@@ -483,9 +481,8 @@ function DesignComposer() {
   const planScaffold = () => {
     if (save.state !== 'saved' || !save.path) return
     setPlan({ state: 'loading' })
-    fetch(
+    studioFetch(
       `/rhobuilder/api/scaffold-plan?designPath=${encodeURIComponent(save.path)}&template=full`,
-      { credentials: 'same-origin' },
     )
       .then((response) => response.json().then((value) => ({ response, value })))
       .then(({ response, value }) => {
@@ -932,6 +929,764 @@ const NO_KEY_REASON =
 const PICK_MODEL_REASON = 'Choose a model to start.'
 const CATALOG_ERROR_REASON = 'The model catalog could not load. Open Studio → Providers and connect or replace the key.'
 
+// ---------------------------------------------------------------------------------------
+// studio connection, signed-out and sign-out state
+
+const HEALTH_PATH = '/rhobuilder/api/health'
+const HEALTH_TIMEOUT_MS = 5000
+const WAKE_AFTER_MS = 60_000
+const DISCONNECT_GRACE_MS = 3000
+const SIGNED_OUT_ERROR = 'Signed out — use Sign in again.'
+
+let studioNoticeState = Object.freeze({
+  phase: 'idle',
+  config: null,
+  detail: null,
+  dismissedPhase: null,
+})
+const studioNoticeListeners = new Set()
+let studioProbe = null
+let studioPrimed = false
+let studioEpoch = 0
+
+function studioNoticeSnapshot() {
+  return studioNoticeState
+}
+
+function subscribeStudioNotice(listener) {
+  studioNoticeListeners.add(listener)
+  return () => {
+    studioNoticeListeners.delete(listener)
+  }
+}
+
+function mergeStudioNotice(patch) {
+  const next = { ...studioNoticeState, ...patch }
+  if (next.phase === 'idle') next.dismissedPhase = null
+  if (
+    next.phase === studioNoticeState.phase &&
+    next.config === studioNoticeState.config &&
+    next.detail === studioNoticeState.detail &&
+    next.dismissedPhase === studioNoticeState.dismissedPhase
+  ) {
+    return studioNoticeState
+  }
+  studioNoticeState = Object.freeze(next)
+  for (const listener of [...studioNoticeListeners]) {
+    try {
+      listener()
+    } catch {
+      // One listener failing must not hide the state from the others.
+    }
+  }
+  return studioNoticeState
+}
+
+function setStudioNoticePhase(phase) {
+  return mergeStudioNotice({ phase })
+}
+
+function noteUserSignOut(config) {
+  studioEpoch += 1
+  return mergeStudioNotice({
+    phase: 'signed-out',
+    detail: 'user',
+    dismissedPhase: null,
+    config: config || studioNoticeState.config,
+  })
+}
+
+function noticeSurface(phase, dismissedPhase) {
+  if (!phase || phase === 'idle') return 'hidden'
+  if (phase === 'signed-out' || phase === 'asleep') {
+    return dismissedPhase === phase ? 'banner' : 'modal'
+  }
+  return 'banner'
+}
+
+function clientHttpUrl(value) {
+  if (!value) return undefined
+  try {
+    const url = new URL(String(value))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+    if (url.username || url.password) return undefined
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+function classifyHealth(status, online = true, code = undefined) {
+  if (online === false) return { phase: 'offline' }
+  if (status === 200) return { phase: 'connected' }
+  if (status === 401) return { phase: 'signed-out' }
+  if (status === 403) {
+    return { phase: code === 'untrusted-origin' ? 'refused' : 'signed-out' }
+  }
+  if (status === 503) return { phase: 'asleep' }
+  if (status === 404 || status === 405) return { phase: 'legacy' }
+  return { phase: 'unreachable', status }
+}
+
+function connectionBlockReason(phase) {
+  switch (phase) {
+    case 'checking':
+      return 'Reconnecting to the studio… Reload if this takes more than a few seconds.'
+    case 'signed-out':
+      return 'You are signed out of this studio. Use Sign in again.'
+    case 'asleep':
+      return 'This hosted studio went to sleep. Sign in again to wake it.'
+    case 'offline':
+      return 'You are offline. Your work is saved; reconnect to continue.'
+    case 'unreachable':
+      return 'The studio is unreachable. Retry or reload; your work is saved.'
+    case 'refused':
+      return 'This browser was refused by the studio. Check the proxy Host/Origin settings.'
+    default:
+      return undefined
+  }
+}
+
+function sessionCardCopy(info = {}) {
+  const hosted = info?.hosted === true
+  const accountUrl = clientHttpUrl(info?.accountUrl)
+  if (!hosted) {
+    return {
+      title: 'This studio runs on this machine.',
+      body: 'The browser session lasts until you sign out or its cookie expires.',
+      accountUrl: undefined,
+    }
+  }
+  const body = 'Chats and designs are saved; you will sign in again to restart it.'
+  const idle = Number(info?.idleMinutes)
+  if (Number.isInteger(idle) && idle > 0) {
+    return {
+      title: `This hosted studio is stopped after about ${idle} minutes without a live studio connection.`,
+      body,
+      accountUrl,
+    }
+  }
+  return {
+    title: 'This is a hosted studio. It may stop after a period without a live connection.',
+    body,
+    accountUrl,
+  }
+}
+
+function noticeCopy(phase, info = {}, detail = null) {
+  const accountUrl = clientHttpUrl(info?.accountUrl)
+  const idle = Number(info?.idleMinutes)
+  const signInMode = accountUrl ? 'account' : 'paste'
+  switch (phase) {
+    case 'checking':
+      return {
+        title: 'Reconnecting to your studio…',
+        body: 'This usually takes a moment. Reload if it does not finish.',
+        actions: ['reload'],
+        accountUrl,
+      }
+    case 'signed-out':
+      return {
+        title: 'Signed out',
+        body:
+          detail === 'user'
+            ? 'You signed out of this browser. Your chats and designs are saved.'
+            : 'Your studio session ended. Your chats and designs are saved.',
+        actions: [],
+        signInMode,
+        accountUrl,
+      }
+    case 'asleep':
+      return {
+        title: 'Studio asleep',
+        body:
+          (Number.isInteger(idle) && idle > 0
+            ? `This hosted studio stopped after about ${idle} minutes without a live connection. `
+            : 'This hosted studio stopped after a period without a live connection. ') +
+          'Nothing is lost; sign in again to wake it.',
+        actions: [],
+        signInMode,
+        accountUrl,
+      }
+    case 'offline':
+      return {
+        title: "You're offline",
+        body: 'Your work is saved. Reconnect to continue.',
+        actions: ['retry'],
+        accountUrl,
+      }
+    case 'unreachable':
+      return {
+        title: "Can't reach the studio",
+        body: 'Your work is saved. Check that the studio is running, then retry or reload.',
+        actions: ['retry', 'reload'],
+        accountUrl,
+      }
+    case 'refused':
+      return {
+        title: 'This browser was refused',
+        body:
+          'The studio Host/Origin fence rejected this tab. Check the proxy configuration or open the studio at its configured address.',
+        actions: ['reload'],
+        accountUrl,
+      }
+    default:
+      return undefined
+  }
+}
+
+function currentOrigin() {
+  try {
+    return globalThis.location?.origin
+  } catch {
+    return undefined
+  }
+}
+
+function validateLaunchLink(raw, origin = currentOrigin()) {
+  const value = String(raw ?? '').trim()
+  if (!value) return { ok: false, error: 'Paste the link the launcher printed.' }
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return { ok: false, error: 'Paste the full studio link, including ?token=…' }
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, error: 'That is not an http studio link.' }
+  }
+  if (url.username || url.password) {
+    return { ok: false, error: 'That link contains credentials; use the plain studio link.' }
+  }
+  const tokens = url.searchParams.getAll('token')
+  if (tokens.length !== 1 || !tokens[0].trim()) {
+    return { ok: false, error: 'That link has no sign-in token.' }
+  }
+  let current
+  try {
+    current = origin ? new URL(origin) : undefined
+  } catch {
+    current = undefined
+  }
+  if (current && url.origin !== current.origin) {
+    return {
+      ok: false,
+      error: `That link is for ${url.origin}; this studio is ${current.origin}. Open that link in its own tab, or use this studio's link.`,
+    }
+  }
+  return { ok: true, href: url.href }
+}
+
+async function openSignInLink(href) {
+  let response
+  try {
+    response = await fetch(href, {
+      credentials: 'same-origin',
+      redirect: 'follow',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    })
+  } catch {
+    return {
+      ok: false,
+      error: "Couldn't reach the studio. Check that it is running and try again.",
+    }
+  }
+  if (response.status === 401 || response.status === 403) {
+    return {
+      ok: false,
+      error: 'That sign-in link is no longer valid. Copy the current link from the launcher.',
+    }
+  }
+  if (!response.ok && !response.redirected) {
+    return {
+      ok: false,
+      error: `Sign-in failed (HTTP ${response.status}). Copy the current link from the launcher.`,
+    }
+  }
+  try {
+    const target = new URL(href)
+    globalThis.location?.assign?.(`${target.origin}/`)
+  } catch {
+    // A shell without location cannot reload itself.
+  }
+  return { ok: true }
+}
+
+async function requestSignOut(fetchImpl = fetch) {
+  let response
+  try {
+    response = await fetchImpl('/rhobuilder/api/session/sign-out', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    })
+  } catch {
+    return { ok: false, error: 'Sign out failed. Check the connection and try again.' }
+  }
+  if (response.status === 403) {
+    return {
+      ok: false,
+      error: 'This browser was refused by the studio; nothing was signed out.',
+    }
+  }
+  if (!response.ok) {
+    return { ok: false, error: `Sign out failed (HTTP ${response.status}). Try again.` }
+  }
+  let config = null
+  try {
+    config = await response.json()
+  } catch {
+    config = null
+  }
+  if (config?.ok === false) {
+    return { ok: false, error: config.error || 'Sign out failed. Try again.' }
+  }
+  return { ok: true, config }
+}
+
+function studioOnline() {
+  try {
+    return globalThis.navigator?.onLine !== false
+  } catch {
+    return true
+  }
+}
+
+async function fetchHealthOnce(timeoutMs = HEALTH_TIMEOUT_MS) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(HEALTH_PATH, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    let config = null
+    try {
+      config = await response.json()
+    } catch {
+      config = null
+    }
+    return { status: response.status, config }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function probeStudio(timeoutMs = HEALTH_TIMEOUT_MS) {
+  if (studioProbe) return studioProbe
+  const epoch = studioEpoch
+  const apply = (patch) =>
+    epoch === studioEpoch ? mergeStudioNotice(patch) : studioNoticeState
+  studioProbe = (async () => {
+    if (!studioOnline()) return apply({ phase: 'offline' })
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = await fetchHealthOnce(timeoutMs)
+        const verdict = classifyHealth(
+          result.status,
+          studioOnline(),
+          result.config?.code,
+        )
+        if (verdict.phase === 'connected') {
+          return apply({
+            phase: 'idle',
+            config: result.config || studioNoticeState.config,
+          })
+        }
+        if (verdict.phase === 'legacy') {
+          return apply({ phase: 'idle' })
+        }
+        return apply({
+          phase: verdict.phase,
+          config: result.config || studioNoticeState.config,
+        })
+      } catch {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 750))
+          continue
+        }
+      }
+    }
+    return apply({ phase: 'unreachable' })
+  })().finally(() => {
+    studioProbe = null
+  })
+  return studioProbe
+}
+
+function connectionOf(ctx) {
+  try {
+    if (ctx && typeof ctx.get === 'function') {
+      const found = ctx.get('connection')
+      if (found) return found
+    }
+    return ctx?.connection
+  } catch {
+    return undefined
+  }
+}
+
+function beginStudioProbe(ctx) {
+  if (['signed-out', 'asleep', 'refused'].includes(studioNoticeState.phase)) {
+    return Promise.resolve(studioNoticeState)
+  }
+  if (!studioOnline()) {
+    setStudioNoticePhase('offline')
+    return Promise.resolve(studioNoticeState)
+  }
+  setStudioNoticePhase('checking')
+  const connection = connectionOf(ctx)
+  try {
+    const state = connection?.state?.getSnapshot?.()
+    if (state !== undefined && state !== 'connected') connection?.reconnect?.()
+  } catch {
+    // A shell without a usable connection keeps the HTTP probe.
+  }
+  return probeStudio()
+}
+
+async function primeStudioConfig() {
+  if (studioPrimed) return
+  studioPrimed = true
+  try {
+    const result = await fetchHealthOnce()
+    if (result.status === 200 && result.config) {
+      mergeStudioNotice({ config: result.config })
+    }
+  } catch {
+    // Priming is best-effort; a later probe fills the config.
+  }
+}
+
+async function studioFetch(path, options = {}) {
+  const response = await fetch(path, { credentials: 'same-origin', ...options })
+  if (response.status === 401) {
+    setStudioNoticePhase('signed-out')
+    throw new Error(SIGNED_OUT_ERROR)
+  }
+  if (response.status === 403) {
+    let code = ''
+    try {
+      code = (await response.clone().json())?.code || ''
+    } catch {
+      code = ''
+    }
+    setStudioNoticePhase(code === 'untrusted-origin' ? 'refused' : 'signed-out')
+    throw new Error(
+      code === 'untrusted-origin'
+        ? 'This browser was refused by the studio.'
+        : SIGNED_OUT_ERROR,
+    )
+  }
+  return response
+}
+
+function useStudioNotice() {
+  return React.useSyncExternalStore(subscribeStudioNotice, studioNoticeSnapshot)
+}
+
+function ConnectionNoticeView({
+  phase,
+  detail,
+  config,
+  dismissedPhase,
+  paste,
+  handlers,
+}) {
+  const surface = noticeSurface(phase, dismissedPhase)
+  if (surface === 'hidden') return null
+  const copy = noticeCopy(phase, config || {}, detail)
+  if (!copy) return null
+  const pasteOpen = Boolean(paste?.open)
+  const primary =
+    copy.signInMode === 'account' && copy.accountUrl
+      ? h(
+          'a',
+          {
+            key: 'signin',
+            href: copy.accountUrl,
+            style: {
+              ...BUTTON,
+              background: BRAND,
+              color: '#ffffff',
+              borderColor: BRAND,
+              textDecoration: 'none',
+            },
+          },
+          'Sign in again',
+        )
+      : h(
+          'button',
+          {
+            key: 'signin',
+            type: 'button',
+            style: { ...BUTTON, background: BRAND, color: '#ffffff', borderColor: BRAND },
+            onClick: handlers?.onSignIn,
+          },
+          'Sign in again',
+        )
+  const bannerActions = []
+  if (copy.actions.includes('retry')) {
+    bannerActions.push(
+      h('button', { key: 'retry', type: 'button', style: BUTTON, onClick: handlers?.onRetry }, 'Try again'),
+    )
+  }
+  if (copy.actions.includes('reload')) {
+    bannerActions.push(
+      h('button', { key: 'reload', type: 'button', style: BUTTON, onClick: handlers?.onReload }, 'Reload'),
+    )
+  }
+  if ((phase === 'signed-out' || phase === 'asleep') && dismissedPhase === phase) {
+    bannerActions.push(primary)
+  }
+  if (surface === 'banner') {
+    return h(
+      'div',
+      {
+        role: 'status',
+        style: {
+          position: 'fixed',
+          top: 12,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 1100,
+          display: 'flex',
+          gap: 8,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          maxWidth: 'calc(100vw - 32px)',
+          padding: '8px 12px',
+          border: `1px solid ${BORDER}`,
+          borderRadius: 10,
+          background: SOFT,
+          color: INK,
+          font: '13px/1.4 system-ui, sans-serif',
+          boxShadow: '0 8px 24px rgba(11, 18, 32, 0.16)',
+        },
+      },
+      h('strong', { key: 'title' }, copy.title),
+      h('span', { key: 'body', style: { color: MUTED } }, copy.body),
+      bannerActions,
+    )
+  }
+  const secondary = h(
+    'button',
+    {
+      key: 'stay',
+      type: 'button',
+      style: BUTTON,
+      onClick: handlers?.onStay,
+    },
+    phase === 'asleep' ? 'Not now' : 'Stay signed out',
+  )
+  const pasteBody = pasteOpen
+    ? h(
+        'div',
+        { style: { marginTop: 12 } },
+        h(
+          'label',
+          {
+            htmlFor: 'rhobuilder-signin-link',
+            style: { display: 'block', fontSize: 13, fontWeight: 600 },
+          },
+          'Paste the sign-in link',
+        ),
+        h('input', {
+          id: 'rhobuilder-signin-link',
+          type: 'password',
+          autoFocus: true,
+          value: paste?.value || '',
+          placeholder: 'http://127.0.0.1:3080/?token=…',
+          onChange: (event) => handlers?.onPasteChange?.(event.target.value),
+          style: {
+            ...FIELD,
+            marginTop: 6,
+            font: '13px ui-monospace, SFMono-Regular, Menlo, monospace',
+          },
+        }),
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+          'Copy the studio link from your launcher or administrator. It is a sign-in credential; it is not stored.',
+        ),
+        paste?.error &&
+          h(
+            'p',
+            { role: 'alert', style: { margin: '6px 0 0', fontSize: 12, color: ERROR } },
+            paste.error,
+          ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 } },
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...BUTTON, background: BRAND, color: '#ffffff', borderColor: BRAND },
+              onClick: handlers?.onSubmitPaste,
+            },
+            'Open link',
+          ),
+        ),
+      )
+    : null
+  return h(
+    'div',
+    {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'rhobuilder-connection-title',
+      style: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1100,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+        background: 'rgba(11, 18, 32, 0.34)',
+      },
+    },
+    h(
+      'div',
+      { style: { ...CARD, maxWidth: 540, boxShadow: '0 18px 48px rgba(11, 18, 32, 0.22)' } },
+      h(
+        'strong',
+        { id: 'rhobuilder-connection-title', style: { display: 'block', fontSize: 18 } },
+        copy.title,
+      ),
+      h('p', { style: { margin: '8px 0 0', fontSize: 14 } }, copy.body),
+      pasteBody,
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 } },
+        [primary, secondary],
+      ),
+    ),
+  )
+}
+
+function ConnectionNotice({ ctx }) {
+  const notice = useStudioNotice()
+  const [paste, setPaste] = React.useState({ open: false, value: '', error: null })
+  const connection = connectionOf(ctx)
+  React.useEffect(() => {
+    setPaste({ open: false, value: '', error: null })
+  }, [notice.phase])
+  React.useEffect(() => {
+    const doc = globalThis.document
+    const win = globalThis.window
+    let hiddenAt = 0
+    let disconnectTimer
+    let unsubscribe
+    const start = () => {
+      void beginStudioProbe(ctx)
+    }
+    const onVisibility = () => {
+      if (!doc) return
+      if (doc.visibilityState === 'hidden') {
+        hiddenAt = Date.now()
+        return
+      }
+      if (hiddenAt && Date.now() - hiddenAt >= WAKE_AFTER_MS) {
+        hiddenAt = 0
+        start()
+      }
+    }
+    const onPageShow = (event) => {
+      if (event?.persisted) start()
+    }
+    const onOnline = () => start()
+    const onOffline = () => setStudioNoticePhase('offline')
+    const onFocus = () => {
+      if (hiddenAt && Date.now() - hiddenAt >= WAKE_AFTER_MS) {
+        hiddenAt = 0
+        start()
+      }
+    }
+    const stateSource = connection?.state
+    if (stateSource?.subscribe) {
+      const check = () => {
+        const state = stateSource.getSnapshot?.()
+        if (state === 'connected') {
+          if (disconnectTimer !== undefined) {
+            clearTimeout(disconnectTimer)
+            disconnectTimer = undefined
+          }
+          if (['checking', 'unreachable', 'offline'].includes(studioNoticeState.phase)) {
+            setStudioNoticePhase('idle')
+          }
+          void primeStudioConfig()
+        } else if (state === 'disconnected' && disconnectTimer === undefined) {
+          disconnectTimer = setTimeout(start, DISCONNECT_GRACE_MS)
+        }
+      }
+      unsubscribe = stateSource.subscribe(check)
+      check()
+    }
+    doc?.addEventListener?.('visibilitychange', onVisibility)
+    win?.addEventListener?.('pageshow', onPageShow)
+    win?.addEventListener?.('online', onOnline)
+    win?.addEventListener?.('offline', onOffline)
+    win?.addEventListener?.('focus', onFocus)
+    return () => {
+      unsubscribe?.()
+      if (disconnectTimer !== undefined) clearTimeout(disconnectTimer)
+      doc?.removeEventListener?.('visibilitychange', onVisibility)
+      win?.removeEventListener?.('pageshow', onPageShow)
+      win?.removeEventListener?.('online', onOnline)
+      win?.removeEventListener?.('offline', onOffline)
+      win?.removeEventListener?.('focus', onFocus)
+    }
+  }, [ctx])
+  const handlers = {
+    onRetry: () => {
+      void beginStudioProbe(ctx)
+    },
+    onReload: () => {
+      try {
+        globalThis.location?.reload?.()
+      } catch {
+        // A shell without location cannot reload itself.
+      }
+    },
+    onSignIn: () => {
+      const copy = noticeCopy(notice.phase, notice.config || {}, notice.detail)
+      if (copy?.signInMode === 'account' && copy.accountUrl) {
+        try {
+          globalThis.location?.assign?.(copy.accountUrl)
+        } catch {
+          // A shell without location cannot navigate.
+        }
+        return
+      }
+      mergeStudioNotice({ dismissedPhase: null })
+      setPaste((current) => ({ ...current, open: true, error: null }))
+    },
+    onPasteChange: (value) => {
+      setPaste((current) => ({ ...current, value, error: null }))
+    },
+    onSubmitPaste: async () => {
+      const check = validateLaunchLink(paste.value)
+      if (!check.ok) {
+        setPaste((current) => ({ ...current, error: check.error }))
+        return
+      }
+      const result = await openSignInLink(check.href)
+      if (!result.ok) {
+        setPaste((current) => ({ ...current, error: result.error }))
+      }
+    },
+    onStay: () => {
+      setPaste({ open: false, value: '', error: null })
+      mergeStudioNotice({ dismissedPhase: notice.phase })
+    },
+  }
+  return h(ConnectionNoticeView, { ...notice, paste, handlers })
+}
+
 let STUDIO_PROVIDERS = []
 let preferredProvider
 const STUDIO_SESSION_TOKENS = new Map()
@@ -1038,9 +1793,7 @@ function loadProviderCatalog(force = false, timeoutMs = SETUP_PROBE_TIMEOUT_MS) 
   if (!force && STUDIO_PROVIDERS.length > 0) return Promise.resolve(STUDIO_PROVIDERS)
   if (!force && providerCatalogPromise) return providerCatalogPromise
   providerCatalogPromise = withTimeout(
-    fetch('/rhobuilder/api/studio/providers', {
-      credentials: 'same-origin',
-    }),
+    studioFetch('/rhobuilder/api/studio/providers'),
     timeoutMs,
     'Provider declarations',
   )
@@ -1311,9 +2064,8 @@ function defaultSelection(state) {
 }
 
 function walletPost(path, body) {
-  return fetch(`/rhobuilder/api${path}`, {
+  return studioFetch(`/rhobuilder/api${path}`, {
     method: 'POST',
-    credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   }).then(async (response) => {
@@ -1327,7 +2079,7 @@ function walletPost(path, body) {
 
 function loadWallet(network, balance = true) {
   const query = `network=${encodeURIComponent(network)}${balance ? '&balance=1' : ''}`
-  return fetch(`/rhobuilder/api/wallet?${query}`, { credentials: 'same-origin' }).then(
+  return studioFetch(`/rhobuilder/api/wallet?${query}`).then(
     async (response) => {
       const value = await response.json().catch(() => ({}))
       if (!response.ok || value?.ok === false) {
@@ -2103,9 +2855,8 @@ function ExampleCard({ example }) {
   const [plan, setPlan] = React.useState({ status: 'idle' })
   const planScaffold = () => {
     setPlan({ status: 'loading' })
-    fetch(
+    studioFetch(
       `/rhobuilder/api/scaffold-plan?design=${encodeURIComponent(example.file)}&template=headless`,
-      { credentials: 'same-origin' },
     )
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -2514,9 +3265,9 @@ function sidebarRefresh() {
   publishSidebar()
   sidebarRefreshPromise = Promise.all(
     Object.entries(SIDEBAR_PATHS).map(([key, path]) =>
-      fetch(path, { credentials: 'same-origin' })
+      studioFetch(path)
         .then((response) => {
-          if (!response.ok) throw new Error(`HTTP ${response.status}; open the harness with its token link`)
+          if (!response.ok) throw new Error(`The studio returned HTTP ${response.status}. Reload and try again.`)
           return response.json()
         })
         .then((value) => ({ key, value }))
@@ -3306,9 +4057,8 @@ function studioToken() {
 }
 
 async function postStudio(path, body) {
-  const response = await fetch(path, {
+  const response = await studioFetch(path, {
     method: 'POST',
-    credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -4129,9 +4879,12 @@ function About({ ctx }) {
     providers: [],
     credentialStore: '',
   })
+  const notice = useStudioNotice()
+  const session = sessionCardCopy(catalog.value)
   const setupVersion = useProviderSetupVersion()
   const [configuredRefs, setConfiguredRefs] = React.useState([])
   const [describeError, setDescribeError] = React.useState('')
+  const [signOutError, setSignOutError] = React.useState('')
   const providers = Array.isArray(catalog.value?.providers) ? catalog.value.providers : []
   React.useEffect(() => {
     const refs = providerRefs(providers)
@@ -4198,6 +4951,60 @@ function About({ ctx }) {
         onClick: () => openProviderSetup(),
       },
       'Connect or replace key',
+    ),
+    h('h3', { style: { margin: '16px 0 4px', fontSize: 14 } }, 'Studio session'),
+    h('p', { style: { margin: 0, fontSize: 13 } }, session.title),
+    h('p', { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } }, session.body),
+    notice.phase !== 'idle' &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        `Connection: ${noticeCopy(notice.phase, notice.config || {}, notice.detail)?.title ?? 'reconnecting'}`,
+      ),
+    h(
+      'form',
+      {
+        method: 'post',
+        action: '/rhobuilder/api/session/sign-out',
+        style: { margin: '10px 0 0' },
+        onSubmit: async (event) => {
+          event.preventDefault()
+          if (
+            typeof globalThis.confirm === 'function' &&
+            !globalThis.confirm('Sign out of this browser? Your chats and designs stay saved.')
+          ) {
+            return
+          }
+          setSignOutError('')
+          const result = await requestSignOut()
+          if (!result.ok) {
+            setSignOutError(result.error)
+            return
+          }
+          noteUserSignOut(result.config || catalog.value)
+          try {
+            connectionOf(ctx)?.reconnect?.()
+          } catch {
+            // The modal is the authoritative signed-out state.
+          }
+        },
+      },
+      h(
+        'button',
+        { type: 'submit', style: BUTTON },
+        'Sign out of this browser',
+      ),
+    ),
+    signOutError &&
+      h(
+        'p',
+        { role: 'alert', style: { margin: '6px 0 0', fontSize: 12, color: ERROR } },
+        signOutError,
+      ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+      'Signing out clears this browser only. Chats and designs stay saved. Restarting the studio changes its sign-in link but does not sign out browsers that already hold a cookie.',
     ),
     h(
       'p',
@@ -4342,6 +5149,7 @@ window.__ModuleLoader__.load({
       inject: [
         'slots',
         'sessions',
+        'connection',
         'uiWorkspace',
         'modelDirectories',
         'conversation',
@@ -4370,6 +5178,21 @@ window.__ModuleLoader__.load({
         providerSaveNotice,
         modelApplyBlocker,
         sessionCreateBlocker,
+        classifyHealth,
+        connectionBlockReason,
+        sessionCardCopy,
+        noticeCopy,
+        noticeSurface,
+        validateLaunchLink,
+        openSignInLink,
+        requestSignOut,
+        noteUserSignOut,
+        studioNoticeSnapshot,
+        setStudioNoticePhase,
+        mergeStudioNotice,
+        probeStudio,
+        ConnectionNotice,
+        ConnectionNoticeView,
         withTimeout,
         callWithin,
         SetupDialog,
@@ -4439,7 +5262,9 @@ window.__ModuleLoader__.load({
             const timer = setTimeout(() => setStalled(true), SETUP_PROBE_TIMEOUT_MS)
             return () => clearTimeout(timer)
           }, [state?.status, setupVersion, sessionId])
-          const reason = directory ? gateReason(state, { stalled }) : undefined
+          const notice = useStudioNotice()
+          const connectionReason = connectionBlockReason(notice.phase)
+          const reason = connectionReason || (directory ? gateReason(state, { stalled }) : undefined)
           React.useEffect(() => {
             if (sessionId === undefined) return
             ctx.conversation.blocks.set(
@@ -4823,6 +5648,11 @@ window.__ModuleLoader__.load({
           }
         }
         register('shell.overlay', { name: 'shell.overlay', id: 'rhobuilder-provider-setup', order: -1000 }, SetupGate)
+        register(
+          'shell.overlay',
+          { name: 'shell.overlay', id: 'rhobuilder-connection', order: -900 },
+          (props) => h(ConnectionNotice, { ...props, ctx }),
+        )
         try {
           ctx.slots.inject('shell.quota-notice', () =>
             ctx.slots.register(

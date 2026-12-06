@@ -69,10 +69,12 @@ and deletes the handoff. On later logins the same ciphertext is re-uploaded; a
 matching wallet is unlocked with the password instead of replaced.
 
 The tenant env file now also carries public values:
-`RHOBUILDER_TENANT_ADDRESS`, `RHOBUILDER_TENANT_NETWORK` and
-`RHOBUILDER_EXPLORE_URL`. The wallet balance uses that explore URL when the
+`RHOBUILDER_TENANT_ADDRESS`, `RHOBUILDER_TENANT_NETWORK`,
+`RHOBUILDER_EXPLORE_URL`, `RHOBUILDER_ACCOUNT_URL` and
+`RHOBUILDER_IDLE_MINUTES`. The wallet balance uses that explore URL when the
 tenant network matches, so it reads the same node as the login gate instead of
-the exhausted testnet default.
+the exhausted testnet default. The studio uses the account URL and idle window
+in its signed-out/asleep copy; neither value is a secret.
 
 The apex and tenant hosts are proxied by the gateway. The tenant DSH process
 only listens on `127.0.0.1:<tenant-port>`; it passes its own host as
@@ -80,7 +82,9 @@ only listens on `127.0.0.1:<tenant-port>`; it passes its own host as
 
 Idle tenants are stopped after `IDLE_MINUTES`; their state survives. At most
 `MAX_ACTIVE` tenants run at once. The oldest idle tenant is stopped to make room.
-Open WebSockets count as activity.
+Open WebSockets count as activity. An open studio tab that sleeps loses its
+socket, so the tenant can be stopped; the studio then shows "went to sleep" with
+a link back to the account page instead of a raw transport error.
 
 ## User-signed rholo persistence
 

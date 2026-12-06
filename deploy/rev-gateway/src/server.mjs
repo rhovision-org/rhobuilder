@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import httpProxy from "http-proxy";
 import * as W from "./wallet-core.mjs";
+import { tenantLifecycleEnv } from "./session-env.mjs";
 
 const execFileP = promisify(execFile);
 const GATEWAY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -526,6 +527,7 @@ async function writeTenantEnv(record, network) {
     `RHOBUILDER_TENANT_ADDRESS=${record.address}`,
     `RHOBUILDER_TENANT_NETWORK=${network.id}`,
     `RHOBUILDER_EXPLORE_URL=${exploreUrl}`,
+    ...tenantLifecycleEnv({ publicHost: PUBLIC_HOST, idleMinutes: IDLE_MINUTES }),
   ];
   await fsp.writeFile(tenantEnvPath(record.id), `${lines.join("\n")}\n`, { mode: 0o600 });
 }

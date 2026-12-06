@@ -15,7 +15,7 @@ This is the canonical status table. Other pages summarize and link here.
 | Area | Status |
 |---|---|
 | Repo + DSH plugin/skills/launcher | implemented; DSH 0.2.2-rc.5 overlays validate; single studio launch, pinned workspace, preloaded providers, stable `~/.dsh` home with legacy detection; no live model session in CI |
-| Rhobuilder studio UI | branded shell; provider onboarding and always-available key replacement, quota guidance, actionable readiness, session console, skill packs, planner hierarchy and rebranch; composer with validated `design.json` save; project status, evidence and testnet preflight; behind the DSH token fence |
+| Rhobuilder studio UI | branded shell; provider onboarding and always-available key replacement, quota guidance, actionable readiness, session console, skill packs, planner hierarchy and rebranch; composer with validated `design.json` save; project status, evidence and testnet preflight; connection recovery and explicit browser sign-out; behind the DSH token fence |
 | Non-technical fitness | adversarial review committed; composer, devnet lifecycle, prose errors, project status and evidence renderer address the deferred items |
 | Registry + network identity probe | implemented; pinned-commit drift clean; devnet roots verified |
 | Design gate + scaffolder | design gate and full/headless scaffold implemented; `bookable-service` is hand-authored; other designs get generic contracts and an install manifest; canonical gates are vendored and hash-checked |

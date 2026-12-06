@@ -115,6 +115,9 @@ function harness({
   readiness = null,
   docsRoot = '',
   hosted = false,
+  publicUrl = '',
+  accountUrl = '',
+  idleMinutes = 0,
   wallet = { path: '', configured: false },
 } = {}) {
   const routes = []
@@ -148,6 +151,9 @@ function harness({
     storedKeyRefs,
     legacyKeyHome,
     hosted,
+    publicUrl,
+    accountUrl,
+    idleMinutes,
     wallet,
     modes,
     ...(readiness ? { readiness } : {}),
@@ -632,6 +638,168 @@ test('the API prefix requires admission and returns summary data', async () => {
   assert.equal(value.schema, 'rhobuilder.ui-summary/v1')
   assert.equal(value.safety.signing, 'cli-only')
   assert.ok(value.registry.primitives >= 1)
+})
+
+test('the health route reports public lifecycle facts and a JSON signed-out state', async () => {
+  let admitted = false
+  const { routes } = harness({
+    admit: () => (admitted ? { peer: {} } : { rejection: 401 }),
+    hosted: true,
+    publicUrl: 'https://demo.example/',
+    accountUrl: 'https://build.example/',
+    idleMinutes: 30,
+  })
+  const api = routes.find((route) => route.path === '/rhobuilder/api')
+
+  const denied = await call(api, '/rhobuilder/api/health')
+  assert.equal(denied.status, 401)
+  const signedOut = JSON.parse(denied.body)
+  assert.equal(signedOut.ok, false)
+  assert.equal(signedOut.signedIn, false)
+  assert.equal(signedOut.code, 'signed-out')
+  assert.equal(signedOut.hosted, true)
+  assert.equal(signedOut.accountUrl, 'https://build.example/')
+  assert.equal(signedOut.idleMinutes, 30)
+
+  admitted = true
+  const allowed = await call(api, '/rhobuilder/api/health')
+  assert.equal(allowed.status, 200)
+  const value = JSON.parse(allowed.body)
+  assert.equal(value.schema, 'rhobuilder.studio-health/v1')
+  assert.equal(value.ok, true)
+  assert.equal(value.signedIn, true)
+  assert.equal(value.publicUrl, 'https://demo.example/')
+  assert.doesNotMatch(allowed.body, /dshHome|credentialStore|token|cookie/i)
+})
+
+test('the health route keeps the origin fence', async () => {
+  const { routes } = harness({ admit: () => ({ rejection: 403 }) })
+  const api = routes.find((route) => route.path === '/rhobuilder/api')
+  const res = await call(api, '/rhobuilder/api/health')
+  assert.equal(res.status, 403)
+  const value = JSON.parse(res.body)
+  assert.equal(value.code, 'untrusted-origin')
+  assert.equal(value.accountUrl, undefined)
+})
+
+test('sign-out clears only the requesting dsh-auth cookies and redirects', async () => {
+  const { routes } = harness({
+    admit: () => ({ rejection: 401 }),
+    hosted: true,
+    publicUrl: 'https://demo.example/',
+  })
+  const api = routes.find((route) => route.path === '/rhobuilder/api')
+  const res = await call(api, '/rhobuilder/api/session/sign-out', {
+    method: 'POST',
+    headers: { cookie: 'dsh-auth-abc=1; other=2' },
+  })
+  assert.equal(res.status, 303)
+  assert.equal(res.headers.location, '/rhobuilder/signed-out')
+  assert.equal(res.headers['cache-control'], 'no-store')
+  assert.equal(res.headers.vary, 'accept')
+  const cookies = res.headers['set-cookie']
+  assert.equal(cookies.length, 1)
+  assert.match(cookies[0], /^dsh-auth-abc=;/)
+  assert.match(cookies[0], /Max-Age=0/)
+  assert.match(cookies[0], /HttpOnly/)
+  assert.match(cookies[0], /SameSite=Strict/)
+  assert.match(cookies[0], /Secure/)
+  assert.doesNotMatch(cookies[0], /other/)
+
+  const get = await call(api, '/rhobuilder/api/session/sign-out')
+  assert.equal(get.status, 405)
+})
+
+test('sign-out answers JSON for an explicit JSON client and clears the cookie', async () => {
+  const { routes } = harness({
+    admit: () => ({ rejection: 401 }),
+    hosted: true,
+    publicUrl: 'https://demo.example/',
+    accountUrl: 'https://build.example/',
+    idleMinutes: 30,
+  })
+  const api = routes.find((route) => route.path === '/rhobuilder/api')
+  const res = await call(api, '/rhobuilder/api/session/sign-out', {
+    method: 'POST',
+    headers: { accept: 'application/json', cookie: 'dsh-auth-abc=1; other=2' },
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.location, undefined)
+  assert.equal(res.headers.vary, 'accept')
+  assert.equal(res.headers['cache-control'], 'no-store')
+  const cookies = res.headers['set-cookie']
+  assert.equal(cookies.length, 1)
+  assert.match(cookies[0], /^dsh-auth-abc=;/)
+  assert.match(cookies[0], /Max-Age=0/)
+  const value = JSON.parse(res.body)
+  assert.equal(value.schema, 'rhobuilder.session/v1')
+  assert.equal(value.ok, true)
+  assert.equal(value.signedOut, true)
+  assert.equal(value.accountUrl, 'https://build.example/')
+  assert.equal(value.idleMinutes, 30)
+  assert.doesNotMatch(res.body, /dsh-auth|token|cookie/i)
+
+  const q0 = await call(api, '/rhobuilder/api/session/sign-out', {
+    method: 'POST',
+    headers: { accept: 'application/json;q=0' },
+  })
+  assert.equal(q0.status, 303)
+
+  const wildcard = await call(api, '/rhobuilder/api/session/sign-out', {
+    method: 'POST',
+    headers: { accept: '*/*' },
+  })
+  assert.equal(wildcard.status, 303)
+})
+
+test('sign-out keeps a 403 origin fence and clears no cookie', async () => {
+  const { routes } = harness({ admit: () => ({ rejection: 403 }) })
+  const api = routes.find((route) => route.path === '/rhobuilder/api')
+  const res = await call(api, '/rhobuilder/api/session/sign-out', {
+    method: 'POST',
+    headers: { accept: 'application/json', cookie: 'dsh-auth-abc=1' },
+  })
+  assert.equal(res.status, 403)
+  assert.equal(res.headers['set-cookie'], undefined)
+  assert.equal(JSON.parse(res.body).code, 'untrusted-origin')
+})
+
+test('the signed-out page renders without admission and links the hosted account', async () => {
+  const { routes } = harness({
+    admit: () => ({ rejection: 401 }),
+    hosted: true,
+    accountUrl: 'https://build.example/',
+  })
+  const route = routes.find((entry) => entry.path === '/rhobuilder/signed-out')
+  assert.ok(route)
+  const res = await call(route, '/rhobuilder/signed-out')
+  assert.equal(res.status, 200)
+  assert.match(res.body, /Signed out/)
+  assert.match(res.body, /https:\/\/build\.example\//)
+  assert.match(res.body, /Sign in again/)
+  assert.doesNotMatch(res.body, /dsh-auth|token=|\.dsh|credential/i)
+
+  const local = harness({ hosted: false })
+  const localRoute = local.routes.find((entry) => entry.path === '/rhobuilder/signed-out')
+  const localPage = await call(localRoute, '/rhobuilder/signed-out')
+  assert.match(localPage.body, /run the rhobuilder launcher again/)
+  assert.match(localPage.body, /Sign in again/)
+  assert.doesNotMatch(localPage.body, /build\.example/)
+
+  const hostedNoAccount = harness({ hosted: true })
+  const hostedRoute = hostedNoAccount.routes.find((entry) => entry.path === '/rhobuilder/signed-out')
+  const hostedPage = await call(hostedRoute, '/rhobuilder/signed-out')
+  assert.match(hostedPage.body, /Ask your studio administrator/)
+  assert.doesNotMatch(hostedPage.body, /~\/\.rhobuilder\/url/)
+  assert.doesNotMatch(hostedPage.body, /build\.example/)
+
+  const unsafe = harness({ hosted: true, accountUrl: 'javascript:alert(1)' })
+  const unsafeRoute = unsafe.routes.find((entry) => entry.path === '/rhobuilder/signed-out')
+  const unsafePage = await call(unsafeRoute, '/rhobuilder/signed-out')
+  assert.doesNotMatch(unsafePage.body, /javascript:/)
+
+  const post = await call(route, '/rhobuilder/signed-out', { method: 'POST' })
+  assert.equal(post.status, 405)
 })
 
 test('unknown API paths are 404 after admission', async () => {

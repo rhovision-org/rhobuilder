@@ -26,7 +26,7 @@ The main risks are:
 | Surface | May do | Must not do |
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
-| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate | Hold a plaintext key, sign directly, transfer REV, apply a scaffold, bypass the deploy plan/confirmation |
+| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate, clear this browser's DSH cookie on an explicit sign-out | Hold a plaintext key, sign directly, transfer REV, apply a scaffold, bypass the deploy plan/confirmation, rotate the launch token or sign out another browser |
 | DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
@@ -54,6 +54,28 @@ The main risks are:
 - Live key loads are contained under the working directory. Devnet-named keys are refused
   on live networks; the published devnet deployer secret is refused everywhere.
 - Never paste a key into chat or a design file.
+
+## Browser session and sign-out
+
+DSH's browser admission cookie (`dsh-auth-*`) is HttpOnly, host-bound and signed. Rhobuilder
+adds an explicit **Sign out of this browser** action: the host clears only the `dsh-auth-*`
+names presented by that request and answers either a signed-out dialog (an explicit JSON
+request) or the static signed-out page (the no-JS form fallback). It never reads or returns
+the cookie value, never rotates the launch token, and never stops the studio. Other browsers
+and a browser holding another valid cookie are unaffected; a DSH cookie can last up to 30
+days. Restarting the studio rotates the launch-token URL but does not expire cookies already
+held. The cached conversation remains rendered until the tab is reloaded, closed, or **Stay
+signed out** is chosen.
+
+**Sign in again** on a local studio accepts the launcher's token link. The input is masked
+and the link is a bearer credential: it must be an http(s) URL for the same origin with one
+non-empty `token` parameter. It is preflighted so a stale token fails in place, is never
+stored, logged or echoed, and is sent only to this studio (the fetch uses
+`credentials: same-origin`, `referrerPolicy: no-referrer`). A hosted studio links to its
+account page instead. The sign-out route is same-origin and the DSH cookie is
+`SameSite=Strict`; the host still enforces its Host/Origin fence and rejects a foreign
+origin. The health route returns only public lifecycle facts (hosted flag, public/account
+URLs, idle window); no key, token, home path or wallet value is included.
 
 ## Network gates
 

@@ -68,9 +68,13 @@ user's instance uses it.
 
 - **Restart** the unit to rotate the launch token. Sessions survive in
   `~/.dsh/sessions`, and the stored key survives in the credential store.
-- **Stop** the unit when the user is away; DSH has no logout operation. Clearing the
-  browser cookie ends the browser session, but the token URL stays valid until the
-  process restarts.
+- **Sign out** from **Settings → Rhobuilder settings → Studio session → Sign out of this
+  browser**. That clears this browser's DSH cookie only, then shows a **Signed out** dialog;
+  hosted users return through the account page, local users paste the launcher link. It does
+  not stop the unit. A browser that already holds a valid cookie stays signed in until the
+  cookie expires (DSH default 30 days) or that browser signs out, even across a restart.
+- **Stop** the unit when the user is away. The token URL stays valid until the process
+  restarts. If the user used the REV portal, sign out there separately.
 - **Upgrade** the shared checkout, then `systemctl restart 'rhobuilder-studio@*'`.
 - **Back up** a user's home only if you intend to back up their credential store. A backup
   of `~/.dsh` includes the 0600 key file. Prefer per-user encrypted backups, or omit

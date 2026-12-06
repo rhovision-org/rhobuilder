@@ -1254,6 +1254,44 @@ def _family_rows(
     }
 
 
+def _public_http_url(value: str | None) -> str | None:
+    """Return an http(s) URL without embedded credentials, else None."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return None
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        return None
+    if parts.username or parts.password:
+        return None
+    return raw
+
+
+def _hosted_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
+    """Public hosted facts for the studio connection/sign-out surfaces."""
+    if not getattr(args, "hosted", False):
+        return {}
+    out: dict[str, Any] = {}
+    public_url = _public_http_url(getattr(args, "public_url", None))
+    if public_url:
+        out["publicUrl"] = public_url
+    account_url = _public_http_url(os.environ.get("RHOBUILDER_ACCOUNT_URL"))
+    if account_url:
+        out["accountUrl"] = account_url
+    raw_idle = os.environ.get("RHOBUILDER_IDLE_MINUTES", "").strip()
+    if raw_idle:
+        try:
+            idle = int(raw_idle)
+        except ValueError:
+            idle = 0
+        if idle > 0:
+            out["idleMinutes"] = idle
+    return out
+
+
 def _ui_row(
     args: argparse.Namespace, rhobuilder: Command, config: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1287,6 +1325,7 @@ def _ui_row(
             "families": _family_rows(args, config),
             "modes": _mode_rows(config),
             "hosted": bool(getattr(args, "hosted", False)),
+            **_hosted_lifecycle(args),
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
             "dshHome": display_path(home),
             "dshHomePath": str(home),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as W from "./src/wallet-core.mjs";
+import { tenantLifecycleEnv } from "./src/session-env.mjs";
 
 test("public key, REV address and registry slot agree", () => {
   const key = W.generateKey();
@@ -65,6 +66,25 @@ test("v3 keystore rejects a non-scrypt or non-CTR cipher", async () => {
   const parsed = JSON.parse(await W.encryptKeystore(key, "correct horse"));
   parsed.crypto.cipher = "aes-256-gcm";
   await assert.rejects(() => W.decryptKeystore(parsed, "correct horse"), /unsupported/);
+});
+
+test("tenant lifecycle env exposes the public account URL and idle window", () => {
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "build.rholo.org", idleMinutes: 30 }), [
+    "RHOBUILDER_ACCOUNT_URL=https://build.rholo.org/",
+    "RHOBUILDER_IDLE_MINUTES=30",
+  ]);
+});
+
+test("tenant lifecycle env rejects invalid hosts and idle values", () => {
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "bad host", idleMinutes: 30 }), []);
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "evil..example", idleMinutes: 30 }), []);
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "", idleMinutes: 30 }), []);
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "build.rholo.org", idleMinutes: 0 }), [
+    "RHOBUILDER_ACCOUNT_URL=https://build.rholo.org/",
+  ]);
+  assert.deepEqual(tenantLifecycleEnv({ publicHost: "build.rholo.org", idleMinutes: 1.5 }), [
+    "RHOBUILDER_ACCOUNT_URL=https://build.rholo.org/",
+  ]);
 });
 
 test("canonical JSON is stable and vault terms carry no escaped payload", () => {

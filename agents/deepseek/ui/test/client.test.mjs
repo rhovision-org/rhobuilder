@@ -167,7 +167,11 @@ test('registers the rhobuilder surface', () => {
   ])
   assert.equal(slots.get('main').meta.key, 'rhobuilder')
   assert.equal(slots.get('sidebar.panellist').meta.label, 'Rhobuilder')
-  assert.equal(slots.get('shell.overlay').meta.id, 'rhobuilder-provider-setup')
+  const overlays = slots.entries.filter((entry) => entry.meta.name === 'shell.overlay')
+  assert.deepEqual(
+    overlays.map((entry) => entry.meta.id),
+    ['rhobuilder-provider-setup', 'rhobuilder-connection'],
+  )
   assert.equal(slots.get('conversation.input.dock').meta.id, 'rhobuilder-composer-gate')
   assert.equal(slots.get('settings.section').meta.label, 'Rhobuilder settings')
   // A negative priority shadows DSH's own title (priority 0) instead of clashing with it.
@@ -553,6 +557,262 @@ test('the composer gate blocks until a model is routable', () => {
     ),
     { provider: 'openai', model: 'gpt-5.5' },
   )
+})
+
+test('health outcomes classify into the connection states', () => {
+  const { classifyHealth } = load().internals
+  assert.equal(classifyHealth(200).phase, 'connected')
+  assert.equal(classifyHealth(401).phase, 'signed-out')
+  assert.equal(classifyHealth(403).phase, 'signed-out')
+  assert.equal(classifyHealth(403, true, 'untrusted-origin').phase, 'refused')
+  assert.equal(classifyHealth(503).phase, 'asleep')
+  assert.equal(classifyHealth(500).phase, 'unreachable')
+  assert.equal(classifyHealth(404).phase, 'legacy')
+  assert.equal(classifyHealth(405).phase, 'legacy')
+  assert.equal(classifyHealth(200, false).phase, 'offline')
+})
+
+test('the connection reason blocks the composer only for unresolved states', () => {
+  const { connectionBlockReason } = load().internals
+  for (const phase of ['checking', 'signed-out', 'asleep', 'offline', 'unreachable', 'refused']) {
+    assert.match(connectionBlockReason(phase), /reload|sign in|offline|unreachable|Reconnecting|refused/i)
+  }
+  assert.equal(connectionBlockReason('idle'), undefined)
+})
+
+test('the notice surface uses a modal only for signed-out and asleep', () => {
+  const { noticeSurface } = load().internals
+  assert.equal(noticeSurface('idle'), 'hidden')
+  assert.equal(noticeSurface('signed-out'), 'modal')
+  assert.equal(noticeSurface('signed-out', 'signed-out'), 'banner')
+  assert.equal(noticeSurface('asleep'), 'modal')
+  assert.equal(noticeSurface('asleep', 'asleep'), 'banner')
+  for (const phase of ['checking', 'offline', 'unreachable', 'refused']) {
+    assert.equal(noticeSurface(phase), 'banner')
+  }
+})
+
+test('session-card copy is honest about local, hosted and idle studios', () => {
+  const { sessionCardCopy } = load().internals
+  const local = sessionCardCopy({ hosted: false })
+  assert.match(local.title, /runs on this machine/)
+  assert.equal(local.accountUrl, undefined)
+
+  const hosted = sessionCardCopy({ hosted: true })
+  assert.match(hosted.title, /hosted studio/)
+  assert.match(hosted.body, /saved/)
+
+  const idle = sessionCardCopy({
+    hosted: true,
+    idleMinutes: 30,
+    accountUrl: 'https://build.example/',
+  })
+  assert.match(idle.title, /about 30 minutes/)
+  assert.equal(idle.accountUrl, 'https://build.example/')
+
+  const unsafe = sessionCardCopy({ hosted: true, accountUrl: 'javascript:alert(1)' })
+  assert.equal(unsafe.accountUrl, undefined)
+})
+
+test('the signed-out modal always offers Sign in again, even locally', () => {
+  const slots = load()
+  const internals = slots.internals
+  internals.setStudioNoticePhase('signed-out')
+  const overlay = slots.entries.filter((entry) => entry.meta.name === 'shell.overlay').at(-1)
+  assert.equal(overlay.meta.id, 'rhobuilder-connection')
+  const tree = expand(overlay.component({}))
+  const copy = text(tree)
+  assert.match(copy, /Signed out/)
+  assert.match(copy, /saved/)
+  assert.doesNotMatch(copy, /gateway\/internal|NetworkError/)
+  assert.ok(countNodes(tree, (node) => node.props?.role === 'dialog') >= 1)
+  assert.ok(buttons(tree).some((button) => text(button) === 'Sign in again'))
+  assert.ok(buttons(tree).some((button) => text(button) === 'Stay signed out'))
+  assert.ok(!buttons(tree).some((button) => text(button) === 'Reload'))
+  assert.ok(!buttons(tree).some((button) => text(button) === 'Dismiss'))
+})
+
+test('the local Sign in again step asks for the launcher link', () => {
+  const { ConnectionNoticeView } = load().internals
+  const tree = expand(
+    ConnectionNoticeView({
+      phase: 'signed-out',
+      detail: 'user',
+      config: {},
+      dismissedPhase: null,
+      paste: { open: true, value: '', error: 'That link has no sign-in token.' },
+      handlers: {},
+    }),
+  )
+  const copy = text(tree)
+  assert.match(copy, /Paste the sign-in link/)
+  assert.match(copy, /not stored/)
+  assert.match(copy, /That link has no sign-in token/)
+  const inputs = []
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'input') inputs.push(node)
+    walk(node.children)
+  }
+  walk(tree)
+  assert.equal(inputs.length, 1)
+  assert.equal(inputs[0].props.type, 'password')
+  assert.ok(buttons(tree).some((button) => text(button) === 'Open link'))
+})
+
+test('a signed-out banner keeps Sign in again and has no modal scrim', () => {
+  const { ConnectionNoticeView } = load().internals
+  const tree = expand(
+    ConnectionNoticeView({
+      phase: 'signed-out',
+      detail: 'user',
+      config: {},
+      dismissedPhase: 'signed-out',
+      paste: { open: false, value: '', error: null },
+      handlers: {},
+    }),
+  )
+  assert.ok(countNodes(tree, (node) => node.props?.role === 'status') >= 1)
+  assert.equal(countNodes(tree, (node) => node.props?.role === 'dialog'), 0)
+  assert.ok(buttons(tree).some((button) => text(button) === 'Sign in again'))
+})
+
+test('transient states render banners, not modals', () => {
+  const { ConnectionNoticeView } = load().internals
+  for (const phase of ['checking', 'offline', 'unreachable', 'refused']) {
+    const tree = expand(
+      ConnectionNoticeView({
+        phase,
+        config: {},
+        dismissedPhase: null,
+        paste: { open: false, value: '', error: null },
+        handlers: {},
+      }),
+    )
+    assert.ok(countNodes(tree, (node) => node.props?.role === 'status') >= 1, phase)
+    assert.equal(countNodes(tree, (node) => node.props?.role === 'dialog'), 0, phase)
+  }
+})
+
+test('the asleep modal uses the hosted idle window and account link', () => {
+  const { ConnectionNoticeView } = load().internals
+  const tree = expand(
+    ConnectionNoticeView({
+      phase: 'asleep',
+      config: { hosted: true, idleMinutes: 30, accountUrl: 'https://build.example/' },
+      dismissedPhase: null,
+      paste: { open: false, value: '', error: null },
+      handlers: {},
+    }),
+  )
+  const copy = text(tree)
+  assert.match(copy, /about 30 minutes/)
+  assert.match(copy, /Sign in again/)
+  assert.doesNotMatch(copy, /gateway\/internal|NetworkError/)
+  assert.ok(anchors(tree).some((anchor) => anchor.props.href === 'https://build.example/'))
+})
+
+test('launch links must be same-origin and carry one token', () => {
+  const { validateLaunchLink } = load().internals
+  const origin = 'http://127.0.0.1:3080'
+  assert.equal(validateLaunchLink('  http://127.0.0.1:3080/?token=abc  ', origin).ok, true)
+  assert.equal(validateLaunchLink('http://127.0.0.1:80/?token=abc', 'http://127.0.0.1').ok, true)
+  assert.match(validateLaunchLink('http://localhost:3080/?token=abc', origin).error, /this studio/)
+  assert.match(validateLaunchLink('http://localhost:3099/?token=abc', origin).error, /this studio/)
+  assert.match(validateLaunchLink('https://evil.example/?token=abc', origin).error, /different|this studio/)
+  assert.match(validateLaunchLink('http://127.0.0.1:3080/', origin).error, /token/)
+  assert.match(validateLaunchLink('http://127.0.0.1:3080/?token=', origin).error, /token/)
+  assert.match(
+    validateLaunchLink('http://127.0.0.1:3080/?token=a&token=b', origin).error,
+    /token/,
+  )
+  assert.match(
+    validateLaunchLink('http://user:pass@127.0.0.1:3080/?token=abc', origin).error,
+    /credentials/,
+  )
+  assert.match(validateLaunchLink('javascript:alert(1)', origin).error, /http/)
+  assert.match(validateLaunchLink('not a link', origin).error, /full/)
+  assert.match(validateLaunchLink('', origin).error, /Paste/)
+})
+
+test('requestSignOut negotiates JSON and never throws', async () => {
+  const { requestSignOut } = load().internals
+  const calls = []
+  const success = await requestSignOut(async (url, options) => {
+    calls.push({ url, options })
+    return {
+      status: 200,
+      ok: true,
+      redirected: false,
+      json: async () => ({ schema: 'rhobuilder.session/v1', ok: true, signedOut: true }),
+    }
+  })
+  assert.equal(success.ok, true)
+  assert.equal(calls[0].url, '/rhobuilder/api/session/sign-out')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.credentials, 'same-origin')
+  assert.equal(calls[0].options.headers.accept, 'application/json')
+
+  const redirect = await requestSignOut(async () => ({
+    status: 200,
+    ok: true,
+    redirected: true,
+    json: async () => {
+      throw new Error('html')
+    },
+  }))
+  assert.equal(redirect.ok, true)
+
+  const refused = await requestSignOut(async () => ({
+    status: 403,
+    ok: false,
+    redirected: false,
+  }))
+  assert.equal(refused.ok, false)
+  assert.match(refused.error, /refused/)
+
+  const failed = await requestSignOut(async () => {
+    throw new Error('offline')
+  })
+  assert.equal(failed.ok, false)
+  assert.match(failed.error, /Check the connection/)
+})
+
+test('a user sign-out is distinct from an expired session', () => {
+  const internals = load().internals
+  internals.noteUserSignOut({ hosted: false })
+  assert.equal(internals.studioNoticeSnapshot().phase, 'signed-out')
+  assert.equal(internals.studioNoticeSnapshot().detail, 'user')
+  assert.equal(internals.studioNoticeSnapshot().dismissedPhase, null)
+  assert.match(
+    internals.noticeCopy('signed-out', {}, 'user').body,
+    /You signed out of this browser/,
+  )
+  assert.match(
+    internals.noticeCopy('signed-out', {}, 'expired').body,
+    /session ended/,
+  )
+})
+
+test('the settings session card offers a browser sign-out form', () => {
+  const slots = load()
+  const about = load().internals.About
+  const tree = expand(about({}))
+  const forms = []
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'form') forms.push(node)
+    walk(node.children)
+  }
+  walk(tree)
+  assert.ok(forms.length >= 1)
+  const form = forms.find((item) => item.props.action === '/rhobuilder/api/session/sign-out')
+  assert.ok(form)
+  assert.equal(form.props.method, 'post')
+  assert.ok(buttons(form).some((button) => text(button) === 'Sign out of this browser'))
+  assert.ok(slots.internals.sessionCardCopy({ hosted: false }).title)
 })
 
 test('the studio panel exposes session, family, skills and provider controls', () => {
@@ -1144,15 +1404,16 @@ test('the shared sidebar store coalesces one refresh into three fetches', async 
   assert.equal(snapshot.summary.value.networks.devnet.status, 'local')
 })
 
-test('the shared sidebar store reports a token-fenced failure without Ready', async () => {
+test('the shared sidebar store reports a signed-out failure without Ready', async () => {
   const slots = load({
     fetch: async () => ({ ok: false, status: 401, json: async () => null }),
   })
   const internals = slots.internals
   await internals.sidebarRefresh()
   const snapshot = internals.sidebarSnapshot()
-  assert.match(snapshot.readiness.error, /401/)
+  assert.match(snapshot.readiness.error, /Signed out/)
   const status = internals.readinessStatus(snapshot.readiness)
   assert.equal(status.label, 'Unknown')
-  assert.match(status.detail, /token link/)
+  assert.match(status.detail, /Signed out/)
+  assert.equal(internals.studioNoticeSnapshot().phase, 'signed-out')
 })

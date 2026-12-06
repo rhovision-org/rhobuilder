@@ -265,6 +265,70 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("formal", config["skillProfiles"])
         self.assertTrue(any(item["slug"] == "deepseek" for item in config["providers"]))
 
+    def test_ui_row_exposes_hosted_lifecycle_facts(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "RHOBUILDER_ACCOUNT_URL": "https://build.rholo.org/",
+                "RHOBUILDER_IDLE_MINUTES": "30",
+            },
+            clear=False,
+        ):
+            row = launch_dsh._ui_row(
+                args_for(
+                    mode="web",
+                    hosted=True,
+                    public_url="https://abc.build.rholo.org/",
+                ),
+                self.cli,
+                self.config,
+            )
+        config = row["config"]
+        self.assertTrue(config["hosted"])
+        self.assertEqual(config["publicUrl"], "https://abc.build.rholo.org/")
+        self.assertEqual(config["accountUrl"], "https://build.rholo.org/")
+        self.assertEqual(config["idleMinutes"], 30)
+
+    def test_ui_row_omits_hosted_lifecycle_for_a_local_launch(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "RHOBUILDER_ACCOUNT_URL": "https://build.rholo.org/",
+                "RHOBUILDER_IDLE_MINUTES": "30",
+            },
+            clear=False,
+        ):
+            row = launch_dsh._ui_row(
+                args_for(mode="web", public_url="https://abc.build.rholo.org/"),
+                self.cli,
+                self.config,
+            )
+        config = row["config"]
+        self.assertFalse(config["hosted"])
+        self.assertNotIn("publicUrl", config)
+        self.assertNotIn("accountUrl", config)
+        self.assertNotIn("idleMinutes", config)
+
+    def test_ui_row_drops_invalid_hosted_lifecycle_values(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "RHOBUILDER_ACCOUNT_URL": "javascript:alert(1)",
+                "RHOBUILDER_IDLE_MINUTES": "not-a-number",
+            },
+            clear=False,
+        ):
+            row = launch_dsh._ui_row(
+                args_for(mode="web", hosted=True, public_url="not a url"),
+                self.cli,
+                self.config,
+            )
+        config = row["config"]
+        self.assertTrue(config["hosted"])
+        self.assertNotIn("publicUrl", config)
+        self.assertNotIn("accountUrl", config)
+        self.assertNotIn("idleMinutes", config)
+
 
 class ProviderTests(unittest.TestCase):
     def setUp(self) -> None:

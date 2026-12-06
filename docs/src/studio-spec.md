@@ -447,6 +447,21 @@ Studio routes, all under `/rhobuilder/api/studio`:
 | POST | `/devnet` | `{action: "up", confirm: true}` — consent-gated `devnet.py up`; fixed argv, no client flags/paths, preserves volumes |
 | DELETE | `/preset?token=…` | `rhobuilder.studio-preset/v1` — cleanup result |
 
+The session routes are not under `/studio`:
+
+| Method | Path | Envelope |
+|---|---|---|
+| GET | `/rhobuilder/api/health` | `rhobuilder.studio-health/v1` — `{ok, signedIn, hosted, publicUrl, accountUrl, idleMinutes}`; 401 JSON `{code: "signed-out"}`; 403 keeps the origin fence |
+| POST | `/rhobuilder/api/session/sign-out` | clears every `dsh-auth-*` cookie on the request; explicit `Accept: application/json` -> `200 rhobuilder.session/v1` `{ok, signedOut, ...sessionInfo}`; otherwise `303 Location: /rhobuilder/signed-out`; a 401 admission still reaches it, a 403 does not |
+
+`/health` and `/session/sign-out` parse before the generic admission rejection: health needs
+a structured signed-out answer, and sign-out must work when the cookie is already invalid.
+JSON is returned only for an explicit `application/json` accept (`*/*` and form posts keep
+the 303), every response carries `vary: accept`, and the JSON body contains only public
+lifecycle facts.
+The 403 Host/Origin fence still applies. `GET /rhobuilder/signed-out` is a public, static
+landing page with no secret and no admission requirement, so the redirect lands cleanly.
+
 Tokens MUST match `^[a-z0-9][a-z0-9-]{0,63}$`.
 
 Wallet routes, all under `/rhobuilder/api/wallet`, pass the same admission fence:
@@ -534,6 +549,11 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC51 | Imported RWallet/MetaMask v3 keystores and raw private keys are supported; unsupported KDFs/ciphers are refused. | Rust tests. |
 | AC52 | The wallet guide, security model, notices and command reference describe the local encrypted wallet and the one-user-per-process rule. | Docs check. |
 | AC53 | The design interview starts with plain-language questions before any gate or registry verdict; reuse is presented as a composition map, and the studio starter is idea-neutral. | Client test + manual studio check. |
+| AC54 | A tab that wakes from sleep, restores from bfcache or loses its connection probes health, forces at most one reconnect, and blocks the composer until the outcome is known. | Client test + manual hidden-tab check. |
+| AC55 | Reconnecting, offline, unreachable and refused states are slim banners with Try again/Reload; signed-out and asleep states are centered dialogs with a primary **Sign in again** and no dead-end Reload. No raw transport error is presented as a rhobuilder state. | Client test. |
+| AC56 | Sign out clears only the requesting browser's `dsh-auth-*` cookie and shows the signed-out dialog in place; the JSON form of the route returns `rhobuilder.session/v1`, the form/no-JS form keeps the 303 page, other browsers stay signed in, and the launch token is never rotated or stopped. | Host/client tests + manual sign-out check. |
+| AC57 | Hosted idle copy says the tenant stops after about N minutes without a live studio connection, omits N when unknown, and never promises a countdown or a push warning. | Client/launcher tests + docs check. |
+| AC58 | A local **Sign in again** accepts only a same-origin http(s) link with one non-empty `token`, masks the input, preflights it so a stale token fails in place, and never stores, logs or echoes the link. A hosted studio links to its account page instead. | Client test + manual paste check. |
 
 ## Compatibility and evolution
 

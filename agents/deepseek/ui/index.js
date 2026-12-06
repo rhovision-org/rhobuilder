@@ -426,7 +426,7 @@ function studioCatalog(ctx, config) {
     modes: publicModes(config),
     defaults: config?.defaults || {},
     lastMode: readPreferences(config).lastMode,
-    hosted: Boolean(config?.hosted),
+    ...sessionInfo(config),
     wallet: walletPublic(config),
     ...(config?.tenant ? { tenant: config.tenant } : {}),
     dshHome: config?.dshHome || '',
@@ -937,6 +937,217 @@ function sendJson(res, status, value, extraHeaders = {}) {
   res.end(body)
 }
 
+function sendJsonFor(req, res, status, value, extraHeaders = {}) {
+  if (req.method === 'HEAD') {
+    const body = JSON.stringify(value)
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': Buffer.byteLength(body),
+      ...extraHeaders,
+    })
+    res.end()
+    return
+  }
+  sendJson(res, status, value, extraHeaders)
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function publicHttpUrl(value) {
+  if (!value) return undefined
+  try {
+    const url = new URL(String(value))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+    if (url.username || url.password) return undefined
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+function sessionInfo(config) {
+  const info = { hosted: Boolean(config?.hosted) }
+  const publicUrl = publicHttpUrl(config?.publicUrl)
+  if (publicUrl) info.publicUrl = publicUrl
+  const accountUrl = publicHttpUrl(config?.accountUrl)
+  if (accountUrl) info.accountUrl = accountUrl
+  const idleMinutes = Number(config?.idleMinutes)
+  if (Number.isInteger(idleMinutes) && idleMinutes > 0) info.idleMinutes = idleMinutes
+  return info
+}
+
+function requestIsSecure(req, config) {
+  if (req.socket?.encrypted === true) return true
+  const proto = String(req.headers?.['x-forwarded-proto'] ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  if (proto === 'https') return true
+  return publicHttpUrl(config?.publicUrl)?.startsWith('https:') === true
+}
+
+function authCookieNames(req) {
+  const header = String(req.headers?.cookie ?? '')
+  const names = new Set()
+  for (const segment of header.split(';')) {
+    const at = segment.indexOf('=')
+    const name = (at === -1 ? segment : segment.slice(0, at)).trim()
+    if (/^dsh-auth-[A-Za-z0-9_-]+$/.test(name)) names.add(name)
+  }
+  return [...names]
+}
+
+function signedOutPage(config) {
+  const info = sessionInfo(config)
+  const action =
+    info.hosted && info.accountUrl
+      ? `<p><a class="action" href="${escapeHtml(info.accountUrl)}">Sign in again</a></p>`
+      : info.hosted
+        ? '<p>Ask your studio administrator for the launch link, or open the studio link saved for this instance.</p>'
+        : '<p>Open the sign-in link printed by the launcher. If you no longer have it, quit and run the rhobuilder launcher again. While the studio tab is still open, its <strong>Sign in again</strong> dialog accepts the same link.</p>'
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed out — rhobuilder</title><style>
+:root{color-scheme:light dark}
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;max-width:620px;margin:10vh auto;padding:0 24px;color:#1f2328;background:#fbfaf7}
+h1{font-size:26px;margin:0 0 12px}
+p{margin:10px 0}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#f0ede6;padding:2px 5px;border-radius:5px}
+.action{display:inline-block;margin-top:6px;padding:9px 14px;border-radius:999px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600}
+.note{margin-top:26px;padding-top:16px;border-top:1px solid #ddd8cc;color:#5b6472;font-size:13px}
+</style></head><body><h1>Signed out</h1><p>You're signed out of this studio in this browser.</p><p>Your chats, designs and wallet stay on this machine. Nothing was deleted.</p>${action}<p class="note">Signing out clears this browser's cookie only. Restarting the studio changes its sign-in link but does not sign out browsers that already hold a cookie; a cookie lasts until it expires (DSH default 30 days) or that browser signs out.</p></body></html>`
+}
+
+function signedOutHandler(req, res, config) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD', 'cache-control': 'no-store' })
+    res.end()
+    return
+  }
+  const page = signedOutPage(config)
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(page),
+  })
+  if (req.method === 'HEAD') {
+    res.end()
+  } else {
+    res.end(page)
+  }
+}
+
+function healthHandler(req, res, ctx, config) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { ok: false, error: 'use GET' }, { allow: 'GET, HEAD' })
+    return
+  }
+  const info = sessionInfo(config)
+  let admission
+  try {
+    admission = ctx.connection.admit(req)
+  } catch {
+    admission = { rejection: 401 }
+  }
+  if ('rejection' in admission) {
+    if (admission.rejection === 401) {
+      sendJsonFor(req, res, 401, {
+        schema: 'rhobuilder.studio-health/v1',
+        ok: false,
+        signedIn: false,
+        code: 'signed-out',
+        ...info,
+      })
+      return
+    }
+    sendJsonFor(req, res, admission.rejection, {
+      schema: 'rhobuilder.studio-health/v1',
+      ok: false,
+      signedIn: false,
+      code: 'untrusted-origin',
+    })
+    return
+  }
+  sendJsonFor(req, res, 200, {
+    schema: 'rhobuilder.studio-health/v1',
+    ok: true,
+    signedIn: true,
+    ...info,
+  })
+}
+
+function acceptsJson(req) {
+  const header = String(req.headers?.accept ?? '')
+  for (const part of header.split(',')) {
+    const [type, ...params] = part.trim().split(';')
+    if (type.toLowerCase() !== 'application/json') continue
+    let quality = 1
+    for (const param of params) {
+      const [key, value] = param.trim().split('=')
+      if (key?.toLowerCase() === 'q') quality = Number(value)
+    }
+    if (Number.isFinite(quality) && quality > 0) return true
+  }
+  return false
+}
+
+function signOutHandler(req, res, ctx, config) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'use POST' }, { allow: 'POST' })
+    return
+  }
+  if (typeof req.resume === 'function') req.resume()
+  let admission
+  try {
+    admission = ctx.connection.admit(req)
+  } catch {
+    admission = { rejection: 401 }
+  }
+  if ('rejection' in admission && admission.rejection !== 401) {
+    sendJson(res, admission.rejection, {
+      schema: 'rhobuilder.session/v1',
+      ok: false,
+      code: 'untrusted-origin',
+      error: 'origin refused',
+    })
+    return
+  }
+  const secure = requestIsSecure(req, config) ? '; Secure' : ''
+  const cookies = authCookieNames(req).map(
+    (name) =>
+      `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Strict${secure}`,
+  )
+  const headers = {
+    'cache-control': 'no-store',
+    vary: 'accept',
+    ...(cookies.length > 0 ? { 'set-cookie': cookies } : {}),
+  }
+  if (acceptsJson(req)) {
+    sendJson(
+      res,
+      200,
+      {
+        schema: 'rhobuilder.session/v1',
+        ok: true,
+        signedOut: true,
+        ...sessionInfo(config),
+      },
+      headers,
+    )
+    return
+  }
+  res.writeHead(303, { location: '/rhobuilder/signed-out', ...headers })
+  res.end()
+}
+
 function workspaceRoot(config) {
   return resolve(config?.workspace || process.env.RHOBUILDER_WORKSPACE || ROOT)
 }
@@ -1104,12 +1315,6 @@ function saveDesign(body, config) {
 }
 
 async function apiHandler(req, res, ctx, config) {
-  const admission = ctx.connection.admit(req)
-  if ('rejection' in admission) {
-    res.writeHead(admission.rejection)
-    res.end()
-    return
-  }
   let target
   try {
     target = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -1119,6 +1324,24 @@ async function apiHandler(req, res, ctx, config) {
   }
   const path = target.pathname.slice(API.length) || '/'
   const method = req.method || 'GET'
+  if (path === '/health') {
+    healthHandler(req, res, ctx, config)
+    return
+  }
+  if (path === '/session/sign-out') {
+    signOutHandler(req, res, ctx, config)
+    return
+  }
+  const admission = ctx.connection.admit(req)
+  if ('rejection' in admission) {
+    sendJson(res, admission.rejection, {
+      schema: 'rhobuilder.session/v1',
+      ok: false,
+      code: 'signed-out',
+      error: 'signed out; reopen the studio with its launch link',
+    })
+    return
+  }
   const postRoutes = new Set([
     '/design-validate',
     '/design-save',
@@ -2160,6 +2383,13 @@ export function apply(ctx, config = {}) {
     kind: 'exact',
     path: '/rhobuilder-ui/rhobuilder-favicon.svg',
     resource: staticAsset('rhobuilder-favicon.svg', 'image/svg+xml'),
+  })
+  web.register({
+    kind: 'exact',
+    path: '/rhobuilder/signed-out',
+    handler: (req, res) => {
+      signedOutHandler(req, res, config)
+    },
   })
   web.register({
     kind: 'prefix',

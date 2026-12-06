@@ -91,8 +91,16 @@ shared journal. See `deploy/hosting/README.md` for provisioning steps.
 - **Login.** Open the launch-token URL from `~/.rhobuilder/url`. DSH exchanges it for a
   signed, HttpOnly cookie and redirects to the clean URL. Send the URL privately: it is a
   bearer credential for that process.
-- **Logout.** DSH has no logout operation. Clearing the browser cookie ends the browser
-  session; restart the unit to rotate the launch token.
+- **Sign out.** **Settings → Rhobuilder settings → Studio session → Sign out of this
+  browser** clears this browser's DSH cookie in place and shows a **Signed out** dialog with
+  **Sign in again**. Hosted users go back to the account page; local users paste the launch
+  link the launcher printed. It does not stop the unit or revoke the launch token. A browser
+  that already holds a valid cookie stays signed in across a restart until the cookie
+  expires (DSH default 30 days) or that browser signs out. Restart the unit to rotate the
+  sign-in link, and sign out of the REV portal separately if you used it.
+- **Idle stop.** The REV gateway stops a tenant after `IDLE_MINUTES` (default 30) without a
+  live studio connection. Chats and designs survive; the studio shows a **Studio asleep**
+  dialog and signs you in again to restart it. A local launch has no idle timeout.
 - **Restart.** Sessions and the stored key survive in `~/.dsh`; the old token URL does not.
 - **Upgrade.** Upgrade the shared checkout, then restart every per-user unit.
 - **Isolation.** Do not run two people's instances under one Unix account or one

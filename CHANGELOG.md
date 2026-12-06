@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Make studio disconnects and sign-out explicit for issue #23. A tab that wakes from sleep,
+  restores from bfcache or loses its connection probes `/rhobuilder/api/health`, asks DSH to
+  reconnect when it is not connected, and blocks the composer. Reconnecting, offline,
+  unreachable and refused states are slim banners; **signed out** and **studio asleep** are
+  centered dialogs whose primary action is **Sign in again**. A hosted studio opens its
+  account page; a local studio accepts the masked launcher link (same-origin, one-time
+  preflight, never stored). **Settings → Rhobuilder settings → Studio session → Sign out of
+  this browser** clears this browser's `dsh-auth-*` cookie in place and shows the dialog via
+  the JSON sign-out response; the no-JS form still reaches the signed-out page. It does not
+  stop the studio or rotate the launch token. Hosted studios show the gateway's idle window
+  (when known) without a countdown. The raw `client api: … NetworkError (gateway/internal)`
+  text is DSH's transport report; the docs now explain that it means the prompt did not run
+  and work is saved.
 - Declare the first release's public-testnet scope as read-only. `chain probe`,
   `registry verify`, `baseline preflight`, `baseline plan` and `baseline run --dry-run`
   are supported without a key, signing or POST; signed writes are deferred. Record the

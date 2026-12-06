@@ -68,6 +68,17 @@ check did not execute.
 | Hosted instance says no key although a server key is exported | Hosted mode strips declared provider key refs from the child environment. | Enter the key in that user's setup dialog; it is stored only in their own 0600 credential store. |
 | Proxy returns 403/401 after login | The proxy rewrote `Host`/`Origin`, or the authority is missing from `--trusted-host`. | Preserve the browser-visible `Host` and pass the same authority as `--trusted-host`. |
 
+## Studio session and connection
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `client api: session/prompt failed: NetworkError … (gateway/internal)` | The tab was asleep and its connection died; DSH reports the failed transport before rhobuilder can replace it. The prompt did not run. | Reload and resend. This is not a sign-out and nothing saved is lost; the studio blocks new sends while it reconnects. |
+| **Reconnecting** or **Can't reach the studio** | The tab woke, the network dropped, or the studio process stopped. | Wait for the reconnect; use **Try again** or **Reload** in the banner. Your chats and designs are saved. |
+| **Signed out** dialog | The browser's studio cookie expired or was cleared, or you clicked **Sign out of this browser**. | Click **Sign in again**: a hosted studio opens the account page; a local studio asks for the link the launcher printed. **Stay signed out** leaves a banner; reloading `/` without a cookie shows DSH's own 401 page. |
+| **Studio asleep** dialog | The REV gateway stopped an idle tenant after `IDLE_MINUTES` (default 30) without a live studio connection. | Use **Sign in again** to open the account page; the tenant restarts with your saved sessions. |
+| Still signed in after restarting the studio | DSH browser cookies are signed with a stored secret and last up to 30 days; a restart rotates the sign-in link, not the browsers. | Use **Sign out of this browser**, or clear the browser cookie. Other browsers are unaffected. |
+| Sign out left another browser signed in | Sign out clears the requesting browser only. | Sign out in that browser too, or clear its cookie. |
+
 ## Keys and live gates
 
 | Symptom | Cause | Fix |

@@ -110,6 +110,26 @@ docs URLs. A web launch deliberately does not write provider rows into the overl
 an overlay config would shadow later settings writes. The studio API returns declarations
 only: label, route, endpoint, model list, billing/docs URLs and the credential ref name.
 
+## Studio session and sign-out
+
+If the tab slept or the connection dropped, the studio blocks the composer and shows a slim
+banner while it reconnects, is offline or cannot reach the studio; **Try again** and
+**Reload** are in the banner. When the session is signed out or a hosted studio is asleep, a
+centered **Signed out** / **Studio asleep** dialog appears instead. Its primary action is
+**Sign in again**: a hosted studio opens its account page, while a local studio (or a hosted
+studio without an account page) asks you to paste the sign-in link the launcher printed.
+The link is validated for this studio, used once to set the browser cookie, and is not
+stored. **Stay signed out** leaves a small banner; close or reload the tab to clear the
+cached conversation from the screen. A raw transport error in the transcript means the
+prompt did not run, not that saved work was lost.
+
+**Settings → Rhobuilder settings → Studio session** shows whether this is a local or hosted
+studio (and the hosted idle window, when known) and offers **Sign out of this browser**. Sign
+out clears this browser's cookie in place and shows the signed-out dialog; it does not unload
+the studio, stop it or rotate its launch token. Chats and designs stay saved. Restarting the
+studio changes its sign-in link but does not sign out browsers that already hold a cookie. See
+[Hosting on a server](hosting.md) and [Troubleshooting](troubleshooting.md).
+
 ## Deploy wallet
 
 When no deploy wallet exists, the first-run dialog also asks for one. Create it with a
