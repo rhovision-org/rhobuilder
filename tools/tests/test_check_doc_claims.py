@@ -126,6 +126,16 @@ class DocClaimsTests(unittest.TestCase):
             code, errors = check_doc_claims.check(base)
         self.assertEqual(code, 0, errors)
 
+    def test_generated_book_paths_are_ignored(self) -> None:
+        with self.tree() as root:
+            base = Path(root)
+            (base / "docs/src/faq.md").write_text(
+                "The built book is at `docs/book` and `docs/book/index.html`.\n",
+                encoding="utf-8",
+            )
+            code, errors = check_doc_claims.check(base)
+        self.assertEqual(code, 0, errors)
+
     def test_mcp_tool_method_names_are_not_paths(self) -> None:
         with self.tree() as root:
             base = Path(root)

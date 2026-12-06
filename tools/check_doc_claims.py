@@ -32,6 +32,8 @@ GENERATED_PATHS = {
 }
 # MCP protocol method names, not filesystem paths.
 TOOL_API_NAMES = {"tools/call", "tools/list"}
+# Build output: present after `make docs`, absent in a clean checkout.
+GENERATED_TREES = ("docs/book",)
 
 
 def count_crates(root: Path) -> int:
@@ -118,6 +120,8 @@ def lint_paths(root: Path = ROOT) -> list[str]:
             if not clean or any(marker in clean for marker in "*{<"):
                 continue
             if clean in GENERATED_PATHS or clean in TOOL_API_NAMES:
+                continue
+            if any(clean == tree or clean.startswith(f"{tree}/") for tree in GENERATED_TREES):
                 continue
             if not (root / clean).exists():
                 try:
