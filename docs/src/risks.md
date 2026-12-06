@@ -16,6 +16,9 @@ lands; do not delete a risk because the documentation sounds confident.
 | R8 | A model deletes the demo marker and deploys demo code | demo | maintainer | `deploy plan`/`execute` read the manifest, provenance and design; demo refusal remains exit 5 | mitigated in S2 |
 | R9 | A stale review or stage record is treated as current | MVP/release | reviewer | subject hashes make records stale; `review verify` and `stage check` refuse `stale` | mitigated in S4/S5 |
 | R10 | Gate output persists a local path or secret | all | maintainer | evidence stores status, exit code and output hash; raw output only with `--include-output` | mitigated in S1 |
+| R11 | A signed deploy uses the wrong genesis or replays a cached body from another chain | testnet/mainnet | maintainer | the client pins network/shard/genesis, refuses before signing, and the SDK rejects a cross-domain cache entry; default caches are genesis-segmented | mitigated |
+| R12 | Mainnet is activated before its prerequisites exist | mainnet | operator | `registry activation` recomputes every prerequisite from files; `registry-check` fails a premature profile flip; the flip is a separate reviewed commit | mitigated |
+| R13 | A campaign or root evidence outlives a network reset | testnet/mainnet | operator | campaign identity is exact; previous-genesis manifests are ignored; deep verification requires finalized success | mitigated |
 
 ## Review cadence
 

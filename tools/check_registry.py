@@ -19,6 +19,7 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 OWNERS = {"r-cash", "r-sure", "r-gen", "r-share", "r-print", "r-bridge", "rholo"}
 STATUSES = {"scaffold", "implemented", "tested", "deployed", "unverified"}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+REQUIRED_RCASH_SDK_REV = "a27e3a8227767cab2237c778aa59c4aa3c94b8cc"
 
 
 def load(path: Path) -> dict:
@@ -38,6 +39,8 @@ def check() -> dict[str, object]:
         "networks/testnet.release.json",
         "install/testnet.json",
         "networks/mainnet.json",
+        "networks/mainnet.activation.json",
+        "campaigns/testnet.template.json",
     ]
     for name in required:
         if not (REGISTRY / name).is_file():
@@ -55,6 +58,17 @@ def check() -> dict[str, object]:
     r_cash = pins.get("siblings", {}).get("r-cash", {})
     if r_cash.get("rev") != "49b441dea4f5561992387ed670ab263fcd5dd164":
         errors.append("pins.json: r-cash rev must be 49b441d…")
+    sdk = pins.get("sdk", {}).get("r-cash", {})
+    if sdk.get("rev") != REQUIRED_RCASH_SDK_REV or not HEX40.match(str(sdk.get("rev", ""))):
+        errors.append(
+            f"pins.json: r-cash SDK rev must be {REQUIRED_RCASH_SDK_REV}"
+        )
+    cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    if not re.search(
+        r'rcash-sdk\s*=\s*\{[^}]*rev\s*=\s*"' + re.escape(REQUIRED_RCASH_SDK_REV) + r'"',
+        cargo,
+    ):
+        errors.append("Cargo.toml: rcash-sdk must pin the required D-1 SDK rev")
     r_gen = pins.get("siblings", {}).get("r-gen", {})
     if set(r_gen.get("consumerPins", {})) != {"r-print", "r-sure"}:
         errors.append("pins.json: r-gen must carry r-print and r-sure consumer pins")
@@ -83,9 +97,30 @@ def check() -> dict[str, object]:
         errors.append("testnet endpoint must match the client release")
     if testnet.get("observed", {}).get("nodeBuild") != release.get("sourceSha"):
         errors.append("testnet observed build must match the client release source")
+    signing = release.get("signing", {})
+    if signing.get("scheme") != "domainV1" or signing.get("sdkRev") != REQUIRED_RCASH_SDK_REV:
+        errors.append("networks/testnet.release.json: signing must name domainV1 and the required SDK rev")
+    admission = release.get("httpAdmission", {})
+    if admission.get("status") not in {"pending", "live"}:
+        errors.append("networks/testnet.release.json: httpAdmission.status must be pending or live")
+    if admission.get("status") == "live" and not str(admission.get("evidence", "")).startswith("https://"):
+        errors.append("networks/testnet.release.json: live HTTP admission needs an evidence URL")
+    campaign = load(REGISTRY / "campaigns" / "testnet.template.json")
+    if campaign.get("schema") != "rhobuilder.campaign/v1" or campaign.get("status") != "template":
+        errors.append("campaigns/testnet.template.json: expected a template campaign")
+    for field in ("networkId", "shardId", "genesisBlockHash"):
+        if campaign.get(field) != release.get(field):
+            errors.append(f"campaign template must match release {field}")
     for app, entry in install.get("apps", {}).items():
-        if entry.get("root") != release.get("roots", {}).get(app, {}).get("uri"):
+        release_root = release.get("roots", {}).get(app, {}).get("uri")
+        if release_root and entry.get("root") != release_root:
             errors.append(f"testnet install root for {app} must come from the client release")
+        if entry.get("verified") and not release_root:
+            evidence = entry.get("evidence", {})
+            if (evidence.get("finalized") is not True
+                    or evidence.get("genesisBlockHash") != release.get("genesisBlockHash")
+                    or not evidence.get("deployId")):
+                errors.append(f"testnet install root for {app} needs finalized evidence from the current genesis")
     for app, entry in release.get("roots", {}).items():
         if (not str(entry.get("uri", "")).startswith("rho:id:")
                 or not str(entry.get("evidence", "")).startswith("https://")):
@@ -101,6 +136,24 @@ def check() -> dict[str, object]:
     mainnet = load(REGISTRY / "networks" / "mainnet.json")
     if mainnet.get("status") != "unavailable" or mainnet.get("deploy") != "refused":
         errors.append("networks/mainnet.json: must be unavailable/refused")
+    activation = load(REGISTRY / "networks" / "mainnet.activation.json")
+    if activation.get("schema") != "rhobuilder.mainnet-activation/v1":
+        errors.append("networks/mainnet.activation.json: wrong schema")
+    if activation.get("status") != "refused":
+        errors.append("networks/mainnet.activation.json: status must stay refused")
+    expected_ids = {
+        "network-profile", "identity-qualified", "client-release", "signing-sdk",
+        "http-admission", "verified-roots", "approved-campaign", "operator-activation",
+    }
+    required_ids = {entry.get("id") for entry in activation.get("required", [])}
+    if required_ids != expected_ids:
+        errors.append("networks/mainnet.activation.json: required ids do not match the gate")
+    if activation.get("signing", {}).get("sdkRev") != REQUIRED_RCASH_SDK_REV:
+        errors.append("networks/mainnet.activation.json: signing sdkRev must match")
+    if mainnet.get("endpoint") is not None or mainnet.get("genesisBlockHash") is not None:
+        errors.append("networks/mainnet.json: must not name an endpoint or genesis while refused")
+    if mainnet.get("activationProfile") != "networks/mainnet.activation.json":
+        errors.append("networks/mainnet.json: must point at the activation profile")
 
     registry = load(REGISTRY / "primitives.json")
     if registry.get("schema") != "rhobuilder.registry/v1":

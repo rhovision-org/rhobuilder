@@ -7,6 +7,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rcash_sdk::rcash_chain::identity::{ChainIdentity, GenesisHash};
+use rcash_sdk::rcash_chain::sign::KeyPair;
+use rcash_sdk::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -16,6 +19,13 @@ pub mod funding;
 pub mod keystore;
 pub mod root;
 pub mod wallet;
+
+/// The D-1-capable `rcash-sdk` revision this crate is pinned to. The installed contract
+/// source (`registry/pins.json` `siblings.r-cash`) is a different artifact and keeps its own
+/// pin.
+pub const REQUIRED_RCASH_SDK_REV: &str = "a27e3a8227767cab2237c778aa59c4aa3c94b8cc";
+/// The signature scheme used by every signed write: Rholo's genesis-bound D-1 preimage.
+pub const SIGNING_SCHEME: &str = "domainV1";
 
 /// A committed network profile (`registry/networks/<network>.json`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -44,6 +54,58 @@ pub struct NetworkProfile {
     pub phlo: Option<Phlo>,
     #[serde(default)]
     pub observed: Option<Observed>,
+}
+
+impl NetworkProfile {
+    /// The trusted signing identity this profile pins: network id (when present), shard and
+    /// genesis. A missing or malformed genesis is a refusal, never a discovery fallback.
+    pub fn signing_identity(&self) -> Result<ChainIdentity, ProbeError> {
+        let genesis = self
+            .genesis_block_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                ProbeError::SigningIdentity(format!(
+                    "network {} has no genesisBlockHash",
+                    self.network
+                ))
+            })?;
+        let genesis = GenesisHash::parse_hex(genesis)
+            .map_err(|error| ProbeError::SigningIdentity(error.to_string()))?;
+        ChainIdentity::new(self.network_id.clone(), self.shard_id.clone(), genesis)
+            .map_err(|error| ProbeError::SigningIdentity(error.to_string()))
+    }
+}
+
+/// Build a signing client pinned to the profile's trusted identity.
+///
+/// `with_shard` must run before `with_network_identity`: changing the shard resets the
+/// signing policy, and the identity must survive. `legacy` is only for an explicitly
+/// selected pre-D-1 endpoint; callers refuse it outside devnet.
+pub fn signing_client(
+    profile: &NetworkProfile,
+    key: KeyPair,
+    limit: i64,
+    price: i64,
+    legacy: bool,
+) -> Result<Client, ProbeError> {
+    let endpoint = profile
+        .endpoint
+        .clone()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ProbeError::NoEndpoint {
+            network: profile.network.clone(),
+        })?;
+    let client = Client::new(endpoint, key)
+        .map_err(|error| ProbeError::SigningIdentity(error.to_string()))?
+        .with_phlo(limit, price)
+        .with_shard(profile.shard_id.clone());
+    if legacy {
+        Ok(client.with_legacy_signing())
+    } else {
+        Ok(client.with_network_identity(profile.signing_identity()?))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -152,6 +214,8 @@ pub enum ProbeError {
     Http(String),
     #[error("invalid response from {endpoint}: {detail}")]
     BadResponse { endpoint: String, detail: String },
+    #[error("signing identity: {0}")]
+    SigningIdentity(String),
     #[error("identity mismatch: {field} expected {expected}, observed {observed}")]
     IdentityMismatch {
         field: String,
@@ -475,6 +539,47 @@ mod tests {
         assert_eq!(
             parsed.explore_endpoint.as_deref(),
             Some("http://127.0.0.1:40403")
+        );
+    }
+
+    #[test]
+    fn signing_identity_pins_shard_and_genesis() {
+        let identity = profile().signing_identity().expect("identity");
+        assert_eq!(identity.shard_id, "/testnet");
+        assert_eq!(
+            identity.network_id.as_deref(),
+            Some("testnet-133b1d307b175012")
+        );
+        assert_eq!(
+            identity.genesis_hash.to_hex(),
+            "133b1d307b1750129cf0cfb69c4c8f950da21c4e8db2a6a076464d0ccfd98d44"
+        );
+    }
+
+    #[test]
+    fn signing_identity_requires_a_genesis() {
+        let mut unset = profile();
+        unset.genesis_block_hash = None;
+        assert!(matches!(
+            unset.signing_identity(),
+            Err(ProbeError::SigningIdentity(_))
+        ));
+        let mut malformed = profile();
+        malformed.genesis_block_hash = Some("aa".into());
+        assert!(matches!(
+            malformed.signing_identity(),
+            Err(ProbeError::SigningIdentity(_))
+        ));
+    }
+
+    #[test]
+    fn required_sdk_rev_matches_the_manifest_and_registry() {
+        assert!(include_str!("../../../Cargo.toml").contains(REQUIRED_RCASH_SDK_REV));
+        let pins: Value =
+            serde_json::from_str(include_str!("../../../registry/pins.json")).expect("pins");
+        assert_eq!(
+            pins["sdk"]["r-cash"]["rev"].as_str(),
+            Some(REQUIRED_RCASH_SDK_REV)
         );
     }
 

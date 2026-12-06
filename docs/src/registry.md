@@ -46,9 +46,11 @@ primitive; BYOID/FreeTrust are external references.
 - Testnet uses the pinned [Rholo client release](https://github.com/rhovision-org/rholo/blob/2dcc69929320e47b28eb57e12eda796a809325df/spec/audit/runbooks/client-release/testnet.json).
   It records the December 4 network `testnet-c21611d1de2d748`, shard `/testnet` and genesis
   `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3` (from `/api/blocks/0/0`).
-  The builder compares the profile with a read-only observation of the endpoint. The first
-  release supports read-only use; signed writes stay gated.
-- Mainnet: no live rhovision rholo mainnet; the profile is read-only and refuses deploys.
+  The builder compares the profile with a read-only observation of the endpoint. The
+  release names the D-1 signing scheme and SDK revision; HTTP admission is `pending` until
+  rholo#729 lands. Signed writes stay gated.
+- Mainnet: no live rhovision rholo mainnet; the profile is read-only, refuses deploys, and
+  points at `networks/mainnet.activation.json` for the unmet prerequisites.
 
 ## Testnet baseline
 
@@ -56,8 +58,15 @@ The client release publishes no verified application roots for the December 4 ge
 Earlier candidate addresses belong to an earlier chain. See the [public testnet baseline](baseline.md)
 for blockers and approval checkpoints.
 
-`rhobuilder baseline verify` re-resolves every recorded root; a stored manifest is evidence,
-not authority. A testnet reset invalidates it.
+A verified app entry in `install/<network>.json` carries `commit`, `root`, `steps` and
+`evidence` (deploy id, finalized block hash/number, scheme and genesis). Dependency
+resolution prefers release roots, then verified install roots. A disagreement is a
+`RootConflict`; an entry or manifest bound to another genesis is ignored as
+`previous-genesis`. Devnet manifests written before this evidence existed remain usable
+locally.
+
+`rhobuilder baseline verify` re-resolves every recorded root and requires finalized
+success; a stored manifest is evidence, not authority. A testnet reset invalidates it.
 
 ## Read budget
 

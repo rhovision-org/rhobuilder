@@ -79,11 +79,19 @@ URLs, idle window); no key, token, home path or wallet value is included.
 
 ## Network gates
 
-- **Mainnet** is unavailable and every deploy path refuses it before HTTP.
-- **Testnet** first-release use is read-only (`chain probe`, `registry verify`,
-  `baseline preflight|plan|run --dry-run`). A signed campaign needs explicit campaign
-  approval, `--allow-live`, a funded key and a `--confirm` token binding `network`,
-  `networkId`, `genesis` and the plan digest.
+- **Mainnet** is unavailable. `registry activation --network mainnet` recomputes the
+  eight-prerequisite checklist from files without any HTTP; every write path returns
+  `MainnetRefused` with the unmet names. A profile flip is a separate reviewed commit and
+  `registry-check` rejects a premature one.
+- **Testnet** read-only operations need no key. The signed path signs Rholo's D-1
+  genesis-bound preimage, pins the trusted `networkId`/`shardId`/`genesis` from the
+  registry and refuses a missing or mismatched identity before any signed bytes leave the
+  client. Live writes still need an approved campaign for that identity and window,
+  `--allow-live`, a funded key and a `--confirm` token binding `network`, `networkId`,
+  `genesis` and the plan digest. `--legacy-signing` is devnet-only.
+- Root verification requires finalized success and records the deploy id, block
+  hash/number, scheme and genesis. A root or manifest bound to a previous genesis is
+  ignored; a release/install disagreement is `RootConflict`.
 - **Devnet** onboarding is CLI-only and explicit (`devnet.py onboard --execute`). `devnet.py
   up --execute --consent local-devnet` may recreate a broken devnet from RNodeRust; it
   removes stopped containers, preserves volumes, and never deploys, signs or funds.

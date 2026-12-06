@@ -13,7 +13,7 @@ use clap::{Args, Parser, Subcommand};
 use rcash_sdk::rcash_chain::keystore::DevnetKeys;
 use rcash_sdk::rcash_chain::rho_expr::RhoValue;
 use rcash_sdk::Client as ChainClient;
-use rhobuilder_chain::executor::{self, Executor, ExecutorConfig, InstallPlan};
+use rhobuilder_chain::executor::{self, Executor, ExecutorConfig, InstallPlan, InstallReport};
 use rhobuilder_chain::funding;
 use rhobuilder_chain::keystore;
 use rhobuilder_chain::wallet;
@@ -177,6 +177,9 @@ enum ChainCommand {
         term: Option<String>,
         #[arg(long)]
         execute: bool,
+        /// Sign the historical pre-D-1 preimage. Devnet only.
+        #[arg(long)]
+        legacy_signing: bool,
         #[arg(long)]
         allow_live: bool,
         #[arg(long)]
@@ -362,6 +365,12 @@ enum BaselineCommand {
         /// Exit 1 when any blocker remains.
         #[arg(long)]
         strict: bool,
+        /// Also report the project's stage gate and provenance.
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Probe the live identity and add its failures as blockers.
+        #[arg(long)]
+        probe: bool,
     },
     /// Read-only identity and catalog-claim verification.
     Verify {
@@ -372,6 +381,9 @@ enum BaselineCommand {
         deep: bool,
         #[arg(long)]
         keys: Option<PathBuf>,
+        /// Sign the historical pre-D-1 preimage. Devnet only.
+        #[arg(long)]
+        legacy_signing: bool,
         /// Required for a deep verification on a live network.
         #[arg(long)]
         allow_live: bool,
@@ -388,6 +400,9 @@ enum BaselineCommand {
         dry_run: bool,
         #[arg(long)]
         execute: bool,
+        /// Sign the historical pre-D-1 preimage. Devnet only.
+        #[arg(long)]
+        legacy_signing: bool,
         #[arg(long)]
         allow_live: bool,
         #[arg(long)]
@@ -434,6 +449,9 @@ enum DeployCommand {
         /// Read the wallet password from stdin when --wallet is used.
         #[arg(long)]
         password_stdin: bool,
+        /// Sign the historical pre-D-1 preimage. Devnet only.
+        #[arg(long)]
+        legacy_signing: bool,
         #[arg(long)]
         allow_live: bool,
         #[arg(long)]
@@ -561,6 +579,11 @@ enum RegistryCommand {
         #[arg(long, default_value = "testnet")]
         network: String,
     },
+    /// Report the mainnet activation prerequisites from files. Never contacts a node.
+    Activation {
+        #[arg(long, default_value = "mainnet")]
+        network: String,
+    },
 }
 
 #[tokio::main]
@@ -576,6 +599,7 @@ async fn main() -> ExitCode {
                 file,
                 term,
                 execute,
+                legacy_signing,
                 allow_live,
                 confirm,
             } => {
@@ -587,6 +611,7 @@ async fn main() -> ExitCode {
                     file.as_deref(),
                     term.as_deref(),
                     execute,
+                    legacy_signing,
                     allow_live,
                     confirm.as_deref(),
                 )
@@ -610,8 +635,21 @@ async fn main() -> ExitCode {
             BaselineCommand::Plan { network, apps } => {
                 baseline_plan(cli.json, &cli.registry, &network, apps.as_deref()).await
             }
-            BaselineCommand::Preflight { network, strict } => {
-                baseline_preflight(cli.json, &cli.registry, &network, strict)
+            BaselineCommand::Preflight {
+                network,
+                strict,
+                project,
+                probe,
+            } => {
+                baseline_preflight(
+                    cli.json,
+                    &cli.registry,
+                    &network,
+                    strict,
+                    project.as_deref(),
+                    probe,
+                )
+                .await
             }
             BaselineCommand::Keygen {
                 network,
@@ -642,6 +680,7 @@ async fn main() -> ExitCode {
                 network,
                 deep,
                 keys,
+                legacy_signing,
                 allow_live,
                 confirm,
             } => {
@@ -651,6 +690,7 @@ async fn main() -> ExitCode {
                     &network,
                     deep,
                     keys.as_deref(),
+                    legacy_signing,
                     allow_live,
                     confirm.as_deref(),
                 )
@@ -661,6 +701,7 @@ async fn main() -> ExitCode {
                 keys,
                 dry_run,
                 execute,
+                legacy_signing,
                 allow_live,
                 confirm,
                 apps,
@@ -674,6 +715,7 @@ async fn main() -> ExitCode {
                     keys.as_deref(),
                     dry_run,
                     execute,
+                    legacy_signing,
                     allow_live,
                     confirm.as_deref(),
                     apps.as_deref(),
@@ -777,6 +819,7 @@ async fn main() -> ExitCode {
                 keys,
                 wallet,
                 password_stdin,
+                legacy_signing,
                 allow_live,
                 confirm,
                 op_cache,
@@ -792,6 +835,7 @@ async fn main() -> ExitCode {
                     keys.as_deref(),
                     wallet.as_deref(),
                     password_stdin,
+                    legacy_signing,
                     allow_live,
                     confirm.as_deref(),
                     op_cache.as_deref(),
@@ -886,6 +930,9 @@ async fn main() -> ExitCode {
             } => registry_drift(cli.json, &cli.registry, &source_root, strict),
             RegistryCommand::Verify { network } => {
                 registry_verify(cli.json, &cli.registry, &network).await
+            }
+            RegistryCommand::Activation { network } => {
+                registry_activation(cli.json, &cli.registry, &network)
             }
         },
     }
@@ -1010,12 +1057,422 @@ fn confirm_token(
     token
 }
 
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// An approved live campaign: exact identity, a current window, a bounded app set and
+/// resolved pins. It does not replace `--allow-live` or the confirmation token; it bounds
+/// what those approvals may touch.
+fn campaign_gate(
+    registry: &Path,
+    network: &str,
+    profile: &rhobuilder_chain::NetworkProfile,
+    observed: Option<&rhobuilder_chain::NetworkObservation>,
+    requested_apps: &[String],
+    now: u64,
+) -> Result<Value, (String, String)> {
+    let path = registry.join("campaigns").join(format!("{network}.json"));
+    let campaign = read_json_file(&path).map_err(|_| {
+        (
+            "CampaignMissing".to_string(),
+            format!("no approved campaign at {}", path.display()),
+        )
+    })?;
+    if campaign.get("status").and_then(Value::as_str) != Some("approved") {
+        return Err((
+            "CampaignMissing".to_string(),
+            format!("{} is not an approved campaign", path.display()),
+        ));
+    }
+    let expected_network_id = observed
+        .and_then(|observed| observed.network_id.as_deref())
+        .or(profile.network_id.as_deref())
+        .unwrap_or("");
+    let expected_shard = observed
+        .and_then(|observed| observed.shard_id.as_deref())
+        .unwrap_or(profile.shard_id.as_str());
+    let expected_genesis = observed
+        .and_then(|observed| observed.genesis_block_hash.as_deref())
+        .or(profile.genesis_block_hash.as_deref())
+        .unwrap_or("");
+    let identity_ok = campaign.get("network").and_then(Value::as_str) == Some(network)
+        && campaign.get("networkId").and_then(Value::as_str) == Some(expected_network_id)
+        && campaign.get("shardId").and_then(Value::as_str) == Some(expected_shard)
+        && campaign.get("genesisBlockHash").and_then(Value::as_str) == Some(expected_genesis);
+    if !identity_ok {
+        return Err((
+            "CampaignIdentityMismatch".to_string(),
+            "the campaign is bound to a different network, shard or genesis".to_string(),
+        ));
+    }
+    let start = campaign
+        .pointer("/window/startUnix")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let end = campaign
+        .pointer("/window/endUnix")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if end <= start || now < start || now >= end {
+        return Err((
+            "CampaignExpired".to_string(),
+            format!("the campaign window [{start}, {end}) does not contain now ({now})"),
+        ));
+    }
+    let apps: Vec<&str> = campaign
+        .get("apps")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if apps.is_empty() {
+        return Err((
+            "CampaignScope".to_string(),
+            "the campaign names no apps".to_string(),
+        ));
+    }
+    if let Some(outside) = requested_apps
+        .iter()
+        .find(|app| !apps.contains(&app.as_str()))
+    {
+        return Err((
+            "CampaignScope".to_string(),
+            format!("app {outside} is outside the approved campaign"),
+        ));
+    }
+    let index =
+        install_index(registry).map_err(|error| ("CampaignPinMismatch".to_string(), error))?;
+    let Some(pins) = campaign.get("pins").and_then(Value::as_object) else {
+        return Err((
+            "CampaignPinMismatch".to_string(),
+            "the campaign carries no pins".to_string(),
+        ));
+    };
+    if pins.is_empty() {
+        return Err((
+            "CampaignPinMismatch".to_string(),
+            "the campaign carries no pins".to_string(),
+        ));
+    }
+    if let Some(app) = requested_apps
+        .iter()
+        .find(|app| !pins.contains_key(app.as_str()))
+    {
+        return Err((
+            "CampaignPinMismatch".to_string(),
+            format!("the campaign carries no pin for requested app {app}"),
+        ));
+    }
+    for (app, pin) in pins {
+        let Some(pin) = pin.as_str() else {
+            return Err((
+                "CampaignPinMismatch".to_string(),
+                format!("campaign pin for {app} is not a string"),
+            ));
+        };
+        if pin.starts_with("TBD") || index.get(app).map(String::as_str) != Some(pin) {
+            return Err((
+                "CampaignPinMismatch".to_string(),
+                format!("campaign pin for {app} is {pin}, which does not match the install index"),
+            ));
+        }
+    }
+    Ok(campaign)
+}
+
+fn campaign_or_fail(
+    json: bool,
+    registry: &Path,
+    network: &str,
+    profile: &rhobuilder_chain::NetworkProfile,
+    observed: &rhobuilder_chain::NetworkObservation,
+    apps: &[String],
+) -> Option<ExitCode> {
+    match campaign_gate(registry, network, profile, Some(observed), apps, unix_now()) {
+        Ok(_) => None,
+        Err((kind, message)) => Some(fail(json, &kind, Some("campaign"), &message, 5)),
+    }
+}
+
+fn is_hex(value: &str, length: usize) -> bool {
+    value.len() == length && value.chars().all(|character| character.is_ascii_hexdigit())
+}
+
+/// Recompute every mainnet activation prerequisite from files. This never calls a node and
+/// never enables a write; it only names what is missing.
+fn mainnet_activation_report(registry: &Path) -> Value {
+    let activation = read_json_file(&registry.join("networks/mainnet.activation.json"))
+        .unwrap_or_else(|_| json!({"schema": "rhobuilder.mainnet-activation/v1"}));
+    let profile = read_json_file(&registry.join("networks/mainnet.json")).unwrap_or(Value::Null);
+    let release =
+        read_json_file(&registry.join("networks/mainnet.release.json")).unwrap_or(Value::Null);
+    let install = read_json_file(&registry.join("install/mainnet.json")).unwrap_or(Value::Null);
+    let campaign = read_json_file(&registry.join("campaigns/mainnet.json")).unwrap_or(Value::Null);
+
+    let text = |value: &Value, pointer: &str| -> String {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let profile_identity = json!({
+        "networkId": text(&profile, "/networkId"),
+        "shardId": text(&profile, "/shardId"),
+        "genesisBlockHash": text(&profile, "/genesisBlockHash"),
+        "endpoint": text(&profile, "/endpoint"),
+    });
+    let profile_ok = !profile_identity["endpoint"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty()
+        && !profile_identity["networkId"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty()
+        && is_hex(
+            profile_identity["genesisBlockHash"].as_str().unwrap_or(""),
+            64,
+        );
+    let identity_ok = profile_ok
+        && text(&profile, "/observed/networkId") == text(&profile, "/networkId")
+        && text(&profile, "/observed/genesisBlockHash") == text(&profile, "/genesisBlockHash");
+    let release_ok = release.get("schema").and_then(Value::as_str)
+        == Some("rholo.client-release/v1")
+        && is_hex(text(&release, "/sourceSha").as_str(), 40)
+        && is_hex(text(&release, "/binarySha256").as_str(), 64)
+        && text(&release, "/networkId") == text(&profile, "/networkId")
+        && text(&release, "/genesisBlockHash") == text(&profile, "/genesisBlockHash");
+    let sdk_ok = text(&activation, "/signing/scheme") == rhobuilder_chain::SIGNING_SCHEME
+        && text(&activation, "/signing/sdkRev") == rhobuilder_chain::REQUIRED_RCASH_SDK_REV
+        && text(&release, "/signing/scheme") == rhobuilder_chain::SIGNING_SCHEME
+        && text(&release, "/signing/sdkRev") == rhobuilder_chain::REQUIRED_RCASH_SDK_REV;
+    let admission_ok = text(&release, "/httpAdmission/status") == "live"
+        && text(&release, "/httpAdmission/evidence").starts_with("https://");
+    let genesis = text(&profile, "/genesisBlockHash");
+    let roots_ok = ["r-cash", "r-gen", "r-sure", "r-share", "r-print"]
+        .iter()
+        .all(|app| {
+            let entry = &install["apps"][app];
+            entry.get("verified").and_then(Value::as_bool) == Some(true)
+                && text(entry, "/evidence/genesisBlockHash") == genesis
+                && entry
+                    .pointer("/evidence/finalized")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                && !text(entry, "/evidence/deployId").is_empty()
+        });
+    let typed_profile =
+        rhobuilder_chain::load_profile(&registry.join("networks/mainnet.json")).ok();
+    let campaign_ok = match &typed_profile {
+        Some(typed_profile) => {
+            campaign_gate(registry, "mainnet", typed_profile, None, &[], unix_now()).is_ok()
+        }
+        None => false,
+    };
+    let approval_ok = campaign_ok
+        && !text(&campaign, "/approvedBy").is_empty()
+        && !text(&campaign, "/approvalReference").is_empty()
+        && !text(&campaign, "/approvedAt").is_empty();
+
+    let states = [
+        (
+            "network-profile",
+            profile_ok,
+            "the mainnet profile is incomplete",
+        ),
+        (
+            "identity-qualified",
+            identity_ok,
+            "no matching read-only identity record is committed",
+        ),
+        (
+            "client-release",
+            release_ok,
+            "networks/mainnet.release.json is missing or does not match the profile",
+        ),
+        (
+            "signing-sdk",
+            sdk_ok,
+            "the D-1 SDK revision is not recorded consistently",
+        ),
+        (
+            "http-admission",
+            admission_ok,
+            "no live mainnet HTTP admission evidence is recorded",
+        ),
+        (
+            "verified-roots",
+            roots_ok,
+            "the five application roots lack finalized mainnet evidence",
+        ),
+        (
+            "approved-campaign",
+            campaign_ok,
+            "no current approved mainnet campaign exists",
+        ),
+        (
+            "operator-activation",
+            approval_ok,
+            "the operator approval fields are not recorded",
+        ),
+    ];
+    let mut unmet = Vec::new();
+    let required = activation
+        .get("required")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (id, met, fallback) in states {
+        if met {
+            continue;
+        }
+        let declared = required
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id));
+        unmet.push(json!({
+            "id": id,
+            "state": "unmet",
+            "detail": declared
+                .and_then(|entry| entry.get("detail"))
+                .and_then(Value::as_str)
+                .unwrap_or(fallback),
+            "next": declared
+                .and_then(|entry| entry.get("next"))
+                .and_then(Value::as_str)
+                .unwrap_or("Record the prerequisite with evidence, then re-run this check."),
+        }));
+    }
+    let ready = unmet.is_empty();
+    let refused = profile.get("deploy").and_then(Value::as_str) == Some("refused");
+    let premature = !refused && !ready;
+    json!({
+        "schema": "rhobuilder.mainnet-activation/v1",
+        "ok": ready && !refused && !premature,
+        "network": "mainnet",
+        "ready": ready,
+        "readyToActivate": ready && refused,
+        "refused": refused,
+        "prematureActivation": premature,
+        "identity": profile_identity,
+        "unmet": unmet,
+        "note": "This report never contacts a node. A ready checklist still needs a separate reviewed profile change.",
+    })
+}
+
+fn registry_activation(json: bool, registry: &Path, network: &str) -> ExitCode {
+    if network != "mainnet" {
+        return fail(
+            json,
+            "Usage",
+            Some("network"),
+            "registry activation is for mainnet",
+            2,
+        );
+    }
+    let report = mainnet_activation_report(registry);
+    if json {
+        print_json(report.clone());
+    } else {
+        println!(
+            "mainnet activation: {}",
+            if report["ready"].as_bool() == Some(true) {
+                "ready for a reviewed profile change"
+            } else {
+                "refused"
+            }
+        );
+        for item in report["unmet"].as_array().into_iter().flatten() {
+            println!(
+                "  unmet {}: {}",
+                item["id"].as_str().unwrap_or("?"),
+                item["detail"].as_str().unwrap_or("")
+            );
+        }
+    }
+    if !json && report["prematureActivation"].as_bool() == Some(true) {
+        println!("  error: mainnet.deploy is not refused while prerequisites are unmet");
+    }
+    if report["ok"].as_bool() == Some(true) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn mainnet_refusal(registry: &Path) -> Option<(String, String)> {
+    let report = mainnet_activation_report(registry);
+    if report["ready"].as_bool() == Some(true) {
+        return None;
+    }
+    let names: Vec<String> = report["unmet"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["id"].as_str().map(str::to_string))
+        .collect();
+    Some((
+        "MainnetRefused".to_string(),
+        format!(
+            "mainnet is refused; unmet activation prerequisites: {}. Run `rhobuilder registry activation --network mainnet`.",
+            names.join(", ")
+        ),
+    ))
+}
+
 fn checked_keys_path(path: &Path, network: &str) -> Result<PathBuf, String> {
     if network == "devnet" {
         return Ok(path.to_path_buf());
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     keystore::require_under(path, &cwd).map_err(|error| error.to_string())
+}
+
+/// Legacy signing is an explicit opt-in for a pre-D-1 local node only. A live network must
+/// sign the D-1 genesis-bound preimage, so the flag is refused before any key is loaded.
+fn legacy_refusal(json: bool, network: &str, legacy: bool) -> Option<ExitCode> {
+    if !legacy || network == "devnet" {
+        return None;
+    }
+    Some(fail(
+        json,
+        "LegacySigningRefused",
+        Some("legacy-signing"),
+        &format!(
+            "--legacy-signing is only for devnet; {network} must sign the D-1 genesis-bound preimage"
+        ),
+        5,
+    ))
+}
+
+/// A short, stable cache segment for the trusted genesis. A reset or a different network
+/// must never reuse signed bytes from another chain.
+fn genesis_tag(profile: &rhobuilder_chain::NetworkProfile) -> String {
+    profile
+        .genesis_block_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(12).collect())
+        .unwrap_or_else(|| "unpinned".to_string())
+}
+
+fn default_op_cache(
+    network: &str,
+    profile: &rhobuilder_chain::NetworkProfile,
+    suffix: Option<&str>,
+) -> PathBuf {
+    let mut path = PathBuf::from(".ops")
+        .join("ops")
+        .join(network)
+        .join(genesis_tag(profile));
+    if let Some(suffix) = suffix {
+        path = path.join(suffix);
+    }
+    path
 }
 
 fn digest_text(text: &str) -> String {
@@ -1048,6 +1505,7 @@ fn probe_error(json: bool, error: rhobuilder_chain::ProbeError) -> ExitCode {
         rhobuilder_chain::ProbeError::Http(_) => ("NodeUnavailable", 4),
         rhobuilder_chain::ProbeError::BadResponse { .. } => ("BadResponse", 4),
         rhobuilder_chain::ProbeError::IdentityMismatch { .. } => ("IdentityMismatch", 2),
+        rhobuilder_chain::ProbeError::SigningIdentity(_) => ("SigningIdentity", 5),
         rhobuilder_chain::ProbeError::Io(_) | rhobuilder_chain::ProbeError::Json(_) => {
             ("ProfileError", 2)
         }
@@ -1067,6 +1525,11 @@ async fn probe_checked(
     ),
     ExitCode,
 > {
+    if network == "mainnet" {
+        if let Some((kind, message)) = mainnet_refusal(registry_path) {
+            return Err(fail(json, &kind, Some("activation"), &message, 2));
+        }
+    }
     let profile_path = registry_path
         .join("networks")
         .join(format!("{network}.json"));
@@ -1120,7 +1583,14 @@ fn read_json_file(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: bool) -> ExitCode {
+async fn baseline_preflight(
+    json: bool,
+    registry_path: &Path,
+    network: &str,
+    strict: bool,
+    project: Option<&Path>,
+    probe: bool,
+) -> ExitCode {
     if network != "testnet" {
         return fail(
             json,
@@ -1130,10 +1600,32 @@ fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: b
             2,
         );
     }
-    let profile = match read_json_file(&registry_path.join("networks").join("testnet.json")) {
+    let profile_path = registry_path.join("networks").join("testnet.json");
+    let profile = match read_json_file(&profile_path) {
         Ok(value) => value,
         Err(error) => return fail(json, "RegistryError", None, &error, 2),
     };
+    let typed_profile = match rhobuilder_chain::load_profile(&profile_path) {
+        Ok(profile) => profile,
+        Err(error) => return fail(json, "ProfileError", None, &error.to_string(), 2),
+    };
+    let mut identity_observed = None;
+    let mut identity_checks: Vec<rhobuilder_chain::Check> = Vec::new();
+    if probe {
+        match probe_checked(json, registry_path, network).await {
+            Ok((_, observed, checks)) => {
+                identity_observed = Some(observed);
+                identity_checks = checks;
+            }
+            Err(code) => return code,
+        }
+    }
+    let observed_genesis = identity_observed
+        .as_ref()
+        .and_then(|observed| observed.genesis_block_hash.as_deref())
+        .or(typed_profile.genesis_block_hash.as_deref());
+    let release = read_json_file(&registry_path.join("networks").join("testnet.release.json"))
+        .unwrap_or(Value::Null);
     let primitives = match read_json_file(&registry_path.join("primitives.json")) {
         Ok(value) => value,
         Err(error) => return fail(json, "RegistryError", None, &error, 2),
@@ -1186,32 +1678,36 @@ fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: b
     }
 
     let mut blockers = Vec::new();
-    let rcash = roots
-        .iter()
-        .find(|root| root.get("app").and_then(Value::as_str) == Some("r-cash"));
-    if rcash
-        .and_then(|root| root.get("verified"))
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
+    for check in &identity_checks {
+        if check.status == "fail" {
+            blockers.push(json!({
+                "kind": "identity-mismatch",
+                "detail": format!("{}: {}", check.name, check.detail),
+                "hint": "Re-probe the current node and update the pinned identity only with evidence.",
+            }));
+        }
+    }
+    let resolution = network_roots_report(registry_path, network, observed_genesis);
+    for conflict in &resolution.conflicts {
         blockers.push(json!({
-            "kind": "r-cash-account-factory",
-            "detail": "r-cash component:account-factory is not verified on testnet",
-            "hint": "Resolve or reconcile the candidate root before any live deploy; never create a second r-cash root.",
+            "kind": "root-conflict",
+            "detail": conflict,
+            "hint": "Reconcile the client release and the install manifest; never choose a root silently.",
         }));
     }
-    for app in ["r-gen", "r-sure", "r-share", "r-print"] {
-        let verified = roots
-            .iter()
-            .find(|root| root.get("app").and_then(Value::as_str) == Some(app))
-            .and_then(|root| root.get("verified"))
-            .and_then(Value::as_bool)
-            == Some(true);
-        if !verified {
+    for previous in &resolution.previous_genesis {
+        blockers.push(json!({
+            "kind": "previous-genesis",
+            "detail": previous,
+            "hint": "Re-verify the root against the current genesis; stale roots are not dependencies.",
+        }));
+    }
+    for app in ["r-cash", "r-gen", "r-sure", "r-share", "r-print"] {
+        if !resolution.roots.contains_key(app) {
             blockers.push(json!({
                 "kind": "missing-root",
-                "detail": format!("{app} has no verified testnet root"),
-                "hint": "Plan a full deploy for this app only after the campaign approval and pin resolution.",
+                "detail": format!("{app} has no verified root for the current genesis"),
+                "hint": "Verify the root at a finalized block and record the evidence before any live deploy.",
             }));
         }
     }
@@ -1255,6 +1751,67 @@ fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: b
         }));
     }
 
+    let sdk_rev = release
+        .pointer("/signing/sdkRev")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if sdk_rev != rhobuilder_chain::REQUIRED_RCASH_SDK_REV {
+        blockers.push(json!({
+            "kind": "sdk-rev",
+            "detail": format!(
+                "testnet.release.json signs with {sdk_rev}, expected {}",
+                rhobuilder_chain::REQUIRED_RCASH_SDK_REV
+            ),
+            "hint": "Adopt the reviewed D-1 SDK revision and record it in the client release before signing.",
+        }));
+    }
+    let scheme = release
+        .pointer("/signing/scheme")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if scheme != rhobuilder_chain::SIGNING_SCHEME {
+        blockers.push(json!({
+            "kind": "signing-scheme",
+            "detail": format!("client release names signing scheme {scheme:?}"),
+            "hint": "A live network must sign the D-1 genesis-bound preimage (domainV1).",
+        }));
+    }
+    let admission = release
+        .pointer("/httpAdmission/status")
+        .and_then(Value::as_str)
+        .unwrap_or("missing");
+    if admission != "live" {
+        blockers.push(json!({
+            "kind": "http-admission",
+            "detail": format!("testnet HTTP admission is {admission}"),
+            "hint": "The public endpoint must pass the relayed genesis-bound deploy rollout before live signing; see rholo#729.",
+        }));
+    }
+    match campaign_gate(
+        registry_path,
+        network,
+        &typed_profile,
+        identity_observed.as_ref(),
+        &[],
+        unix_now(),
+    ) {
+        Ok(_) => {}
+        Err((kind, message)) => blockers.push(json!({
+            "kind": "campaign",
+            "detail": format!("{kind}: {message}"),
+            "hint": "Commit an approved registry/campaigns/testnet.json for this window and identity.",
+        })),
+    }
+    let stage = project.map(stage_gate);
+    if let Some(stage) = &stage {
+        if stage.get("ok").and_then(Value::as_bool) != Some(true) {
+            blockers.push(json!({
+                "kind": "stage",
+                "detail": "the project has no current MVP or release stage record",
+                "hint": "Run `rhobuilder stage check --stage mvp --record` after the evidence it binds to.",
+            }));
+        }
+    }
     let funding = json!({
         "faucetAmount": faucet_amount,
         "oneDripPerAddress": true,
@@ -1270,10 +1827,16 @@ fn baseline_preflight(json: bool, registry_path: &Path, network: &str, strict: b
         "roots": roots,
         "funding": funding,
         "blockers": blockers,
+        "resolvedRoots": resolution.roots,
+        "previousGenesis": resolution.previous_genesis,
+        "stage": stage,
         "execution": {
             "live": false,
             "requiresAllowLive": true,
             "requiresConfirm": true,
+            "signingScheme": release.pointer("/signing/scheme"),
+            "sdkRev": release.pointer("/signing/sdkRev"),
+            "httpAdmission": release.pointer("/httpAdmission/status"),
             "networkId": profile.get("networkId"),
             "genesisBlockHash": profile.get("genesisBlockHash"),
         },
@@ -1565,6 +2128,9 @@ async fn baseline_fund(
             5,
         );
     }
+    if let Some(code) = campaign_or_fail(json, registry_path, network, &profile, &observed, &[]) {
+        return code;
+    }
     let node_url = profile.endpoint.clone().unwrap_or_default();
     match funding::faucet_drip(&node_url, &deployer.address).await {
         Ok(value) => print_json(json!({
@@ -1584,6 +2150,7 @@ async fn seed_testnet_candidates(
     plan: &InstallPlan,
     state_path: &Path,
     op_cache: &Path,
+    legacy_signing: bool,
 ) -> Result<Option<String>, String> {
     if state_path.is_file() {
         return Ok(None);
@@ -1610,10 +2177,8 @@ async fn seed_testnet_candidates(
         return Ok(None);
     }
     let key = keys.key("deployer").map_err(|error| error.to_string())?;
-    let client = ChainClient::new(profile.endpoint.clone().unwrap_or_default(), key)
-        .map_err(|error| error.to_string())?
-        .with_shard(profile.shard_id.clone())
-        .with_phlo(2_000_000, 1);
+    let client = rhobuilder_chain::signing_client(profile, key, 2_000_000, 1, legacy_signing)
+        .map_err(|error| error.to_string())?;
     let mut partial: Option<String> = None;
     for root in candidates {
         let found = rhobuilder_chain::root::verify_keys(
@@ -1667,6 +2232,7 @@ async fn baseline_run(
     keys_path: Option<&Path>,
     dry_run: bool,
     execute: bool,
+    legacy_signing: bool,
     allow_live: bool,
     confirm: Option<&str>,
     apps_filter: Option<&str>,
@@ -1686,6 +2252,9 @@ async fn baseline_run(
         Ok(value) => value,
         Err(code) => return code,
     };
+    if let Some(code) = legacy_refusal(json, network, legacy_signing) {
+        return code;
+    }
     let apps = match app_list_checked(apps_filter) {
         Ok(apps) => apps,
         Err(error) => return fail(json, "Usage", Some("apps"), &error, 2),
@@ -1763,6 +2332,11 @@ async fn baseline_run(
                 5,
             );
         }
+        if let Some(code) =
+            campaign_or_fail(json, registry_path, network, &profile, &observed, &apps)
+        {
+            return code;
+        }
     }
     let keys = match keystore::load(&keys_path) {
         Ok(keys) => keys,
@@ -1771,7 +2345,7 @@ async fn baseline_run(
     let node_url = profile.endpoint.clone().unwrap_or_default();
     let op_cache = op_cache
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from(".ops").join("ops").join(network));
+        .unwrap_or_else(|| default_op_cache(network, &profile, None));
     if network == "testnet" {
         let rplan = match load_install_plan(registry_path, "r-cash") {
             Ok(plan) => plan,
@@ -1787,6 +2361,7 @@ async fn baseline_run(
             &rplan,
             &state_path,
             &op_cache,
+            legacy_signing,
         )
         .await
         {
@@ -1811,6 +2386,9 @@ async fn baseline_run(
             .join(format!("{network}-{app}.json"));
         let config = ExecutorConfig {
             network,
+            network_id: observed.network_id.as_deref(),
+            genesis_block_hash: observed.genesis_block_hash.as_deref(),
+            legacy_signing,
             node_url: &node_url,
             shard: &profile.shard_id,
             registry_root: registry_path,
@@ -1836,7 +2414,20 @@ async fn baseline_run(
         if let Some(root) = &report.root_uri {
             roots.insert(app.clone(), root.clone());
         }
-        reports.push(json!({"app": app, "report": report}));
+        let baseline_manifest =
+            PathBuf::from("deployments").join(format!("{network}-baseline.json"));
+        if let Err(error) = record_install_app(
+            registry_path,
+            network,
+            &profile,
+            &observed,
+            &plan,
+            &report,
+            &baseline_manifest,
+        ) {
+            return fail(json, "Io", Some("install"), &error, 2);
+        }
+        reports.push(json!({"app": &app, "report": &report}));
         if !json {
             println!(
                 "baseline run {network}: {app} {}",
@@ -1853,42 +2444,6 @@ async fn baseline_run(
         "planDigest": plan_digest,
         "apps": reports,
     });
-    let mut install_apps = serde_json::Map::new();
-    for item in manifest["apps"].as_array().into_iter().flatten() {
-        let Some(app) = item.get("app").and_then(Value::as_str) else {
-            continue;
-        };
-        let report = item.get("report").cloned().unwrap_or(Value::Null);
-        install_apps.insert(
-            app.to_string(),
-            json!({
-                "commit": report.get("commit"),
-                "root": report.get("rootUri"),
-                "status": report.get("status"),
-                "verified": report.get("verified"),
-                "steps": report.get("steps"),
-            }),
-        );
-    }
-    let install_manifest = json!({
-        "schema": "rhobuilder.install-manifest/v1",
-        "network": network,
-        "networkId": observed.network_id,
-        "shardId": observed.shard_id,
-        "apps": install_apps,
-    });
-    let install_path = registry_path
-        .join("install")
-        .join(format!("{network}.json"));
-    if let Some(parent) = install_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Err(error) = std::fs::write(
-        &install_path,
-        serde_json::to_string_pretty(&install_manifest).unwrap_or_default() + "\n",
-    ) {
-        return fail(json, "Io", None, &error.to_string(), 2);
-    }
     let out = PathBuf::from("deployments").join(format!("{network}-baseline.json"));
     if let Some(parent) = out.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
@@ -1922,6 +2477,7 @@ async fn baseline_verify(
     network: &str,
     deep: bool,
     keys_path: Option<&Path>,
+    legacy_signing: bool,
     allow_live: bool,
     confirm: Option<&str>,
 ) -> ExitCode {
@@ -1929,6 +2485,9 @@ async fn baseline_verify(
         Ok(value) => value,
         Err(code) => return code,
     };
+    if let Some(code) = legacy_refusal(json, network, legacy_signing) {
+        return code;
+    }
     if deep && network != "devnet" {
         if !allow_live {
             return fail(
@@ -1948,6 +2507,10 @@ async fn baseline_verify(
                 &format!("pass --confirm '{expected}'"),
                 5,
             );
+        }
+        if let Some(code) = campaign_or_fail(json, registry_path, network, &profile, &observed, &[])
+        {
+            return code;
         }
     }
     let apps = app_list(None);
@@ -1970,21 +2533,14 @@ async fn baseline_verify(
             Ok(key) => key,
             Err(error) => return fail(json, "MissingKey", Some("keys"), &error.to_string(), 6),
         };
-        match ChainClient::new(profile.endpoint.clone().unwrap_or_default(), key) {
-            Ok(client) => Some(
-                client
-                    .with_shard(profile.shard_id.clone())
-                    .with_phlo(1_000_000, 1),
-            ),
-            Err(error) => return fail(json, "ChainError", None, &error.to_string(), 4),
+        match rhobuilder_chain::signing_client(&profile, key, 1_000_000, 1, legacy_signing) {
+            Ok(client) => Some(client),
+            Err(error) => return fail(json, "SigningIdentity", None, &error.to_string(), 5),
         }
     } else {
         None
     };
-    let op_cache = PathBuf::from(".ops")
-        .join("ops")
-        .join(network)
-        .join("verify");
+    let op_cache = default_op_cache(network, &profile, Some("verify"));
     let mut results = Vec::new();
     let mut ok = true;
     for app in &apps {
@@ -2031,8 +2587,24 @@ async fn baseline_verify(
             results.push(json!({"app": app, "status": "missing-root", "state": state_path}));
             continue;
         };
+        let recorded_genesis = state.get("genesisBlockHash").and_then(Value::as_str);
+        if let (Some(recorded), Some(current)) =
+            (recorded_genesis, observed.genesis_block_hash.as_deref())
+        {
+            if recorded != current {
+                ok = false;
+                results.push(json!({
+                    "app": app,
+                    "status": "previous-genesis",
+                    "root": root,
+                    "recordedGenesis": recorded,
+                    "observedGenesis": current,
+                }));
+                continue;
+            }
+        }
         if let Some(client) = &client {
-            match rhobuilder_chain::root::verify_keys(
+            match rhobuilder_chain::root::verify_keys_report(
                 client,
                 root,
                 &plan.required_keys,
@@ -2041,13 +2613,8 @@ async fn baseline_verify(
             )
             .await
             {
-                Ok(found) => {
-                    let missing: Vec<String> = plan
-                        .required_keys
-                        .iter()
-                        .filter(|key| !found.contains_key(*key))
-                        .cloned()
-                        .collect();
+                Ok(verification) => {
+                    let missing = verification.missing.clone();
                     if !missing.is_empty() {
                         ok = false;
                     }
@@ -2056,6 +2623,12 @@ async fn baseline_verify(
                         "status": if missing.is_empty() { "verified" } else { "missing-keys" },
                         "root": root,
                         "missing": missing,
+                        "deployId": verification.deploy_id,
+                        "finalized": verification.finalized,
+                        "finalizedBlockHash": verification.block_hash,
+                        "finalizedBlockNumber": verification.block_number,
+                        "signingScheme": verification.signing_scheme,
+                        "genesisBlockHash": verification.genesis_block_hash,
                     }));
                 }
                 Err(error) => {
@@ -2288,9 +2861,45 @@ fn app_plan(project: &Path) -> Result<(InstallPlan, PathBuf), String> {
     Ok((plan, contracts))
 }
 
-fn network_roots(registry: &Path, network: &str) -> BTreeMap<String, String> {
+#[derive(Debug, Default)]
+struct RootResolution {
+    roots: BTreeMap<String, String>,
+    /// Release and install disagree about an app root; the caller must refuse.
+    conflicts: Vec<String>,
+    /// Roots or a manifest bound to a different genesis; they are ignored.
+    previous_genesis: Vec<String>,
+}
+
+fn root_is_usable(
+    root: &str,
+    evidence: &Value,
+    network: &str,
+    observed_genesis: Option<&str>,
+) -> bool {
+    if !root.starts_with("rho:id:") || root.len() <= "rho:id:".len() {
+        return false;
+    }
+    if network == "devnet" {
+        // Devnet manifests written before root evidence existed remain usable locally.
+        return true;
+    }
+    evidence.get("finalized").and_then(Value::as_bool) == Some(true)
+        && evidence.get("genesisBlockHash").and_then(Value::as_str) == observed_genesis
+        && evidence
+            .get("deployId")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+}
+
+fn network_roots_report(
+    registry: &Path,
+    network: &str,
+    observed_genesis: Option<&str>,
+) -> RootResolution {
+    let mut report = RootResolution::default();
+
+    // Release roots win. A reset invalidates them even when the endpoint stays the same.
     if network == "testnet" {
-        // A testnet reset invalidates earlier roots even when the endpoint stays the same.
         let release = read_json_file(&registry.join("networks").join("testnet.release.json"));
         let profile = read_json_file(&registry.join("networks").join("testnet.json"));
         if let (Ok(release), Ok(profile)) = (release, profile) {
@@ -2305,56 +2914,192 @@ fn network_roots(registry: &Path, network: &str) -> BTreeMap<String, String> {
                                 && profile.get(field).and_then(Value::as_str) == Some(pin)
                         })
                 });
-            if release["schema"] == "rholo.client-release/v1" && identity_matches {
-                if let Some(apps) = release["roots"].as_object() {
-                    return apps
-                        .iter()
-                        .filter_map(|(app, entry)| {
-                            let uri = entry["uri"].as_str()?.strip_prefix("rho:id:")?;
-                            let evidence = entry["evidence"].as_str()?;
-                            (!uri.is_empty() && evidence.starts_with("https://"))
-                                .then(|| (app.clone(), format!("rho:id:{uri}")))
-                        })
-                        .collect();
-                }
-            }
-        }
-        return BTreeMap::new();
-    }
-    let mut roots = BTreeMap::new();
-    let install = registry.join("install").join(format!("{network}.json"));
-    if let Some(value) = std::fs::read_to_string(&install)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    {
-        if let Some(apps) = value.get("apps").and_then(Value::as_object) {
-            for (app, entry) in apps {
-                if let Some(root) = entry.get("root").and_then(Value::as_str) {
-                    roots.insert(app.clone(), root.to_string());
-                }
-            }
-        }
-    }
-    if roots.is_empty() {
-        let profile = registry.join("networks").join(format!("{network}.json"));
-        if let Some(value) = std::fs::read_to_string(&profile)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        {
-            if let Some(apps) = value.get("roots").and_then(Value::as_object) {
+            let genesis_matches = observed_genesis.is_none_or(|observed| {
+                release.get("genesisBlockHash").and_then(Value::as_str) == Some(observed)
+            });
+            if release["schema"] != "rholo.client-release/v1"
+                || !identity_matches
+                || !genesis_matches
+            {
+                report
+                    .previous_genesis
+                    .push("testnet.release.json does not match the current genesis".to_string());
+            } else if let Some(apps) = release["roots"].as_object() {
                 for (app, entry) in apps {
-                    if let Some(root) = entry
-                        .get("root")
-                        .or_else(|| entry.get("committedManifest"))
-                        .and_then(Value::as_str)
-                    {
-                        roots.insert(app.clone(), root.to_string());
+                    let Some(uri) = entry["uri"]
+                        .as_str()
+                        .and_then(|uri| uri.strip_prefix("rho:id:"))
+                    else {
+                        continue;
+                    };
+                    let evidence = entry["evidence"].as_str().unwrap_or("");
+                    if !uri.is_empty() && evidence.starts_with("https://") {
+                        report.roots.insert(app.clone(), format!("rho:id:{uri}"));
                     }
                 }
             }
         }
     }
-    roots
+
+    // Verified install roots are usable on every network. A manifest from another genesis
+    // is ignored wholesale; an individual app needs finalized evidence.
+    let install = registry.join("install").join(format!("{network}.json"));
+    if let Some(value) = std::fs::read_to_string(&install)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    {
+        let manifest_genesis = value.get("genesisBlockHash").and_then(Value::as_str);
+        let genesis_matches = match (manifest_genesis, observed_genesis) {
+            // Older devnet manifests predate the genesis field; they remain local evidence.
+            (None, _) => network == "devnet",
+            (Some(recorded), Some(observed)) => recorded == observed,
+            (Some(_), None) => false,
+        };
+        if !genesis_matches {
+            report.previous_genesis.push(format!(
+                "install/{network}.json is bound to genesis {}",
+                manifest_genesis.unwrap_or("none")
+            ));
+        } else if let Some(apps) = value.get("apps").and_then(Value::as_object) {
+            for (app, entry) in apps {
+                if entry.get("verified").and_then(Value::as_bool) != Some(true)
+                    || entry.get("status").and_then(Value::as_str) != Some("verified")
+                {
+                    continue;
+                }
+                let Some(root) = entry.get("root").and_then(Value::as_str) else {
+                    continue;
+                };
+                let evidence = entry.get("evidence").cloned().unwrap_or(Value::Null);
+                if !root_is_usable(root, &evidence, network, observed_genesis) {
+                    continue;
+                }
+                if let Some(existing) = report.roots.get(app) {
+                    if existing != root {
+                        report.conflicts.push(format!(
+                            "{app}: release {existing} and install {root} disagree"
+                        ));
+                    }
+                    continue;
+                }
+                report.roots.insert(app.clone(), root.to_string());
+            }
+        }
+    }
+
+    // A devnet profile can still name its own verified roots when no install manifest exists.
+    if network == "devnet" && report.roots.is_empty() {
+        if let Ok(value) = read_json_file(&registry.join("networks").join("devnet.json")) {
+            if let Some(apps) = value.get("roots").and_then(Value::as_object) {
+                for (app, entry) in apps {
+                    if entry.get("verified").and_then(Value::as_bool) != Some(true) {
+                        continue;
+                    }
+                    if let Some(root) = entry
+                        .get("root")
+                        .or_else(|| entry.get("committedManifest"))
+                        .and_then(Value::as_str)
+                    {
+                        report.roots.insert(app.clone(), root.to_string());
+                    }
+                }
+            }
+        }
+    }
+    report
+}
+
+/// Merge one verified app into `registry/install/{network}.json`. A manifest bound to a
+/// different genesis is replaced rather than merged: its roots belong to another chain.
+fn record_install_app(
+    registry: &Path,
+    network: &str,
+    profile: &rhobuilder_chain::NetworkProfile,
+    observed: &rhobuilder_chain::NetworkObservation,
+    plan: &InstallPlan,
+    report: &InstallReport,
+    manifest_path: &Path,
+) -> Result<PathBuf, String> {
+    if !report.verified {
+        return Err(format!(
+            "{} is not verified; refusing to record it",
+            plan.app
+        ));
+    }
+    let genesis = observed
+        .genesis_block_hash
+        .as_deref()
+        .or(profile.genesis_block_hash.as_deref());
+    let network_id = observed
+        .network_id
+        .as_deref()
+        .or(profile.network_id.as_deref());
+    let path = registry.join("install").join(format!("{network}.json"));
+    let mut manifest = read_json_file(&path).unwrap_or_else(|_| {
+        json!({
+            "schema": "rhobuilder.install-manifest/v1",
+            "network": network,
+        })
+    });
+    let recorded_genesis = manifest.get("genesisBlockHash").and_then(Value::as_str);
+    let recorded_network = manifest.get("networkId").and_then(Value::as_str);
+    let same_chain = manifest.get("network").and_then(Value::as_str) == Some(network)
+        && recorded_genesis.is_none_or(|recorded| Some(recorded) == genesis)
+        && recorded_network.is_none_or(|recorded| Some(recorded) == network_id);
+    if same_chain {
+        // Older devnet manifests predate the genesis field; stamp it without dropping apps.
+        manifest["networkId"] = json!(network_id);
+        manifest["shardId"] = json!(observed
+            .shard_id
+            .as_deref()
+            .unwrap_or(profile.shard_id.as_str()));
+        manifest["genesisBlockHash"] = json!(genesis);
+    } else {
+        manifest = json!({
+            "schema": "rhobuilder.install-manifest/v1",
+            "network": network,
+            "networkId": network_id,
+            "shardId": observed.shard_id.as_deref().unwrap_or(profile.shard_id.as_str()),
+            "genesisBlockHash": genesis,
+            "apps": {},
+        });
+    }
+    let entry = json!({
+        "commit": plan.commit,
+        "root": report.root_uri,
+        "status": "verified",
+        "verified": true,
+        "steps": report.steps,
+        "evidence": report.root_evidence,
+        "manifest": manifest_path.display().to_string(),
+    });
+    let apps = manifest
+        .get_mut("apps")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("{} has no apps map", path.display()))?;
+    apps.insert(plan.app.clone(), entry);
+    let index = install_index(registry)?;
+    let installed = index.keys().all(|app| {
+        apps.get(app)
+            .and_then(|entry| entry.get("verified"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    manifest["status"] = json!(if installed { "installed" } else { "partial" });
+    // Drop the placeholder note once a real entry exists.
+    manifest.as_object_mut().map(|object| object.remove("note"));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(
+        &tmp,
+        serde_json::to_string_pretty(&manifest).map_err(|error| error.to_string())? + "\n",
+    )
+    .map_err(|error| format!("{}: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(path)
 }
 
 fn app_values(roots: &BTreeMap<String, String>, dummy: bool) -> BTreeMap<String, String> {
@@ -2652,6 +3397,11 @@ async fn wallet_balance(
     out: Option<&Path>,
     password_stdin: bool,
 ) -> ExitCode {
+    if network == "mainnet" {
+        if let Some((kind, message)) = mainnet_refusal(registry_path) {
+            return fail(json, &kind, Some("activation"), &message, 2);
+        }
+    }
     if !password_stdin {
         return fail(
             json,
@@ -2751,6 +3501,11 @@ async fn wallet_fund(
     allow_live: bool,
     confirm: Option<&str>,
 ) -> ExitCode {
+    if network == "mainnet" {
+        if let Some((kind, message)) = mainnet_refusal(registry_path) {
+            return fail(json, &kind, Some("activation"), &message, 2);
+        }
+    }
     if plan == execute {
         return fail(
             json,
@@ -2925,6 +3680,9 @@ async fn wallet_fund(
             5,
         );
     }
+    if let Some(code) = campaign_or_fail(json, registry_path, network, &profile, &observed, &[]) {
+        return code;
+    }
     match funding::faucet_drip(&endpoint, &address).await {
         Ok(value) => {
             if json {
@@ -2951,6 +3709,11 @@ async fn deploy_plan(
     network: &str,
     out: Option<&Path>,
 ) -> ExitCode {
+    if network == "mainnet" {
+        if let Some((kind, message)) = mainnet_refusal(registry_path) {
+            return fail(json, &kind, Some("activation"), &message, 2);
+        }
+    }
     if demo_project(project) {
         return demo_refusal(json);
     }
@@ -2974,7 +3737,21 @@ async fn deploy_plan(
         Ok(value) => value,
         Err(error) => return fail(json, "AppPlanError", None, &error, 2),
     };
-    let roots = network_roots(registry_path, network);
+    let root_resolution = network_roots_report(
+        registry_path,
+        network,
+        observed.genesis_block_hash.as_deref(),
+    );
+    if !root_resolution.conflicts.is_empty() {
+        return fail(
+            json,
+            "RootConflict",
+            Some("roots"),
+            &root_resolution.conflicts.join("; "),
+            3,
+        );
+    }
+    let roots = root_resolution.roots;
     let values = app_values(&roots, true);
     let preview =
         match executor::preview_with_terms(&plan, registry_path, Some(&contracts), &values) {
@@ -3072,6 +3849,7 @@ async fn deploy_execute(
     keys_path: Option<&Path>,
     wallet_path: Option<&Path>,
     password_stdin: bool,
+    legacy_signing: bool,
     allow_live: bool,
     confirm: Option<&str>,
     op_cache: Option<&Path>,
@@ -3084,6 +3862,11 @@ async fn deploy_execute(
             "deploy execute needs exactly one of --dry-run or --execute",
             2,
         );
+    }
+    if network == "mainnet" {
+        if let Some((kind, message)) = mainnet_refusal(registry_path) {
+            return fail(json, &kind, Some("activation"), &message, 2);
+        }
     }
     if demo_project(project) {
         return demo_refusal(json);
@@ -3104,11 +3887,28 @@ async fn deploy_execute(
         Ok(value) => value,
         Err(code) => return code,
     };
+    if let Some(code) = legacy_refusal(json, network, legacy_signing) {
+        return code;
+    }
     let (plan, contracts) = match app_plan(project) {
         Ok(value) => value,
         Err(error) => return fail(json, "AppPlanError", None, &error, 2),
     };
-    let roots = network_roots(registry_path, network);
+    let root_resolution = network_roots_report(
+        registry_path,
+        network,
+        observed.genesis_block_hash.as_deref(),
+    );
+    if !root_resolution.conflicts.is_empty() {
+        return fail(
+            json,
+            "RootConflict",
+            Some("roots"),
+            &root_resolution.conflicts.join("; "),
+            3,
+        );
+    }
+    let roots = root_resolution.roots;
     let values = app_values(&roots, true);
     let preview =
         match executor::preview_with_terms(&plan, registry_path, Some(&contracts), &values) {
@@ -3246,6 +4046,16 @@ async fn deploy_execute(
                 5,
             );
         }
+        if let Some(code) = campaign_or_fail(
+            json,
+            registry_path,
+            network,
+            &profile,
+            &observed,
+            std::slice::from_ref(&plan.app),
+        ) {
+            return code;
+        }
     }
     if roots.is_empty() {
         return fail(
@@ -3275,13 +4085,14 @@ async fn deploy_execute(
     let state_path = PathBuf::from(".ops")
         .join("state")
         .join(format!("{network}-{}.json", plan.app));
-    let op_cache = op_cache.map(Path::to_path_buf).unwrap_or_else(|| {
-        PathBuf::from(".ops")
-            .join("ops")
-            .join(format!("{network}-{}", plan.app))
-    });
+    let op_cache = op_cache
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_op_cache(network, &profile, Some(&plan.app)));
     let config = ExecutorConfig {
         network,
+        network_id: observed.network_id.as_deref(),
+        genesis_block_hash: observed.genesis_block_hash.as_deref(),
+        legacy_signing,
         node_url: &node_url,
         shard: &profile.shard_id,
         registry_root: registry_path,
@@ -3307,10 +4118,10 @@ async fn deploy_execute(
     let manifest = json!({
         "schema": "rhobuilder.app-deploy/v1",
         "network": network,
-        "app": plan.app,
+        "app": &plan.app,
         "identityDigest": identity_digest(&profile, &observed),
         "planDigest": plan_digest,
-        "report": report,
+        "report": &report,
     });
     let out = PathBuf::from("deployments").join(format!("{network}-{}.json", plan.app));
     if let Some(parent) = out.parent() {
@@ -3321,6 +4132,17 @@ async fn deploy_execute(
     let text = serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n";
     if let Err(error) = std::fs::write(&out, &text) {
         return fail(json, "Io", None, &error.to_string(), 2);
+    }
+    if let Err(error) = record_install_app(
+        registry_path,
+        network,
+        &profile,
+        &observed,
+        &plan,
+        &report,
+        &out,
+    ) {
+        return fail(json, "Io", Some("install"), &error, 2);
     }
     let project_out = project
         .join("deployments")
@@ -3355,6 +4177,21 @@ fn executor_error(json: bool, error: executor::ExecutorError) -> ExitCode {
     let (kind, code) = match &error {
         executor::ExecutorError::MissingKey(_) => ("MissingKey", 6),
         executor::ExecutorError::Gated(_) => ("LiveExecutionGated", 5),
+        executor::ExecutorError::SigningIdentity(_) => ("SigningIdentity", 5),
+        executor::ExecutorError::Chain(
+            rcash_sdk::rcash_chain::ChainError::SigningShardMismatch { .. }
+            | rcash_sdk::rcash_chain::ChainError::SigningNetworkMismatch { .. }
+            | rcash_sdk::rcash_chain::ChainError::GenesisMismatch { .. },
+        ) => ("IdentityMismatch", 5),
+        executor::ExecutorError::Chain(
+            rcash_sdk::rcash_chain::ChainError::CachedSigningDomainMismatch { .. },
+        ) => ("OpCacheSchemeMismatch", 5),
+        executor::ExecutorError::Chain(
+            rcash_sdk::rcash_chain::ChainError::SigningDomainUnconfigured { .. },
+        ) => ("SigningIdentity", 5),
+        executor::ExecutorError::Chain(
+            rcash_sdk::rcash_chain::ChainError::SigningDomainRefused { .. },
+        ) => ("SigningDomainRefused", 4),
         executor::ExecutorError::Unresolved { .. } => ("UnresolvedPlaceholder", 2),
         executor::ExecutorError::TermTooLarge { .. } => ("TermTooLarge", 2),
         executor::ExecutorError::State(_) => ("State", 2),
@@ -3373,6 +4210,8 @@ fn executor_error(json: bool, error: executor::ExecutorError) -> ExitCode {
         | executor::ExecutorError::NotFinalized { .. }
         | executor::ExecutorError::PartialRoot { .. }
         | executor::ExecutorError::Verification { .. } => ("InstallFailed", 1),
+        executor::ExecutorError::NotRun { .. } => ("NotRun", 2),
+        executor::ExecutorError::PreviousGenesis { .. } => ("PreviousGenesis", 3),
     };
     fail(json, kind, None, &error.to_string(), code)
 }
@@ -3990,6 +4829,7 @@ async fn registry_verify(json: bool, registry_path: &Path, network: &str) -> Exi
                 rhobuilder_chain::ProbeError::Http(_) => ("NodeUnavailable", 4),
                 rhobuilder_chain::ProbeError::BadResponse { .. } => ("BadResponse", 4),
                 rhobuilder_chain::ProbeError::IdentityMismatch { .. } => ("IdentityMismatch", 2),
+                rhobuilder_chain::ProbeError::SigningIdentity(_) => ("SigningIdentity", 5),
                 rhobuilder_chain::ProbeError::Io(_) | rhobuilder_chain::ProbeError::Json(_) => {
                     ("ProfileError", 2)
                 }
@@ -4077,6 +4917,7 @@ async fn chain_call(
     file: Option<&Path>,
     term_text: Option<&str>,
     execute: bool,
+    legacy_signing: bool,
     allow_live: bool,
     confirm: Option<&str>,
 ) -> ExitCode {
@@ -4087,6 +4928,9 @@ async fn chain_call(
         Ok(value) => value,
         Err(code) => return code,
     };
+    if let Some(code) = legacy_refusal(json, network, legacy_signing) {
+        return code;
+    }
     if network != "devnet" {
         if !allow_live {
             return fail(
@@ -4143,21 +4987,17 @@ async fn chain_call(
         Ok(key) => key,
         Err(error) => return fail(json, "MissingKey", Some("keys"), &error.to_string(), 6),
     };
-    let client = match ChainClient::new(profile.endpoint.clone().unwrap_or_default(), key) {
-        Ok(client) => client
-            .with_shard(profile.shard_id.clone())
-            .with_phlo(8_000_000, 1),
-        Err(error) => return fail(json, "ChainError", None, &error.to_string(), 4),
+    let client = match rhobuilder_chain::signing_client(&profile, key, 8_000_000, 1, legacy_signing)
+    {
+        Ok(client) => client,
+        Err(error) => return fail(json, "SigningIdentity", None, &error.to_string(), 5),
     };
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let op = format!("call:{}:{nonce}", digest_text(&term));
-    let cache = PathBuf::from(".ops")
-        .join("ops")
-        .join(network)
-        .join("calls");
+    let cache = default_op_cache(network, &profile, Some("calls"));
     let outcome = match client.deploy_term_cached(&term, &op, &cache).await {
         Ok(outcome) => outcome,
         Err(error) => return fail(json, "ChainError", None, &error.to_string(), 4),
@@ -5468,6 +6308,7 @@ async fn chain_probe(json: bool, registry: &Path, network: &str) -> ExitCode {
                 rhobuilder_chain::ProbeError::Http(_) => ("NodeUnavailable", 4),
                 rhobuilder_chain::ProbeError::BadResponse { .. } => ("BadResponse", 4),
                 rhobuilder_chain::ProbeError::IdentityMismatch { .. } => ("IdentityMismatch", 2),
+                rhobuilder_chain::ProbeError::SigningIdentity(_) => ("SigningIdentity", 5),
                 rhobuilder_chain::ProbeError::Io(_) | rhobuilder_chain::ProbeError::Json(_) => {
                     ("ProfileError", 2)
                 }
@@ -5547,6 +6388,22 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "identity_mismatch",
             Some("The node is not the network this plan or profile expects. Re-probe before planning."),
         ),
+        "SigningIdentity" => (
+            "signing_identity",
+            Some("The profile needs a non-empty shardId and a valid 64-hex genesisBlockHash before signing."),
+        ),
+        "LegacySigningRefused" => (
+            "legacy_signing",
+            Some("--legacy-signing is devnet-only; a live network must sign the D-1 genesis-bound preimage."),
+        ),
+        "OpCacheSchemeMismatch" => (
+            "op_cache_scheme",
+            Some("Delete the named operation-cache entry or use a fresh cache; never replay signed bytes from another scheme or genesis."),
+        ),
+        "SigningDomainRefused" => (
+            "signing_domain",
+            Some("The node refused the signature domain. Check that both client and node use D-1 for this genesis."),
+        ),
         "LiveExecutionGated" | "ConfirmationMismatch" => (
             "gated",
             Some("A live action needs explicit approval, a funded key and the printed confirmation token."),
@@ -5623,6 +6480,19 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "wallet",
             Some("The wallet file or password could not be used; re-enter it in the studio."),
         ),
+        "RootConflict" => (
+            "root_conflict",
+            Some("The client release and the install manifest name different roots. Stop and reconcile before deploying."),
+        ),
+        "CampaignMissing" | "CampaignIdentityMismatch" | "CampaignExpired" | "CampaignScope"
+        | "CampaignPinMismatch" => (
+            "campaign",
+            Some("A live write needs an approved campaign for this identity and window, with resolved pins and apps in scope."),
+        ),
+        "MainnetRefused" | "PrematureActivation" => (
+            "mainnet_refused",
+            Some("Mainnet has no live network. Run `rhobuilder registry activation --network mainnet` to see the unmet prerequisites."),
+        ),
         "MissingDependency" | "UnresolvedPlaceholder" | "InstallError" | "InstallFailed" => (
             "missing_dependency",
             Some("Install or verify the shared primitives that this app reuses before deploying it."),
@@ -5631,9 +6501,13 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "partial_root",
             Some("Stop and reconcile the existing root; do not redeploy a commodity primitive."),
         ),
-        "NodeUnavailable" | "BadResponse" | "Http" => (
+        "NodeUnavailable" | "BadResponse" | "Http" | "NotRun" => (
             "node_unavailable",
-            Some("The node is unreachable, unhealthy or rate-limited. Check the devnet/testnet status."),
+            Some("The node is unreachable, unhealthy or rate-limited. Check the devnet/testnet status; not_run is not a pass."),
+        ),
+        "PreviousGenesis" => (
+            "previous_genesis",
+            Some("This root was verified on an earlier genesis. Re-verify against the current genesis or drop the stale manifest."),
         ),
         "CallFailed" => (
             "call_failed",
@@ -5728,14 +6602,24 @@ mod tests {
     /// the read and write cases cannot observe each other's settings.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    fn write_registry_fixture(dir: &Path, profile: &Value, release: &Value, install: &Value) {
+        let networks = dir.join("networks");
+        let installs = dir.join("install");
+        std::fs::create_dir_all(&networks).expect("network registry");
+        std::fs::create_dir_all(&installs).expect("install registry");
+        std::fs::write(networks.join("testnet.json"), profile.to_string()).expect("profile");
+        std::fs::write(networks.join("testnet.release.json"), release.to_string())
+            .expect("release");
+        std::fs::write(installs.join("testnet.json"), install.to_string()).expect("install");
+    }
+
     #[test]
     fn testnet_roots_are_scoped_to_the_published_genesis() {
         let dir = tempfile::tempdir().expect("temporary registry");
-        let networks = dir.path().join("networks");
-        std::fs::create_dir(&networks).expect("network registry");
-        let mut profile = json!({
+        let genesis = "2".repeat(64);
+        let profile = json!({
             "networkId": "active", "shardId": "/testnet",
-            "genesisBlockHash": "2".repeat(64), "endpoint": "https://example.test",
+            "genesisBlockHash": genesis, "endpoint": "https://example.test",
             "roots": {"r-cash": {"committedManifest": "rho:id:old", "verified": false}}
         });
         let mut release = profile.clone();
@@ -5744,18 +6628,281 @@ mod tests {
             "r-gen": {"uri": "rho:id:current", "evidence": "https://example.test/witness"},
             "r-share": {"uri": "rho:id:no-evidence"}
         });
-        let write = |path, value: &Value| {
-            std::fs::write(networks.join(path), value.to_string()).expect("write fixture");
-        };
-        write("testnet.json", &profile);
-        write("testnet.release.json", &release);
+        let install = json!({
+            "schema": "rhobuilder.install-manifest/v1", "network": "testnet",
+            "networkId": "active", "shardId": "/testnet", "genesisBlockHash": genesis,
+            "apps": {}
+        });
+        write_registry_fixture(dir.path(), &profile, &release, &install);
+        let report = network_roots_report(dir.path(), "testnet", Some(&genesis));
         assert_eq!(
-            network_roots(dir.path(), "testnet"),
+            report.roots,
             BTreeMap::from([("r-gen".to_owned(), "rho:id:current".to_owned())])
         );
-        profile["genesisBlockHash"] = json!("1".repeat(64));
-        write("testnet.json", &profile);
-        assert!(network_roots(dir.path(), "testnet").is_empty());
+        assert!(report.conflicts.is_empty());
+        assert!(report.previous_genesis.is_empty());
+
+        let other = "1".repeat(64);
+        let report = network_roots_report(dir.path(), "testnet", Some(&other));
+        assert!(report.roots.is_empty());
+        assert!(!report.previous_genesis.is_empty());
+    }
+
+    #[test]
+    fn verified_install_roots_need_finalized_evidence_from_the_current_genesis() {
+        let dir = tempfile::tempdir().expect("temporary registry");
+        let genesis = "3".repeat(64);
+        let profile = json!({
+            "networkId": "active", "shardId": "/testnet",
+            "genesisBlockHash": genesis, "endpoint": "https://example.test"
+        });
+        let mut release = profile.clone();
+        release["schema"] = json!("rholo.client-release/v1");
+        release["roots"] = json!({});
+        let install = json!({
+            "schema": "rhobuilder.install-manifest/v1", "network": "testnet",
+            "networkId": "active", "shardId": "/testnet", "genesisBlockHash": genesis,
+            "apps": {
+                "r-cash": {
+                    "root": "rho:id:verified", "status": "verified", "verified": true,
+                    "evidence": {"finalized": true, "genesisBlockHash": genesis, "deployId": "abc"}
+                },
+                "r-gen": {
+                    "root": "rho:id:unfinalized", "status": "verified", "verified": true,
+                    "evidence": {"finalized": false, "genesisBlockHash": genesis, "deployId": "def"}
+                }
+            }
+        });
+        write_registry_fixture(dir.path(), &profile, &release, &install);
+        let report = network_roots_report(dir.path(), "testnet", Some(&genesis));
+        assert_eq!(
+            report.roots,
+            BTreeMap::from([("r-cash".to_owned(), "rho:id:verified".to_owned())])
+        );
+
+        let other = "4".repeat(64);
+        let report = network_roots_report(dir.path(), "testnet", Some(&other));
+        assert!(report.roots.is_empty());
+        assert!(!report.previous_genesis.is_empty());
+    }
+
+    #[test]
+    fn a_release_install_root_conflict_is_reported() {
+        let dir = tempfile::tempdir().expect("temporary registry");
+        let genesis = "5".repeat(64);
+        let profile = json!({
+            "networkId": "active", "shardId": "/testnet",
+            "genesisBlockHash": genesis, "endpoint": "https://example.test"
+        });
+        let mut release = profile.clone();
+        release["schema"] = json!("rholo.client-release/v1");
+        release["roots"] = json!({
+            "r-gen": {"uri": "rho:id:release", "evidence": "https://example.test/witness"}
+        });
+        let install = json!({
+            "schema": "rhobuilder.install-manifest/v1", "network": "testnet",
+            "networkId": "active", "shardId": "/testnet", "genesisBlockHash": genesis,
+            "apps": {
+                "r-gen": {
+                    "root": "rho:id:install", "status": "verified", "verified": true,
+                    "evidence": {"finalized": true, "genesisBlockHash": genesis, "deployId": "abc"}
+                }
+            }
+        });
+        write_registry_fixture(dir.path(), &profile, &release, &install);
+        let report = network_roots_report(dir.path(), "testnet", Some(&genesis));
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(
+            report.roots.get("r-gen").map(String::as_str),
+            Some("rho:id:release")
+        );
+    }
+
+    fn campaign_fixture(
+        dir: &Path,
+        campaign: &Value,
+    ) -> (
+        rhobuilder_chain::NetworkProfile,
+        rhobuilder_chain::NetworkObservation,
+    ) {
+        let genesis = "6".repeat(64);
+        let profile: rhobuilder_chain::NetworkProfile = serde_json::from_value(json!({
+            "network": "testnet", "chain": "rholo",
+            "networkId": "active", "shardId": "/testnet",
+            "genesisBlockHash": genesis, "endpoint": "https://example.test",
+            "status": "live", "deploy": "gated"
+        }))
+        .expect("profile");
+        let observed = rhobuilder_chain::NetworkObservation {
+            endpoint: "https://example.test".into(),
+            network_id: Some("active".into()),
+            shard_id: Some("/testnet".into()),
+            node_version: None,
+            node_build: None,
+            height: None,
+            finalized_height: None,
+            genesis_block_hash: Some(genesis),
+            status: json!({}),
+            capabilities: json!({}),
+            shards: json!({}),
+        };
+        std::fs::create_dir_all(dir.join("campaigns")).expect("campaigns");
+        std::fs::create_dir_all(dir.join("install")).expect("install");
+        std::fs::write(dir.join("campaigns/testnet.json"), campaign.to_string()).expect("campaign");
+        std::fs::write(
+            dir.join("install/index.json"),
+            json!({"apps": {"r-cash": "49b441dea4f5561992387ed670ab263fcd5dd164"}}).to_string(),
+        )
+        .expect("index");
+        (profile, observed)
+    }
+
+    fn approved_campaign() -> Value {
+        json!({
+            "schema": "rhobuilder.campaign/v1", "network": "testnet",
+            "networkId": "active", "shardId": "/testnet",
+            "genesisBlockHash": "6".repeat(64), "status": "approved",
+            "approvalReference": "ticket-1", "approvedBy": "maintainer",
+            "approvedAt": "2026-12-06T00:00:00Z",
+            "window": {"startUnix": 900, "endUnix": 1100},
+            "apps": ["r-cash"],
+            "pins": {"r-cash": "49b441dea4f5561992387ed670ab263fcd5dd164"},
+            "spend": {"maxDrops": 30000000}
+        })
+    }
+
+    #[test]
+    fn campaign_gate_requires_an_approved_identity_window_scope_and_pins() {
+        let dir = tempfile::tempdir().expect("registry");
+        let (profile, observed) = campaign_fixture(dir.path(), &approved_campaign());
+        let requested = vec!["r-cash".to_string()];
+        assert!(campaign_gate(
+            dir.path(),
+            "testnet",
+            &profile,
+            Some(&observed),
+            &requested,
+            1000
+        )
+        .is_ok());
+
+        let mut wrong_genesis = approved_campaign();
+        wrong_genesis["genesisBlockHash"] = json!("7".repeat(64));
+        std::fs::write(
+            dir.path().join("campaigns/testnet.json"),
+            wrong_genesis.to_string(),
+        )
+        .expect("campaign");
+        assert_eq!(
+            campaign_gate(
+                dir.path(),
+                "testnet",
+                &profile,
+                Some(&observed),
+                &requested,
+                1000
+            )
+            .expect_err("identity")
+            .0,
+            "CampaignIdentityMismatch"
+        );
+
+        std::fs::write(
+            dir.path().join("campaigns/testnet.json"),
+            approved_campaign().to_string(),
+        )
+        .expect("campaign");
+        assert_eq!(
+            campaign_gate(
+                dir.path(),
+                "testnet",
+                &profile,
+                Some(&observed),
+                &requested,
+                2000
+            )
+            .expect_err("expired")
+            .0,
+            "CampaignExpired"
+        );
+        assert_eq!(
+            campaign_gate(
+                dir.path(),
+                "testnet",
+                &profile,
+                Some(&observed),
+                &["r-gen".to_string()],
+                1000
+            )
+            .expect_err("scope")
+            .0,
+            "CampaignScope"
+        );
+
+        let mut tbd = approved_campaign();
+        tbd["pins"]["r-cash"] = json!("TBD-review-required");
+        std::fs::write(dir.path().join("campaigns/testnet.json"), tbd.to_string())
+            .expect("campaign");
+        assert_eq!(
+            campaign_gate(
+                dir.path(),
+                "testnet",
+                &profile,
+                Some(&observed),
+                &requested,
+                1000
+            )
+            .expect_err("pin")
+            .0,
+            "CampaignPinMismatch"
+        );
+
+        std::fs::remove_file(dir.path().join("campaigns/testnet.json")).expect("remove");
+        assert_eq!(
+            campaign_gate(
+                dir.path(),
+                "testnet",
+                &profile,
+                Some(&observed),
+                &requested,
+                1000
+            )
+            .expect_err("missing")
+            .0,
+            "CampaignMissing"
+        );
+    }
+
+    #[test]
+    fn mainnet_activation_names_unmet_prerequisites_and_detects_a_premature_flip() {
+        let dir = tempfile::tempdir().expect("registry");
+        let networks = dir.path().join("networks");
+        std::fs::create_dir_all(&networks).expect("networks");
+        let mainnet = json!({
+            "schema": "rhobuilder.network/v1", "network": "mainnet", "chain": "rholo",
+            "networkId": null, "shardId": "/root", "genesisBlockHash": null,
+            "endpoint": null, "status": "unavailable", "deploy": "refused",
+            "faucet": null, "roots": {}
+        });
+        std::fs::write(networks.join("mainnet.json"), mainnet.to_string()).expect("profile");
+        std::fs::write(
+            networks.join("mainnet.activation.json"),
+            include_str!("../../../registry/networks/mainnet.activation.json"),
+        )
+        .expect("activation");
+        let report = mainnet_activation_report(dir.path());
+        assert_eq!(report["ready"].as_bool(), Some(false));
+        assert_eq!(report["refused"].as_bool(), Some(true));
+        assert_eq!(report["prematureActivation"].as_bool(), Some(false));
+        assert_eq!(report["unmet"].as_array().map(Vec::len), Some(8));
+
+        let mut flipped = mainnet;
+        flipped["deploy"] = json!("gated");
+        std::fs::write(networks.join("mainnet.json"), flipped.to_string()).expect("profile");
+        assert_eq!(
+            mainnet_activation_report(dir.path())["prematureActivation"].as_bool(),
+            Some(true)
+        );
     }
 
     #[test]
@@ -5765,6 +6912,10 @@ mod tests {
             "OutsideWorkspace",
             "IdentityMismatch",
             "NetworkGated",
+            "SigningIdentity",
+            "LegacySigningRefused",
+            "OpCacheSchemeMismatch",
+            "SigningDomainRefused",
             "ProfileError",
             "NoEndpoint",
             "LiveExecutionGated",
@@ -5774,6 +6925,14 @@ mod tests {
             "MissingKey",
             "Keystore",
             "MissingDependency",
+            "RootConflict",
+            "CampaignMissing",
+            "CampaignIdentityMismatch",
+            "CampaignExpired",
+            "CampaignScope",
+            "CampaignPinMismatch",
+            "MainnetRefused",
+            "PrematureActivation",
             "UnresolvedPlaceholder",
             "InstallError",
             "InstallFailed",
@@ -5782,6 +6941,8 @@ mod tests {
             "NodeUnavailable",
             "BadResponse",
             "Http",
+            "NotRun",
+            "PreviousGenesis",
             "CallFailed",
             "FundingError",
             "TermTooLarge",
@@ -6025,6 +7186,46 @@ mod tests {
         ])
         .expect("parse");
         assert!(cli.json);
+    }
+
+    #[test]
+    fn cli_parses_legacy_signing_on_signed_commands() {
+        assert!(Cli::try_parse_from([
+            "rhobuilder",
+            "baseline",
+            "run",
+            "--network",
+            "devnet",
+            "--dry-run",
+            "--legacy-signing",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "rhobuilder",
+            "deploy",
+            "execute",
+            "--project",
+            "app",
+            "--network",
+            "devnet",
+            "--dry-run",
+            "--legacy-signing",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "rhobuilder",
+            "chain",
+            "call",
+            "--network",
+            "devnet",
+            "--keys",
+            "keys.json",
+            "--term",
+            "Nil",
+            "--execute",
+            "--legacy-signing",
+        ])
+        .is_ok());
     }
 
     #[test]

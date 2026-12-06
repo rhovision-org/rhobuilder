@@ -10,6 +10,19 @@
     "approvedBy": "REQUIRED",
     "approvedAt": "REQUIRED"
   },
+  "sdk": {
+    "signingScheme": "domainV1",
+    "sdkRev": "REQUIRED: reviewed D-1 rcash-sdk commit",
+    "builderCommit": "REQUIRED"
+  },
+  "node": {
+    "artifactSha256": "REQUIRED",
+    "httpAdmission": {
+      "status": "not_run",
+      "issue": "https://github.com/rhovision-org/rholo/issues/729",
+      "evidence": ""
+    }
+  },
   "pins": {
     "r-cash": "REQUIRED",
     "r-gen": "REQUIRED",
@@ -35,6 +48,20 @@
     "dripsRequired": 1,
     "note": "One 0.3 REV drip per address; consolidation and any additional spend need separate approval."
   },
+  "deploys": {
+    "r-cash": {
+      "status": "not_run",
+      "root": "",
+      "deployId": "",
+      "inclusionBlockHash": "",
+      "inclusionBlockNumber": null,
+      "finalized": false
+    },
+    "r-gen": { "status": "not_run" },
+    "r-sure": { "status": "not_run" },
+    "r-share": { "status": "not_run" },
+    "r-print": { "status": "not_run" }
+  },
   "steps": [
     { "step": "baseline plan", "status": "not_run", "evidence": "" },
     { "step": "baseline run --execute", "status": "not_run", "evidence": "" },
@@ -44,7 +71,10 @@
     "identity": "not_run",
     "funding_arithmetic": "not_run",
     "partial_root": "not_run",
-    "root_resolve": "not_run"
+    "root_resolve": "not_run",
+    "wrong_genesis_refusal": "not_run",
+    "legacy_signing_refusal": "not_run",
+    "unattested_root_refusal": "not_run"
   },
   "notes": [
     "This is a template, not evidence. Do not fill it in until an approved campaign actually runs.",

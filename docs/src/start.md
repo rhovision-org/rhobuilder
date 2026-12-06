@@ -110,7 +110,7 @@ address. See [Wallet and deploys](wallet.md), [Public testnet](baseline.md) and
 - P6 testnet: plan/dry-run/executor are implemented; the first release is read-only and
   live signing is gated and has not run. The December 4 client release publishes no
   verified application roots, including r-cash account-factory. See
-  [Public testnet](baseline.md#first-release-scope).
+  [Public testnet](baseline.md#signed-path-status).
 - Generated scaffolds are not finished apps. `owed` is a real status; `proved-model` is a
   shallow model, never a Rholang refinement.
 

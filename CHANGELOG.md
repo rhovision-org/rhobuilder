@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Unblock the signed write path behind the existing live gates. Adopt the D-1-capable
+  `rcash-sdk` (`a27e3a8…`), pin the trusted network/shard/genesis from the registry, refuse
+  a missing or mismatched identity before signing, segment operation caches by genesis and
+  make `--legacy-signing` an explicit devnet-only opt-in. Root verification now requires a
+  finalized block and records the deploy id, block hash/number, scheme and genesis; verified
+  install roots are consumed as dependencies, a previous-genesis manifest is ignored and a
+  release/install disagreement is `RootConflict`. Live writes additionally need an approved
+  `registry/campaigns/<network>.json` for the exact identity, window, apps, spend and pins.
+  `baseline preflight` reports SDK, HTTP-admission, campaign, stage, root and pin blockers;
+  `make d1-node-test` qualifies a disposable patched node without touching public testnet.
+- Add the mainnet activation gate. `registry/networks/mainnet.activation.json` and
+  `rhobuilder registry activation --network mainnet` recompute eight prerequisites from
+  files without HTTP; every mainnet write path returns `MainnetRefused` with the unmet
+  names. The profile stays `unavailable`/`refused`, and a premature flip fails
+  `registry-check`. See [Mainnet](docs/src/mainnet.md).
+- Public testnet live remains **not run**: rholo#729 is open, the client release publishes
+  no verified roots and HTTP admission is `pending`. The D-1 and campaign work makes a
+  single-app signed campaign executable once those external prerequisites and the TBD pins
+  land.
 - Make studio disconnects and sign-out explicit for issue #23. A tab that wakes from sleep,
   restores from bfcache or loses its connection probes `/rhobuilder/api/health`, asks DSH to
   reconnect when it is not connected, and blocks the composer. Reconnecting, offline,
@@ -17,12 +36,13 @@
   and work is saved.
 - Declare the first release's public-testnet scope as read-only. `chain probe`,
   `registry verify`, `baseline preflight`, `baseline plan` and `baseline run --dry-run`
-  are supported without a key, signing or POST; signed writes are deferred. Record the
+  are supported without a key, signing or POST; signed writes were deferred at this point
+  and are superseded by the D-1/campaign entry above. Record the
   December 4 identity qualification (`testnet-c21611d1de2d748`, genesis
   `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3`, node build
   `f7517ee122689f29a1448380dd881e30d3b44b5d`, client release binary SHA-256
   `0a2b7fdce8ba9036b40e58a05bde46e2b1a7a8799e1ef94fa5f8b3ceb31c6b35`) and keep live
-  signing gated. See [Public testnet](docs/src/baseline.md#first-release-scope).
+  signing gated. See [Public testnet](docs/src/baseline.md#signed-path-status).
 - Add repository governance and a documentation-claim gate. `docs/claims.toml` declares
   page spans with probe names; `tools/check_doc_claims.py` substitutes measured counts,
   fails on a zero probe, refuses a declaration that carries a value, and checks referenced

@@ -35,10 +35,11 @@ production deployment service.
 
 ## Has the public testnet campaign run?
 
-No signed public-testnet deploy, faucet spend or consolidation has run. The first release
-is read-only; the December 4 client release publishes no verified application roots, and
-r-share/r-print pins are `TBD-review-required`. See
-[Public testnet](baseline.md#first-release-scope).
+No signed public-testnet deploy, faucet spend or consolidation has run. The D-1 signing
+client and the single-app campaign path are implemented, but public live is still blocked:
+rholo#729 is open, HTTP admission is `pending`, the December 4 client release publishes no
+verified application roots, and r-share/r-print pins are `TBD-review-required`. See
+[Public testnet](baseline.md#signed-path-status).
 
 ## What do P5 and P6 mean?
 
