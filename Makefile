@@ -85,6 +85,10 @@ baseline-preflight:
 devnet-status:
 	$(PY) tools/devnet.py status --json
 
+# Explicit, manual qualification against a disposable patched node. Not part of `check`.
+d1-node-test:
+	$(PY) tools/d1_node_test.py
+
 design-check:
 	$(CARGO) run -q -p rhobuilder-cli -- --json design check --path $(DESIGN)
 

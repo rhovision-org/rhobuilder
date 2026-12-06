@@ -68,6 +68,15 @@ and docs. A release package is built and self-tested on every run. The docs job 
 links, bad anchors, a second status table, a missing mode guide and a missing built
 `docs/book`.
 
+## Signed-path tests
+
+The signing-domain tests use a mock HTTP node and never sign against public testnet. They
+cover a D-1 signature posted for the configured genesis, a wrong-genesis refusal with no
+deploy POST, a legacy signature rejected by a D-1 node, a cached body from another genesis
+refused, and a 429 reported as `not_run`. `make d1-node-test` is an explicit, manual
+qualification against a disposable patched node; without `RHOLO_D1_NODE` it reports
+`not_run` and exits 2, and it is not part of `make check`.
+
 ## Traceability
 
 `rhobuilder trace` reads `design.json` and the generated flow/arm registers. It reports

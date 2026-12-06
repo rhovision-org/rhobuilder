@@ -35,6 +35,7 @@
 - [Hosting on a server](hosting.md)
 - [Local devnet](devnet.md)
 - [Public testnet](baseline.md)
+- [Mainnet](mainnet.md)
 - [MCP server](mcp.md)
 - [Command reference](command-reference.md)
 - [Troubleshooting](troubleshooting.md)

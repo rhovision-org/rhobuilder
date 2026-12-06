@@ -26,13 +26,15 @@ roadmap by default.
 
 ## Next
 
-- Execute the deferred signed-write prerequisites for the first release: adopt the
-  D-1-capable r-cash SDK ([r-cash#12](https://github.com/rhovision-org/r-cash/issues/12)),
+- The D-1 SDK and the single-app signed path are implemented. Remaining before public live:
   complete Testnet HTTP admission
   ([rholo#729](https://github.com/rhovision-org/rholo/issues/729)), verify application roots
-  at a finalized block, then record an approved signed campaign. Until then the first
-  release stays read-only; see
-  [Public testnet](baseline.md#first-release-scope).
+  at a finalized block, resolve the TBD pins, then run an approved campaign and record its
+  evidence. Until then public live stays gated; see
+  [Public testnet](baseline.md#signed-path-status).
+- Complete the mainnet activation gate after a live network exists; the checklist and
+  refusal are implemented, and the profile flip remains a separate reviewed change. See
+  [Mainnet](mainnet.md).
 - Close the TBD registry pins so `provenance verify --strict` can reach `verified` for
   every booked primitive.
 - Decide whether a release stage should require a distinct reviewer when the actor is a

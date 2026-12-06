@@ -11,6 +11,13 @@
     "repo": "rhovision-org/rholo",
     "rev": "841cb842876369deaa63e3b3e26c20d60e6c74c6"
   },
+  "sdk": {
+    "r-cash": {
+      "repo": "rhovision-org/r-cash",
+      "rev": "a27e3a8227767cab2237c778aa59c4aa3c94b8cc",
+      "note": "D-1 signing client; the installed contract source keeps the sibling pin"
+    }
+  },
   "siblings": {
     "r-cash": {
       "repo": "rhovision-org/r-cash",

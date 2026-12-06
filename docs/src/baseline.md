@@ -21,10 +21,39 @@ blockers remain. The campaign evidence template is
 `docs/src/evidence/testnet-campaign.template.json`; it is not evidence and must not be
 filled until an approved campaign actually runs.
 
-## First-release scope
+## Signed-path status
 
-The first release declares **read-only public-testnet support**. The supported operations
-are:
+The D-1 SDK is adopted: `rcash-sdk` is pinned to `a27e3a8…`, signed writes use Rholo's
+genesis-bound preimage, the client refuses a missing, malformed or mismatched
+network/shard/genesis before signing, and `--legacy-signing` is an explicit devnet-only
+opt-in. Root verification now requires a finalized block and records the deploy id, block
+hash/number, scheme and genesis. A verified single app can write
+`registry/install/testnet.json` with that evidence.
+
+The signed single-app path is **implemented and locally qualifiable, but not run on public
+testnet**. The published profile keeps `deploy: gated`; mainnet stays `refused`. A live
+write still needs `--allow-live`, the confirmation token, the stage gate, the wallet
+boundary and an approved campaign for the exact identity and window.
+
+Public live remains blocked until:
+
+1. **rholo#729 completes.** The patched node must be deployed to public testnet, a smoke
+   deploy must reach finality, and the client manifest must be republished. Until then
+   `testnet.release.json.httpAdmission.status` is `pending` and preflight reports a
+   blocker.
+2. **Application roots are verified at a finalized block.** A root, or a whole manifest,
+   bound to a previous genesis is ignored. A release/install disagreement is a
+   `RootConflict` and stops the plan.
+3. **The pins are resolved.** `r-share`, `r-print` and `r-bridge` remain
+   `TBD-review-required`; all-five stays blocked.
+4. **An approved campaign exists.** `registry/campaigns/testnet.json` must be `approved`,
+   name the observed identity, the current window, the app scope, resolved pins and a spend
+   bound. The template is not an approval.
+5. **The signed window is recorded.** The campaign evidence must name the SDK and builder
+   commits, node artifact digest, genesis, per-app deploy id, inclusion block, finalized
+   success and the wrong-genesis, legacy and unattested-root refusal controls.
+
+The read-only operations remain available and need no key:
 
 - `rhobuilder --json chain probe --network testnet` — read `/api/v1/status`,
   `/api/blocks/0/0`, `/api/v1/capabilities`, `/api/v1/shards` and
@@ -32,35 +61,12 @@ are:
   It loads no key, signs nothing and sends no POST.
 - `rhobuilder --json registry verify --network testnet` — the same read-only identity
   comparison plus manifest-claim reporting. It is not a root proof.
-- `rhobuilder --json baseline preflight --network testnet` — a registry-only pins, roots,
-  funding and blocker report. It exits 1 while blockers remain.
+- `rhobuilder --json baseline preflight --network testnet [--project <path>] [--probe]` —
+  a pins, roots, SDK, admission, campaign, stage, funding and blocker report. It exits 1
+  while blockers remain.
 - `rhobuilder --json baseline plan --network testnet` and
   `rhobuilder --json baseline run --network testnet --dry-run` — planning and dry-run only;
   the dry-run loads no key, produces no signed bytes and sends no POST.
-
-Signed writes are **deferred for the first release**. The pinned r-cash SDK (`49b441d…`)
-still signs the historical deploy preimage; D-1 signing is tracked in
-[r-cash#12](https://github.com/rhovision-org/r-cash/issues/12). Testnet HTTP admission is
-tracked in [rholo#729](https://github.com/rhovision-org/rholo/issues/729). The client
-release publishes no verified application roots for the December 4 genesis. The published
-profile keeps `deploy: gated`; mainnet stays `refused`. Live signing remains behind
-`--allow-live`, the confirmation token, the stage gate and the wallet boundary in
-[Security model](security.md). No signed integration owner is named while the signed path
-is out of scope.
-
-Live signing stays gated until the
-[#26](https://github.com/rhovision-org/rhobuilder/issues/26) checks pass:
-
-1. Adopt a D-1-capable r-cash SDK and validate the reviewed client release pins with the
-   CLI from the qualification environment.
-2. Verify each required application root and its keys against the current genesis at a
-   finalized block. A missing, partial or previous-genesis root keeps that dependency
-   unavailable.
-3. Complete the Testnet HTTP admission rollout.
-4. In an approved window, execute the signed path with a funded disposable wallet and
-   record the SDK and builder commits, node artifact digest, genesis, deploy ID, inclusion
-   block and finalized success, plus the identity-mismatch and unattested-root refusal
-   checks.
 
 ## Read-only qualification
 
@@ -130,13 +136,15 @@ no verified application roots for the December 4 genesis. Verify existing roots 
 keys at a finalized block before adoption. A partial candidate stops the campaign and requires
 manual reconciliation.
 
-The pinned r-cash SDK still signs the historical deploy preimage. Updating the testnet identity
-qualifies read-only probes. A signed campaign on the current chain requires D-1 signing support,
-HTTP admission support, and a separate approved execution window.
+The D-1 signing client is adopted, but the public endpoint has not passed the
+[#729](https://github.com/rhovision-org/rholo/issues/729) rollout. A signed campaign on the
+current chain therefore still needs the public HTTP admission result and a separate approved
+execution window.
 
 ## Pins and notes
 
-- r-cash `49b441d`, r-gen `bcc840c`, r-sure `0da5d04`.
+- r-cash source `49b441d` (installed terms) and D-1 SDK `a27e3a8` (signing client);
+  r-gen `bcc840c`, r-sure `0da5d04`.
 - r-share `7114acb` and r-print `a2d91b3` are local HEADs recorded as
   `TBD-review-required`; live use needs a maintainer pin or explicit approval.
 - r-sure’s config names r-gen `c0ae67d`; the baseline uses `bcc840c`. Prove the adapter on

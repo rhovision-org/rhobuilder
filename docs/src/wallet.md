@@ -59,9 +59,11 @@ Balance reads use an exploratory rholang query; they never sign and never need t
 3. The result is a normal `rhobuilder.deploy-execute/v1` envelope. Manifests still land under
    `deployments/` and the project's `deployments/`.
 
-Testnet requires the confirmation token and a funded address. Mainnet is refused by the
-profile before any HTTP. The studio never signs itself, never transfers REV, and never
-offers staking or transaction history.
+Testnet requires an approved campaign for the exact identity and window, the confirmation
+token and a funded address. The signer uses the D-1 genesis-bound preimage and refuses a
+missing or mismatched genesis before signing. Mainnet is refused before any HTTP and names
+its unmet activation prerequisites. The studio never signs itself, never transfers REV, and
+never offers staking or transaction history.
 
 ## CLI
 

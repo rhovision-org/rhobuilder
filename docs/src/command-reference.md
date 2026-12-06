@@ -30,7 +30,7 @@ Read-only except the explicitly gated `call`.
 | `probe` | `--network` | Identity/capabilities probe; no signing or exploratory deploy. |
 | `status` | `--network` | Raw node status. |
 | `deploy-status` | `--network`, `--deploy-id` | Read one deploy by id. |
-| `call` | `--network`, `--keys`, `--file`/`--term`, `--execute`, `--allow-live`, `--confirm` | Signed term for local suites; CLI-only. |
+| `call` | `--network`, `--keys`, `--file`/`--term`, `--execute`, `--legacy-signing`, `--allow-live`, `--confirm` | Signed term for local suites; CLI-only. `--legacy-signing` is devnet-only. |
 
 ### `wallet`
 
@@ -57,6 +57,7 @@ is decrypted in-process and the deploy gate is unchanged. See [Wallet and deploy
 | `get` | `--id` | Show one primitive. |
 | `graph` | `--root`, `--depth` | Show the reuse graph around a vertex. |
 | `verify` | `--network` | Probe identity and check catalog claims. |
+| `activation` | `--network mainnet` | File-only mainnet activation checklist; names unmet prerequisites; never contacts a node. |
 | `drift` | `--source-root`, `--strict` | Compare catalog pins with sibling checkouts; TBD pins or absent checkouts exit 3. |
 
 ### `design`
@@ -80,14 +81,16 @@ and `source`.
 | Command | Key flags | Purpose |
 |---|---|---|
 | `plan` | `--network`, `--apps` | Read-only plan plus rendered vendored steps. |
-| `preflight` | `--network`, `--strict` | Testnet pins/roots/funding/blockers; no writes. |
+| `preflight` | `--network`, `--strict`, `--project`, `--probe` | Testnet pins/roots/SDK/admission/campaign/stage/funding/blockers; no writes. |
 | `keygen` | `--network`, `--out`, `--force` | Generate ops keys; secrets are never printed. |
 | `fund` | `--network`, `--keys`, `--plan`, `--execute`, `--allow-live`, `--confirm` | Devnet validator transfer or testnet faucet plan. |
-| `run` | `--network`, `--keys`, `--dry-run`, `--execute`, `--allow-live`, `--confirm`, `--apps`, `--op-cache`, `--min-lock-blocks` | Install/adopt the all-five graph. |
-| `verify` | `--network`, `--deep`, `--keys`, `--allow-live`, `--confirm` | Identity/catalog claims; `--deep` signs Root reads. |
+| `run` | `--network`, `--keys`, `--dry-run`, `--execute`, `--legacy-signing`, `--allow-live`, `--confirm`, `--apps`, `--op-cache`, `--min-lock-blocks` | Install/adopt the all-five graph. |
+| `verify` | `--network`, `--deep`, `--keys`, `--legacy-signing`, `--allow-live`, `--confirm` | Identity/catalog claims; `--deep` signs Root reads and requires finalized success. |
 
 `preflight` is testnet-only. It exits 1 whenever blockers remain; `--strict` is accepted
-for compatibility and does not change the outcome.
+for compatibility and does not change the outcome. `--probe` adds live identity failures;
+`--project` adds the stage gate. The signed single-app and all-five paths additionally
+require an approved `registry/campaigns/<network>.json` for the exact identity and window.
 
 ### `formal`
 
@@ -103,7 +106,7 @@ for compatibility and does not change the outcome.
 | Command | Key flags | Purpose |
 |---|---|---|
 | `plan` | `--project`, `--network`, `--out` | Read-only app plan; refuses duplicates, missing dependencies (exit 3), identity mismatch, mainnet and — on testnet/mainnet for a non-demo project — a missing current MVP/release stage record (`StageGate`, exit 5). `--out` saves the envelope for `execute --plan`. |
-| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. `--plan` is the file saved by `deploy plan --out`. |
+| `execute` | `--project`, `--network`, `--plan`, `--dry-run`, `--execute`, `--keys` or `--wallet --password-stdin`, `--legacy-signing`, `--allow-live`, `--confirm`, `--op-cache` | Signed app deploy; the CLI decrypts the wallet in-process and applies the live gate. `--plan` is the file saved by `deploy plan --out`. |
 
 ### `project status`
 

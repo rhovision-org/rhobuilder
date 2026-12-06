@@ -10,5 +10,6 @@
   "deploy": "refused",
   "faucet": null,
   "refuseReason": "no live rhovision rholo mainnet exists",
+  "activationProfile": "networks/mainnet.activation.json",
   "roots": {}
 }

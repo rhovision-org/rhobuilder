@@ -88,9 +88,15 @@ check did not execute.
 | `NoFaucet` / `NoEndpoint` | The network has no public faucet or no live endpoint (mainnet today). | Fund the address by transfer, or wait for a live profile. |
 | `WalletExists` | Creating/importing would replace an existing wallet. | Reuse the existing wallet or pass `--force` from the CLI after backing it up. |
 | Wallet says no key after import | The encrypted wallet is present but locked. | Unlock with the wallet password; the address alone is public. |
-| Exit 5 on `--execute` | Missing `--allow-live`, funded key or confirmation token. | Run the dry-run, get approval, then pass the exact token. |
-| Testnet preflight has blockers | No verified application roots and TBD pins; signed writes are deferred. | Keep the first-release path read-only; resolve pins and verify roots before a signed campaign. |
-| Mainnet refused | No live rhovision mainnet. | Read-only profile only. |
+| Exit 5 on `--execute` | Missing `--allow-live`, funded key, confirmation token or approved campaign. | Run the dry-run, get approval, commit the campaign for this identity/window, then pass the exact token. |
+| `SigningIdentity` / `IdentityMismatch` | The profile has no usable genesis/shard pin, or the node reports a different network/shard/genesis. | Fix the profile identity or re-probe; no signed bytes are sent. |
+| `OpCacheSchemeMismatch` | A cached signed body came from another scheme or genesis. | Use a fresh `--op-cache`; do not replay the old entry. |
+| `LegacySigningRefused` | `--legacy-signing` was used on testnet/mainnet. | It is devnet-only; live networks sign the D-1 preimage. |
+| `RootConflict` | The client release and install manifest name different roots. | Stop and reconcile; do not pick one silently. |
+| `PreviousGenesis` | A root or manifest is bound to an earlier genesis. | Re-verify it against the current genesis. |
+| `CampaignMissing` / `CampaignExpired` / `CampaignScope` | No approved campaign, the window closed, or the app is out of scope. | Commit an approved campaign for the exact identity and current window. |
+| Testnet preflight has blockers | Unverified roots, TBD pins, pending HTTP admission or a missing campaign. | Keep the path read-only until rholo#729, verified roots and an approved campaign are recorded. |
+| Mainnet refused | No live rhovision mainnet. | Run `registry activation --network mainnet` to see the unmet prerequisites. |
 
 ## Docs and UI
 

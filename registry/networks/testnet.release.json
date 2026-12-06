@@ -9,5 +9,14 @@
   "sourceSha": "f7517ee122689f29a1448380dd881e30d3b44b5d",
   "binarySha256": "0a2b7fdce8ba9036b40e58a05bde46e2b1a7a8799e1ef94fa5f8b3ceb31c6b35",
   "releaseEvidence": "https://github.com/rhovision-org/rholo/issues/686#issuecomment-7401014429",
+  "signing": {
+    "scheme": "domainV1",
+    "sdkRev": "a27e3a8227767cab2237c778aa59c4aa3c94b8cc"
+  },
+  "httpAdmission": {
+    "status": "pending",
+    "issue": "https://github.com/rhovision-org/rholo/issues/729",
+    "evidence": ""
+  },
   "roots": {}
 }

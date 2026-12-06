@@ -1,0 +1,60 @@
+{
+  "schema": "rhobuilder.mainnet-activation/v1",
+  "network": "mainnet",
+  "status": "refused",
+  "signing": {
+    "scheme": "domainV1",
+    "sdkRev": "a27e3a8227767cab2237c778aa59c4aa3c94b8cc"
+  },
+  "required": [
+    {
+      "id": "network-profile",
+      "state": "unmet",
+      "detail": "endpoint, networkId and genesisBlockHash are null in networks/mainnet.json",
+      "next": "Publish a live rhovision rholo mainnet profile with a reachable endpoint and a block-zero genesis."
+    },
+    {
+      "id": "identity-qualified",
+      "state": "unmet",
+      "detail": "no read-only probe record exists for a mainnet endpoint",
+      "next": "Run a read-only `chain probe` from the qualification environment and record the observed identity."
+    },
+    {
+      "id": "client-release",
+      "state": "unmet",
+      "detail": "networks/mainnet.release.json is missing",
+      "next": "Publish and pin a client release manifest with sourceSha, binarySha256 and the network identity."
+    },
+    {
+      "id": "signing-sdk",
+      "state": "unmet",
+      "detail": "no mainnet D-1 signing qualification is recorded",
+      "next": "Qualify the required SDK revision against the mainnet genesis, including a wrong-genesis refusal."
+    },
+    {
+      "id": "http-admission",
+      "state": "unmet",
+      "detail": "no mainnet HTTP admission rollout or smoke deploy exists",
+      "next": "Roll out the genesis-bound HTTP admission and record a finalized smoke deploy."
+    },
+    {
+      "id": "verified-roots",
+      "state": "unmet",
+      "detail": "no mainnet application root has finalized evidence",
+      "next": "Verify all five application roots and their keys at a finalized mainnet block."
+    },
+    {
+      "id": "approved-campaign",
+      "state": "unmet",
+      "detail": "networks and campaigns name no approved mainnet campaign",
+      "next": "Commit registry/campaigns/mainnet.json with a current window, app scope, pins and spend bound."
+    },
+    {
+      "id": "operator-activation",
+      "state": "unmet",
+      "detail": "approvedBy, approvalReference and approvedAt are not recorded",
+      "next": "Record a reviewed operator activation decision; the profile flip is a separate commit."
+    }
+  ],
+  "note": "This file is not an approval and cannot enable writes. A validated checklist keeps the profile refused until a separate reviewed change."
+}

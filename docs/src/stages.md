@@ -36,6 +36,8 @@ saved plan's `provenanceDigest` when present; a mismatch is `State` (exit 2).
 - `provenance.strict` re-checks template, gate and primitive origins against a source
   checkout; it does not prove the checkout is the one that produced the project.
 - A release stage is not a live-deploy approval and is not a Rholang refinement.
+- A live write also needs an approved campaign record for the exact network, shard,
+  genesis and window; the stage gate does not supply that approval.
 
 ## rhobuilder itself
 

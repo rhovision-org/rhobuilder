@@ -73,11 +73,13 @@ for a Lean theorem or a static check.
 ## Networks
 
 - **Devnet** — local disposable chain; deploys allowed, keys may live in the installation.
-- **Testnet** — public, live, gated; first-release use is read-only. A signed campaign
-  requires explicit approval, a funded key and an identity/plan confirmation token. The
-  December 4 client release publishes no verified application roots.
-- **Mainnet** — no live rhovision rholo mainnet; the profile is read-only and refuses
-  deploys before HTTP.
+- **Testnet** — public, live, gated. Read-only probes and plans need no key. A signed
+  campaign needs an approved campaign for the exact identity/window, `--allow-live`, a
+  funded key and an identity/plan confirmation token; the signer binds the D-1 preimage to
+  the pinned genesis. The December 4 client release publishes no verified application
+  roots and HTTP admission is pending.
+- **Mainnet** — no live rhovision rholo mainnet. The profile refuses deploys before HTTP,
+  and `registry activation` names the unmet prerequisites.
 
 ## Read next
 

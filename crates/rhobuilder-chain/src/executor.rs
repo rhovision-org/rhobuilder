@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rcash_sdk::rcash_chain::identity::{ChainIdentity, GenesisHash};
 use rcash_sdk::rcash_chain::keystore::{DevnetKey, DevnetKeys};
 use rcash_sdk::rcash_chain::rho_expr::RhoValue;
 use rcash_sdk::rcash_chain::ChainError;
@@ -63,6 +64,16 @@ pub enum ExecutorError {
     Verification { app: String, detail: String },
     #[error("refusing live execution: {0}")]
     Gated(String),
+    #[error("signing identity: {0}")]
+    SigningIdentity(String),
+    #[error("{step} did not run: {reason}")]
+    NotRun { step: String, reason: String },
+    #[error("root {root} was verified on genesis {recorded}, not the current {observed}")]
+    PreviousGenesis {
+        root: String,
+        recorded: String,
+        observed: String,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -139,6 +150,16 @@ pub struct InstallState {
     pub status: String,
     #[serde(default)]
     pub updated_at: Option<u64>,
+    #[serde(default)]
+    pub network_id: Option<String>,
+    #[serde(default)]
+    pub genesis_block_hash: Option<String>,
+    #[serde(default)]
+    pub signing_scheme: Option<String>,
+    #[serde(default)]
+    pub verified_at: Option<u64>,
+    #[serde(default)]
+    pub root_evidence: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -207,10 +228,29 @@ pub struct InstallReport {
     pub dry_run: bool,
     #[serde(default)]
     pub identity_digest: Option<String>,
+    #[serde(default)]
+    pub network_id: Option<String>,
+    #[serde(default)]
+    pub genesis_block_hash: Option<String>,
+    #[serde(default)]
+    pub signing_scheme: Option<String>,
+    #[serde(default)]
+    pub finalized_block_hash: Option<String>,
+    #[serde(default)]
+    pub finalized_block_number: Option<i64>,
+    #[serde(default)]
+    pub deploy_id: Option<String>,
+    #[serde(default)]
+    pub verified_at: Option<u64>,
+    #[serde(default)]
+    pub root_evidence: Option<Value>,
 }
 
 pub struct ExecutorConfig<'a> {
     pub network: &'a str,
+    pub network_id: Option<&'a str>,
+    pub genesis_block_hash: Option<&'a str>,
+    pub legacy_signing: bool,
     pub node_url: &'a str,
     pub shard: &'a str,
     pub registry_root: &'a Path,
@@ -240,8 +280,28 @@ impl<'a> Executor<'a> {
     ) -> Result<Self, ExecutorError> {
         let key = keys.key(config.key_name)?;
         let client = Client::new(config.node_url, key)?
-            .with_shard(config.shard)
-            .with_phlo(phlo.limit, phlo.price);
+            .with_phlo(phlo.limit, phlo.price)
+            .with_shard(config.shard);
+        let client = if config.legacy_signing {
+            client.with_legacy_signing()
+        } else {
+            let genesis = config
+                .genesis_block_hash
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    ExecutorError::SigningIdentity(format!(
+                        "network {} has no genesisBlockHash",
+                        config.network
+                    ))
+                })?;
+            let genesis = GenesisHash::parse_hex(genesis)
+                .map_err(|error| ExecutorError::SigningIdentity(error.to_string()))?;
+            let identity =
+                ChainIdentity::new(config.network_id.map(str::to_string), config.shard, genesis)
+                    .map_err(|error| ExecutorError::SigningIdentity(error.to_string()))?;
+            client.with_network_identity(identity)
+        };
         Ok(Self {
             client,
             keys,
@@ -285,6 +345,14 @@ impl<'a> Executor<'a> {
             verified: false,
             dry_run: self.config.dry_run,
             identity_digest: None,
+            network_id: self.config.network_id.map(str::to_string),
+            genesis_block_hash: self.config.genesis_block_hash.map(str::to_string),
+            signing_scheme: Some(self.client.signing_policy().scheme_name().to_string()),
+            finalized_block_hash: None,
+            finalized_block_number: None,
+            deploy_id: None,
+            verified_at: None,
+            root_evidence: None,
         };
 
         if let Some(root) = state.root_uri.clone() {
@@ -293,7 +361,7 @@ impl<'a> Executor<'a> {
                 report.steps = state.steps.values().cloned().collect();
                 return Ok(report);
             }
-            let found = crate::root::verify_keys(
+            let verification = crate::root::verify_keys_report(
                 &self.client,
                 &root,
                 &plan.required_keys,
@@ -301,16 +369,11 @@ impl<'a> Executor<'a> {
                 &self.config.op_cache.join("verify"),
             )
             .await?;
-            let missing: Vec<String> = plan
-                .required_keys
-                .iter()
-                .filter(|key| !found.contains_key(*key))
-                .cloned()
-                .collect();
+            self.record_root_verification(&mut report, &mut state, &verification)?;
+            let missing = verification.missing;
             if missing.is_empty() {
                 report.status = "adopted".to_string();
                 report.steps = state.steps.values().cloned().collect();
-                report.verified = true;
                 state.status = "verified".to_string();
                 self.save_state(plan, &state)?;
                 return Ok(report);
@@ -459,7 +522,7 @@ impl<'a> Executor<'a> {
                 plan.app
             )));
         };
-        let found = crate::root::verify_keys(
+        let verification = crate::root::verify_keys_report(
             &self.client,
             &root,
             &plan.required_keys,
@@ -467,25 +530,48 @@ impl<'a> Executor<'a> {
             &self.config.op_cache.join("verify"),
         )
         .await?;
-        let missing: Vec<String> = plan
-            .required_keys
-            .iter()
-            .filter(|key| !found.contains_key(*key))
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
+        self.record_root_verification(&mut report, &mut state, &verification)?;
+        if !verification.missing.is_empty() {
             state.status = "partial".to_string();
             self.save_state(plan, &state)?;
             return Err(ExecutorError::Verification {
                 app: plan.app.clone(),
-                detail: format!("missing Root keys {missing:?}"),
+                detail: format!("missing Root keys {:?}", verification.missing),
             });
         }
-        report.verified = true;
         report.status = "verified".to_string();
         state.status = "verified".to_string();
         self.save_state(plan, &state)?;
         Ok(report)
+    }
+
+    fn record_root_verification(
+        &self,
+        report: &mut InstallReport,
+        state: &mut InstallState,
+        verification: &crate::root::RootVerification,
+    ) -> Result<(), ExecutorError> {
+        let evidence =
+            serde_json::to_value(verification).map_err(|source| ExecutorError::Json {
+                path: "root-evidence".to_string(),
+                source,
+            })?;
+        let verified_at = now_seconds();
+        report.verified = verification.verified;
+        report.genesis_block_hash = verification.genesis_block_hash.clone();
+        report.signing_scheme = Some(verification.signing_scheme.clone());
+        report.finalized_block_hash = verification.block_hash.clone();
+        report.finalized_block_number = verification.block_number;
+        report.deploy_id =
+            (!verification.deploy_id.is_empty()).then(|| verification.deploy_id.clone());
+        report.verified_at = Some(verified_at);
+        report.root_evidence = Some(evidence.clone());
+        state.genesis_block_hash = verification.genesis_block_hash.clone();
+        state.network_id = self.config.network_id.map(str::to_string);
+        state.signing_scheme = Some(verification.signing_scheme.clone());
+        state.verified_at = Some(verified_at);
+        state.root_evidence = Some(evidence);
+        Ok(())
     }
 
     fn base_values(&self) -> Result<BTreeMap<String, String>, ExecutorError> {

@@ -1,0 +1,21 @@
+{
+  "schema": "rhobuilder.campaign/v1",
+  "network": "testnet",
+  "networkId": "testnet-c21611d1de2d748",
+  "shardId": "/testnet",
+  "genesisBlockHash": "c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3",
+  "status": "template",
+  "approvalReference": "",
+  "approvedBy": "",
+  "approvedAt": "",
+  "window": {
+    "startUnix": 0,
+    "endUnix": 0
+  },
+  "apps": [],
+  "pins": {},
+  "spend": {
+    "maxDrops": 30000000
+  },
+  "note": "Not an approval. Copy to registry/campaigns/testnet.json only for an approved window."
+}

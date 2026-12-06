@@ -73,16 +73,17 @@ sidebar, Studio mode cards and readiness all show the same selected mode; see
   provider onboarding, always-available key replacement, session controls, skill packs,
   the planner hierarchy, actionable readiness and provider quota/billing guidance are
   implemented. The mdBook manual is served at `/docs`. Live model turns are not part of CI.
-- **P6 is code-complete but live-gated.** The all-five public-testnet plan, dry-run,
-  executor, keys, funding and Root verification exist. The first release is read-only;
-  no signed testnet deploy, faucet spend or consolidation has run.
-- **The shared testnet blocker is real.** The December 4 client release publishes no
-  verified application roots (including r-cash `component:account-factory`), and
-  r-share/r-print pins are `TBD-review-required`. See
-  [Public testnet](docs/src/baseline.md#first-release-scope).
+- **The public-testnet signed path is implemented but live-gated.** The D-1 signer,
+  finalized-root evidence, single-app executor, campaign gate and mainnet activation
+  checklist exist. No signed testnet deploy, faucet spend or consolidation has run.
+- **The shared testnet blocker is real.** rholo#729 is open, the December 4 client release
+  publishes no verified application roots (including r-cash `component:account-factory`),
+  HTTP admission is `pending`, and r-share/r-print pins are `TBD-review-required`. See
+  [Public testnet](docs/src/baseline.md#signed-path-status).
 - **`owed` and `not_run` are outcomes, not failures to hide.** A shallow Lean theorem is
   `proved-model`, never a Rholang refinement. A check that did not run is not a pass.
-- **Mainnet is refused.** There is no live rhovision mainnet profile that deploys.
+- **Mainnet is refused.** There is no live rhovision mainnet; every mainnet path names the
+  unmet prerequisites and refuses before HTTP. See [Mainnet](docs/src/mainnet.md).
 
 The canonical status table lives in [docs/src/index.md](docs/src/index.md#status). This
 README intentionally does not duplicate it.
