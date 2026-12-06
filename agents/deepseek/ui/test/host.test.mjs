@@ -24,6 +24,18 @@ process.stdin.on('end', () => {
   const walletAt = parts.indexOf('wallet')
   if (walletAt >= 0) {
     const action = parts[walletAt + 1]
+    if (input.includes('hint-test')) {
+      process.stdout.write(JSON.stringify({
+        schema: 'rhobuilder.error/v1',
+        ok: false,
+        error: {
+          type: 'WrongPassword',
+          message: 'bad password',
+          hint: 'Use the wallet password you chose.',
+        },
+      }))
+      process.exit(1)
+    }
     const value = {
       schema: 'rhobuilder.wallet-' + action + '/v1',
       ok: true,
@@ -784,6 +796,8 @@ test('the signed-out page renders without admission and links the hosted account
   const localPage = await call(localRoute, '/rhobuilder/signed-out')
   assert.match(localPage.body, /run the rhobuilder launcher again/)
   assert.match(localPage.body, /Sign in again/)
+  assert.match(localPage.body, /prefers-color-scheme:\s*dark/)
+  assert.match(localPage.body, /--rb-paper/)
   assert.doesNotMatch(localPage.body, /build\.example/)
 
   const hostedNoAccount = harness({ hosted: true })
@@ -1148,4 +1162,46 @@ test('scaffold-plan accepts a contained saved design and refuses escapes', async
     '/rhobuilder/api/scaffold-plan?designPath=../escape.json&template=full',
   )
   assert.equal(escaped.status, 400)
+})
+
+test('design-load serves a contained design and refuses escapes', async () => {
+  const { api, workspace } = designApi()
+  mkdirSync(join(workspace, 'designs'), { recursive: true })
+  writeFileSync(join(workspace, 'designs', 'my-app.json'), JSON.stringify(BOOKING), 'utf8')
+  const loaded = await call(api, '/rhobuilder/api/design-load?path=designs/my-app.json')
+  assert.equal(loaded.status, 200)
+  const value = JSON.parse(loaded.body)
+  assert.equal(value.schema, 'rhobuilder.ui-design/v1')
+  assert.equal(value.path, 'designs/my-app.json')
+  assert.equal(value.design.app.slug, 'bookable-service')
+
+  const traversal = await call(api, '/rhobuilder/api/design-load?path=../escape.json')
+  assert.equal(traversal.status, 400)
+  const absolute = await call(api, '/rhobuilder/api/design-load?path=/etc/passwd')
+  assert.equal(absolute.status, 400)
+  const missing = await call(api, '/rhobuilder/api/design-load?path=designs/nope.json')
+  assert.equal(missing.status, 404)
+})
+
+test('wallet failures preserve the CLI remedy hint', async () => {
+  const { api } = designApi()
+  const failed = await post(api, '/rhobuilder/api/wallet/unlock', { password: 'hint-test' })
+  assert.equal(failed.status, 401)
+  const value = JSON.parse(failed.body)
+  assert.equal(value.error, 'bad password')
+  assert.equal(value.hint, 'Use the wallet password you chose.')
+})
+
+test('a saved design appears in project-status without the cache wait', async () => {
+  const { api } = designApi()
+  const before = await call(api, '/rhobuilder/api/project-status')
+  assert.equal(before.status, 200)
+  assert.equal(
+    JSON.parse(before.body).projects.some((row) => row.source === 'workspace'),
+    false,
+  )
+  const saved = await post(api, '/rhobuilder/api/design-save', { design: BOOKING })
+  assert.equal(saved.status, 200)
+  const after = await call(api, '/rhobuilder/api/project-status')
+  assert.ok(JSON.parse(after.body).projects.some((row) => row.source === 'workspace'))
 })

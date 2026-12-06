@@ -53,20 +53,30 @@ not as the normal start path.
   - **Primitive graph** — 16 primitives, 5 cross-app edges and owner counts.
   - **Design composer** — build a `rhobuilder.design/v1` draft, validate it in memory, then
     save it as `design.json` for continuity. Blank project: `designs/<slug>.json`; existing
-    project: its root, with overwrite confirmation. A saved design offers **Plan scaffold
-    (no writes)** against that saved path, so the design→scaffold loop no longer needs a
-    terminal round-trip.
-  - **Examples** — bookable-service, payments-ledger, duplicate-escrow. “Plan scaffold
-    (no writes)” returns the file count; applying is a separate, explicitly confirmed chat
-    action.
+    project: its root, with overwrite confirmation. A saved design can be loaded back into
+    the composer after a browser reload and offers **Plan scaffold (no writes)** against its
+    saved path. A loaded design is posted unchanged until you edit a visible field; an edit
+    marks it **Unsaved changes**, warns before unload and rebuilds the draft from the form
+    (fields it does not show, including extend components, are not preserved).
+    Validation, save and plan actions have one in-flight request and label their own
+    failures instead of sharing a generic error.
+  - **Examples** — bookable-service, payments-ledger, duplicate-escrow and
+    duplicate-escrow-override. “Plan scaffold (no writes)” returns the file count; applying
+    is a separate, explicitly confirmed chat action.
+  - **Starter chips** in the conversation hero — interview me about my idea, what existing
+    blocks to reuse, review my project’s claims, and check devnet readiness.
+  - **Dashboard header** — **Session controls**, **Provider setup** and **Docs** shortcuts
+    beside the workspace badge.
   - **Project status** — `Scaffold`, `Implemented`, `Tested`, `Proved model`, `Owed`,
-    `Not run`, `Refused`, plus `Draft` for a saved workspace design. These come from project
-    files and recorded evidence, not a fresh `make`.
+    `Not run`, `Refused`, plus `Draft` for a saved workspace design. Saved workspace rows
+    add **Load into composer**, **Plan scaffold (no writes)** and **Copy path**; fixture
+    rows stay informational. These come from project files and recorded evidence, not a
+    fresh `make`.
   - **Measured evidence** — P5 records with suite statuses and a raw-JSON disclosure.
   - **Testnet campaign** — read-only blockers and approval checkpoints; no execute action.
   - **Truthful status** — P5 measured, P6 gated, generic arms `owed`.
-  - **CLI handoff** — copyable devnet lifecycle, keygen/fund/install/deploy/baseline
-    commands.
+  - **CLI handoff** — copyable devnet lifecycle, keygen/fund, deploy plan/execute and
+    baseline run commands.
 - **Docs** button in the Dashboard, Studio and Rhobuilder settings headers. It opens the
   mdBook manual at `/docs` in a new tab. The route is behind the same browser token; if
   the book is not built, the page says `make docs`.
@@ -80,8 +90,9 @@ not as the normal start path.
     collapsed rail is unchanged.
   These surfaces share one cached readiness/catalog/summary fetch. Loading and errors show
   `Checking...`/`Unknown`, never `Ready`. See [Sidebar shortcuts](#sidebar-shortcuts).
-- Plain labels: `Ready`, `Setup required`, `Not running`, `Draft`, `Scaffold`, `Owed`,
-  `Not run`, `Gated`, `Refused`, `Not checked`, `Warnings`, `Selectable`, `not used`.
+- Plain labels: `Ready`, `Ready with warnings`, `Setup required`, `Checks failed`,
+  `Unknown`, `Warnings`, `Selectable`, `Draft`, `Scaffold`, `Owed`, `Not run`, `Gated`,
+  `Refused`, `Not checked`, `not used`.
 
 ## Providers
 
@@ -170,13 +181,16 @@ The sidebar keeps rhobuilder state visible outside the two main panels:
 | More menu → Docs & shortcuts | — | Opens this page in a new tab |
 | New Session chip (wide sidebar) | Effective work mode or `<mode> · warnings` | Opens **Studio** |
 
-The footer button is a 36×36 dot in the collapsed rail. The New Session chip is omitted
+The footer button is a 36×36 status mark in the collapsed rail: colour plus shape (circle,
+diamond, triangle or ring), so it is not colour-only. The New Session chip is omitted
 there, so the 38px New Session row is unchanged. All surfaces use the DSH theme tokens and
-follow the light/dark switch.
+follow the light/dark switch. Dialogs trap Tab, close on Escape and return focus to the
+control that opened them; wallet and keystore controls have accessible names.
 
-The status is a hint, not a substitute for the dashboard. It refreshes when the footer or
-readiness row is used; the Dashboard's **Re-check** does not push a new value into the
-sidebar until the next sidebar refresh.
+The status is a hint, not a substitute for the dashboard. The Dashboard and the sidebar
+share one readiness/catalog/summary store; **Re-check** forces that store so both surfaces
+update together instead of reading the host’s 20-second cache. The footer and the readiness
+row use the same store.
 
 ## Save containment
 

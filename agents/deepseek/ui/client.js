@@ -11,7 +11,7 @@ const BRAND = 'var(--rb-brand, #0f766e)'
 const INK = 'var(--dsw-alias-label-primary, #1f2328)'
 const LINK = 'var(--dsw-alias-link, #0f766e)'
 const ERROR = 'var(--dsw-alias-label-error, #b42318)'
-const WARN = 'var(--dsw-alias-state-warn-label, #b45309)'
+const WARN = 'var(--dsw-alias-state-warn-label, #9a4a00)'
 const OK = 'var(--dsw-alias-state-success-primary, #0f766e)'
 const MUTED = 'var(--dsw-alias-label-secondary, #5b6472)'
 const BORDER = 'var(--dsw-alias-border-l1, #d8d5cc)'
@@ -29,6 +29,7 @@ const CARD = {
 }
 
 const MUTED_TEXT = { color: MUTED, fontSize: 13 }
+const WRAP_TEXT = { overflowWrap: 'anywhere', wordBreak: 'break-word' }
 const CODE = {
   margin: '8px 0 0',
   padding: '10px 12px',
@@ -48,10 +49,11 @@ const STARTERS = [
 ]
 
 function Badge({ tone = 'neutral', children }) {
+  const tint = (value) => `color-mix(in srgb, ${value} 12%, transparent)`
   const colours = {
-    ok: [OK, 'rgba(15,118,110,0.12)'],
-    warn: [WARN, 'rgba(180,83,9,0.12)'],
-    fail: [ERROR, 'rgba(180,35,24,0.12)'],
+    ok: [OK, tint(OK)],
+    warn: [WARN, tint(WARN)],
+    fail: [ERROR, tint(ERROR)],
     neutral: [MUTED, 'var(--dsw-alias-bg-layer-2, #f3f1eb)'],
   }
   const [colour, background] = colours[tone] ?? colours.neutral
@@ -291,6 +293,103 @@ function splitList(value) {
     .filter(Boolean)
 }
 
+function formFromDesign(design = {}) {
+  const app = design.app ?? {}
+  const components = Array.isArray(design.components) ? design.components : []
+  const custom = components.find((component) => component?.tag === 'new') ?? {}
+  const reused = components
+    .filter((component) => component?.tag !== 'new' && typeof component?.primitive === 'string')
+    .map((component) => component.primitive)
+    .join(', ')
+  const actors = (Array.isArray(design.actors) ? design.actors : [])
+    .map((actor) => `${actor?.id ?? 'user'}:${(actor?.capabilities ?? []).join(' ')}`)
+    .join('\n')
+  const resources = (Array.isArray(design.resources) ? design.resources : [])
+    .map((resource) => `${resource?.id ?? 'state'}:${resource?.stateCell ?? ''}`)
+    .join('\n')
+  const conservation = (Array.isArray(design.conservation) ? design.conservation : [])
+    .map((item) => `${item?.path ?? ''} | ${item?.assertion ?? ''}`)
+    .join('\n')
+  const concurrency = (Array.isArray(design.concurrency) ? design.concurrency : [])
+    .map((item) => `${item?.risk ?? ''} | ${item?.mechanism ?? ''}`)
+    .join('\n')
+  const acceptance =
+    (Array.isArray(design.acceptance) ? design.acceptance : []).find(
+      (item) => item && typeof item === 'object',
+    ) ?? {}
+  return {
+    name: String(app.name ?? ''),
+    slug: String(app.slug ?? ''),
+    summary: String(app.summary ?? ''),
+    uniqueValue: String(design.uniqueValue ?? ''),
+    reuse: reused || 'rcash.account-factory',
+    customId: String(custom.id ?? 'unique'),
+    customWhy: String(custom.whyUnique ?? ''),
+    arms: (Array.isArray(custom.arms) ? custom.arms : ['act']).join(', '),
+    invariants: (Array.isArray(custom.invariants) ? custom.invariants : []).join('\n'),
+    leanStatus: custom.leanStatus === 'proved-model' ? 'proved-model' : 'owed',
+    lean: String(custom.lean ?? 'model'),
+    actors: actors || 'user:act',
+    resources: resources || `${custom.id ?? 'unique'}-state:${custom.id ?? 'unique'}State`,
+    conservation,
+    concurrency,
+    given: String(acceptance.given ?? ''),
+    when: String(acceptance.when ?? ''),
+    then: String(acceptance.then ?? ''),
+    project: '',
+  }
+}
+
+function draftForSave({ design, dirty, form }) {
+  // A loaded design is posted unchanged until the author edits a visible field. Once
+  // edited, the form rebuilds the draft and fields the form cannot show are dropped;
+  // the composer says so rather than silently discarding them.
+  return design && !dirty ? design : buildDesignDraft(form)
+}
+
+let designComposerLoad = null
+let designComposerVersion = 0
+let designComposerSnapshotCache = null
+const designComposerListeners = new Set()
+
+function designComposerSnapshot() {
+  if (designComposerSnapshotCache === null) {
+    designComposerSnapshotCache = { version: designComposerVersion, load: designComposerLoad }
+  }
+  return designComposerSnapshotCache
+}
+
+function subscribeDesignComposer(listener) {
+  designComposerListeners.add(listener)
+  return () => designComposerListeners.delete(listener)
+}
+
+function notifyDesignComposer() {
+  designComposerSnapshotCache = null
+  for (const listener of designComposerListeners) {
+    try {
+      listener()
+    } catch {
+      // One detached panel must not starve the rest.
+    }
+  }
+}
+
+function loadDesignIntoComposer(load) {
+  designComposerLoad = {
+    path: String(load?.path ?? ''),
+    design: load?.design && typeof load.design === 'object' ? load.design : null,
+  }
+  designComposerVersion += 1
+  notifyDesignComposer()
+}
+
+function resetDesignComposer() {
+  designComposerLoad = null
+  designComposerVersion += 1
+  notifyDesignComposer()
+}
+
 function buildDesignDraft(form = {}) {
   const name = String(form.name ?? '').trim()
   const slug =
@@ -307,7 +406,9 @@ function buildDesignDraft(form = {}) {
     const [id, capabilities] = line.split(':')
     return {
       id: String(id ?? '').trim() || 'user',
-      capabilities: splitList(capabilities ?? 'act'),
+      capabilities: splitList(capabilities ?? 'act')
+        .flatMap((item) => String(item).split(/\s+/))
+        .filter(Boolean),
     }
   })
   const resources = splitList(form.resources ?? `${customId}-state:${customId}State`).map((line) => {
@@ -428,19 +529,84 @@ function DesignComposer() {
   const [report, setReport] = React.useState(null)
   const [save, setSave] = React.useState({ state: 'idle' })
   const [plan, setPlan] = React.useState({ state: 'idle' })
+  const [dirty, setDirty] = React.useState(false)
+  const [loaded, setLoaded] = React.useState(null)
+  const [checking, setChecking] = React.useState(false)
+  const [validateError, setValidateError] = React.useState('')
+  const composer = React.useSyncExternalStore(
+    subscribeDesignComposer,
+    designComposerSnapshot,
+  )
+  const appliedLoad = React.useRef(0)
+  const inFlight = React.useRef('')
+  const busy = checking || save.state === 'saving' || plan.state === 'loading'
+  React.useEffect(() => {
+    if (!composer.load || appliedLoad.current === composer.version) return
+    appliedLoad.current = composer.version
+    const next = formFromDesign(composer.load.design ?? {})
+    const path = composer.load.path
+    if (path.endsWith('/design.json') && !path.startsWith('designs/')) {
+      next.project = path.slice(0, -'/design.json'.length)
+    }
+    setForm(next)
+    setLoaded({ path, design: composer.load.design })
+    setReport(null)
+    setSave({ state: 'idle' })
+    setPlan({ state: 'idle' })
+    setDirty(false)
+    setChecking(false)
+    setValidateError('')
+  }, [composer.version])
+  React.useEffect(() => {
+    if (!dirty || typeof window === 'undefined') return
+    const handler = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [dirty])
   const update = (key, value) => {
+    if (inFlight.current) return
     setForm({ ...form, [key]: value })
     setReport(null)
     setSave({ state: 'idle' })
+    setPlan({ state: 'idle' })
+    setDirty(true)
+    setValidateError('')
   }
   const field = (key) => ({
     value: form[key] ?? '',
+    disabled: busy,
     onChange: (event) => update(key, event.target.value),
   })
-  const draft = buildDesignDraft(form)
-  const validate = () => {
+  const draft = draftForSave({ design: loaded?.design, dirty, form })
+  const clear = () => {
+    if (inFlight.current) return
+    if (
+      dirty &&
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm('Discard the unsaved changes?')
+    ) {
+      return
+    }
+    setForm({ ...initial })
     setReport(null)
     setSave({ state: 'idle' })
+    setPlan({ state: 'idle' })
+    setDirty(false)
+    setChecking(false)
+    setValidateError('')
+    setLoaded(null)
+    resetDesignComposer()
+  }
+  const validate = () => {
+    if (inFlight.current) return
+    inFlight.current = 'validate'
+    setChecking(true)
+    setValidateError('')
+    setReport(null)
     studioFetch('/rhobuilder/api/design-validate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -451,16 +617,22 @@ function DesignComposer() {
         if (!response.ok) throw new Error(value?.error ?? `HTTP ${response.status}`)
         setReport(value)
       })
-      .catch((error) => setSave({ state: 'error', message: String(error?.message ?? error) }))
+      .catch((error) => setValidateError(String(error?.message ?? error)))
+      .finally(() => {
+        inFlight.current = ''
+        setChecking(false)
+      })
   }
   const saveDesign = (overwrite = false) => {
-    if (!report?.ok) return
+    if (!report?.ok || inFlight.current) return
+    inFlight.current = 'save'
     setSave({ state: 'saving' })
+    const payload = draftForSave({ design: loaded?.design, dirty, form })
     studioFetch('/rhobuilder/api/design-save', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        design: draft,
+        design: payload,
         project: String(form.project ?? '').trim() || undefined,
         overwrite,
       }),
@@ -475,11 +647,17 @@ function DesignComposer() {
           throw new Error(value?.error ?? value?.report?.error ?? `HTTP ${response.status}`)
         }
         setSave({ state: 'saved', path: value.path })
+        setLoaded({ path: value.path, design: payload })
+        setDirty(false)
       })
       .catch((error) => setSave({ state: 'error', message: String(error?.message ?? error) }))
+      .finally(() => {
+        inFlight.current = ''
+      })
   }
   const planScaffold = () => {
-    if (save.state !== 'saved' || !save.path) return
+    if (inFlight.current || save.state !== 'saved' || !save.path) return
+    inFlight.current = 'plan'
     setPlan({ state: 'loading' })
     studioFetch(
       `/rhobuilder/api/scaffold-plan?designPath=${encodeURIComponent(save.path)}&template=full`,
@@ -492,6 +670,9 @@ function DesignComposer() {
         setPlan({ state: 'ready', value })
       })
       .catch((error) => setPlan({ state: 'error', message: String(error?.message ?? error) }))
+      .finally(() => {
+        inFlight.current = ''
+      })
   }
   const view = report ? designReportView(report) : null
   return h(
@@ -500,6 +681,23 @@ function DesignComposer() {
       title: 'Design composer',
       subtitle: 'Draft the unique part, validate it against the reuse gate, and save design.json for continuity.',
     },
+    loaded &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '8px 0 0' } },
+        `Loaded ${loaded.path}. `,
+        h(
+          'button',
+          { type: 'button', style: BUTTON, disabled: busy, onClick: clear },
+          'Clear',
+        ),
+        dirty &&
+          h(
+            'span',
+            { style: { color: WARN } },
+            ' Editing rebuilds the draft from this form; fields it does not show, including extend components, are not preserved.',
+          ),
+      ),
     h('label', { style: LABEL }, 'App name', h('input', { style: FIELD, ...field('name') })),
     h('label', { style: LABEL }, 'Slug', h('input', { style: FIELD, ...field('slug') })),
     h('label', { style: LABEL }, 'Summary', h('input', { style: FIELD, ...field('summary') })),
@@ -527,6 +725,13 @@ function DesignComposer() {
         ),
       ),
     ),
+    form.leanStatus === 'proved-model' &&
+      h(
+        'label',
+        { style: LABEL },
+        'Lean declaration',
+        h('input', { style: FIELD, ...field('lean') }),
+      ),
     h(
       'label',
       { style: LABEL },
@@ -550,14 +755,18 @@ function DesignComposer() {
     ),
     h(
       'div',
-      { style: { display: 'flex', gap: 7, flexWrap: 'wrap' } },
-      h('button', { type: 'button', style: BUTTON, onClick: validate }, 'Validate draft'),
+      { style: { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' } },
+      h(
+        'button',
+        { type: 'button', style: BUTTON, disabled: busy, onClick: validate },
+        'Validate draft',
+      ),
       h(
         'button',
         {
           type: 'button',
-          style: { ...BUTTON, opacity: report?.ok ? 1 : 0.5 },
-          disabled: !report?.ok,
+          style: { ...BUTTON, opacity: report?.ok && !busy ? 1 : 0.5 },
+          disabled: !report?.ok || busy,
           title: report?.ok
             ? 'Write the validated design to designs/<slug>.json.'
             : 'Validate the draft first; only a passing design can be saved.',
@@ -565,6 +774,7 @@ function DesignComposer() {
         },
         'Save design.json',
       ),
+      dirty && h(Badge, { tone: 'warn' }, 'Unsaved changes'),
       h(CopyButton, {
         text: JSON.stringify(draft, null, 2),
         label: 'Copy design JSON',
@@ -599,7 +809,14 @@ function DesignComposer() {
           ),
         ),
       ),
-    save.state === 'saving' && h('p', { style: MUTED_TEXT }, 'Saving…'),
+    checking && h('p', { role: 'status', style: MUTED_TEXT }, 'Checking design…'),
+    validateError &&
+      h(
+        'p',
+        { role: 'alert', style: { color: ERROR, marginTop: 8 } },
+        `Design check failed: ${validateError}`,
+      ),
+    save.state === 'saving' && h('p', { role: 'status', style: MUTED_TEXT }, 'Saving…'),
     save.state === 'saved' &&
       h(
         'div',
@@ -613,8 +830,12 @@ function DesignComposer() {
         h(
           'div',
           { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-          h('button', { type: 'button', style: BUTTON, onClick: planScaffold }, 'Plan scaffold (no writes)'),
-          plan.state === 'loading' && h('span', { style: MUTED_TEXT }, 'Planning…'),
+          h(
+            'button',
+            { type: 'button', style: BUTTON, disabled: busy, onClick: planScaffold },
+            'Plan scaffold (no writes)',
+          ),
+          plan.state === 'loading' && h('span', { role: 'status', style: MUTED_TEXT }, 'Planning…'),
         ),
         plan.state === 'ready' &&
           h(
@@ -622,7 +843,12 @@ function DesignComposer() {
             { style: MUTED_TEXT },
             `Plan: ${plan.value.count ?? 0} file(s), no writes. ${plan.value.note || ''}`,
           ),
-        plan.state === 'error' && h('p', { style: { color: ERROR } }, `Scaffold plan failed: ${plan.message}`),
+        plan.state === 'error' &&
+          h(
+            'p',
+            { role: 'alert', style: { color: ERROR } },
+            `Scaffold plan failed: ${plan.message}`,
+          ),
       ),
     save.state === 'exists' &&
       h(
@@ -631,11 +857,12 @@ function DesignComposer() {
         `${save.path} already exists. `,
         h(
           'button',
-          { type: 'button', style: BUTTON, onClick: () => saveDesign(true) },
+          { type: 'button', style: BUTTON, disabled: busy, onClick: () => saveDesign(true) },
           'Overwrite design.json',
         ),
       ),
-    save.state === 'error' && h('p', { style: { color: ERROR } }, `Design action failed: ${save.message}`),
+    save.state === 'error' &&
+      h('p', { role: 'alert', style: { color: ERROR } }, `Save failed: ${save.message}`),
   )
 }
 
@@ -644,7 +871,7 @@ function Readiness({ readiness, selectedMode: selectedModeProp = '' }) {
   const setup = Array.isArray(readiness.value?.setupRequired) ? readiness.value.setupRequired : []
   const modes = readiness.value?.modes || {}
   const selectedMode = selectedModeProp || readiness.value?.selectedMode || ''
-  const modeNotice = readiness.value?.modeNotice || ''
+  const modeNotice = modeNoticeFor(readiness.value || {}, selectedMode)
   const selectedState = selectedMode ? modes[selectedMode] || {} : {}
   const modeDegraded =
     selectedState.degraded === true ||
@@ -826,7 +1053,7 @@ function NetworkCard({ name, profile }) {
     h('p', { style: { margin: 0 } }, status === 'local' ? 'Local, disposable' : status),
     name !== 'devnet' &&
       profile?.networkId &&
-      h('p', { style: MUTED_TEXT }, `networkId: ${profile.networkId}`),
+      h('p', { style: { ...MUTED_TEXT, ...WRAP_TEXT } }, `networkId: ${profile.networkId}`),
     profile?.shardId && h('p', { style: MUTED_TEXT }, `shard: ${profile.shardId}`),
     profile?.observed?.height && h('p', { style: MUTED_TEXT }, `observed height: ${profile.observed.height}`),
     Object.keys(profile?.roots ?? {}).length > 0 &&
@@ -947,6 +1174,7 @@ let studioNoticeState = Object.freeze({
 const studioNoticeListeners = new Set()
 let studioProbe = null
 let studioPrimed = false
+let studioPriming = null
 let studioEpoch = 0
 
 function studioNoticeSnapshot() {
@@ -1349,15 +1577,21 @@ function beginStudioProbe(ctx) {
 
 async function primeStudioConfig() {
   if (studioPrimed) return
-  studioPrimed = true
-  try {
-    const result = await fetchHealthOnce()
-    if (result.status === 200 && result.config) {
-      mergeStudioNotice({ config: result.config })
+  if (studioPriming) return studioPriming
+  studioPriming = (async () => {
+    try {
+      const result = await fetchHealthOnce()
+      if (result.status === 200 && result.config) {
+        mergeStudioNotice({ config: result.config })
+        studioPrimed = true
+      }
+    } catch {
+      // Priming is best-effort; the next probe retries instead of disabling it forever.
+    } finally {
+      studioPriming = null
     }
-  } catch {
-    // Priming is best-effort; a later probe fills the config.
-  }
+  })()
+  return studioPriming
 }
 
 async function studioFetch(path, options = {}) {
@@ -1387,6 +1621,60 @@ function useStudioNotice() {
   return React.useSyncExternalStore(subscribeStudioNotice, studioNoticeSnapshot)
 }
 
+const DIALOG_FOCUSABLE =
+  'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+function nextFocusIndex(current, delta, length) {
+  if (length <= 0) return -1
+  return (current + delta + length) % length
+}
+
+function trapTabKey(event, items) {
+  if (event.key !== 'Tab' || items.length === 0) return false
+  const active = items.indexOf(
+    typeof document !== 'undefined' ? document.activeElement : null,
+  )
+  const next = active < 0 ? 0 : nextFocusIndex(active, event.shiftKey ? -1 : 1, items.length)
+  if (typeof event.preventDefault === 'function') event.preventDefault()
+  items[next].focus()
+  return true
+}
+
+function useDialogFocus({ enabled = true, onClose } = {}) {
+  const ref = React.useRef(null)
+  const closeRef = React.useRef(onClose)
+  closeRef.current = onClose
+  React.useEffect(() => {
+    if (!enabled || typeof document === 'undefined') return undefined
+    const doc = document
+    const previous = doc.activeElement
+    const focusables = () => {
+      try {
+        return ref.current ? Array.from(ref.current.querySelectorAll(DIALOG_FOCUSABLE)) : []
+      } catch {
+        return []
+      }
+    }
+    const items = focusables()
+    if (items.length > 0) items[0].focus()
+    else if (ref.current && typeof ref.current.focus === 'function') ref.current.focus()
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        closeRef.current?.()
+        return
+      }
+      if (event.key === 'Tab') trapTabKey(event, focusables())
+    }
+    doc.addEventListener('keydown', onKey)
+    return () => {
+      doc.removeEventListener('keydown', onKey)
+      if (previous && typeof previous.focus === 'function') previous.focus()
+    }
+  }, [enabled])
+  return ref
+}
+
 function ConnectionNoticeView({
   phase,
   detail,
@@ -1396,6 +1684,10 @@ function ConnectionNoticeView({
   handlers,
 }) {
   const surface = noticeSurface(phase, dismissedPhase)
+  const focusRef = useDialogFocus({
+    enabled: surface === 'modal',
+    onClose: handlers?.onStay,
+  })
   if (surface === 'hidden') return null
   const copy = noticeCopy(phase, config || {}, detail)
   if (!copy) return null
@@ -1538,6 +1830,8 @@ function ConnectionNoticeView({
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'rhobuilder-connection-title',
+      ref: focusRef,
+      tabIndex: -1,
       style: {
         position: 'fixed',
         inset: 0,
@@ -1557,7 +1851,7 @@ function ConnectionNoticeView({
         { id: 'rhobuilder-connection-title', style: { display: 'block', fontSize: 18 } },
         copy.title,
       ),
-      h('p', { style: { margin: '8px 0 0', fontSize: 14 } }, copy.body),
+      h('p', { style: { margin: '8px 0 0', fontSize: 14, ...WRAP_TEXT } }, copy.body),
       pasteBody,
       h(
         'div',
@@ -1931,6 +2225,16 @@ function walletLocked(wallet) {
   )
 }
 
+function providerChoice(list, requestedSlug = '', currentId = '') {
+  const rows = Array.isArray(list) ? list : []
+  return (
+    (requestedSlug && rows.find((item) => item.slug === requestedSlug)) ||
+    (currentId && rows.find((item) => item.slug === currentId)) ||
+    rows[0] ||
+    null
+  )
+}
+
 function setupNeeds(input = {}) {
   const {
     manualOpen = false,
@@ -2031,7 +2335,8 @@ function sessionCreateBlocker(ctx) {
 }
 
 function gateReason(state, options = {}) {
-  const { stalled = false } = options
+  const { stalled = false, loadError = '' } = options
+  if (loadError) return `The model catalog could not load: ${loadError}`
   if (!state || state.status === 'idle' || state.status === 'loading') {
     return stalled ? CATALOG_ERROR_REASON : CHECKING_REASON
   }
@@ -2063,6 +2368,18 @@ function defaultSelection(state) {
   return { provider: group.id, model: model.id }
 }
 
+function walletError(value, fallback) {
+  const error = new Error(value?.error || fallback)
+  if (typeof value?.hint === 'string' && value.hint) error.hint = value.hint
+  return error
+}
+
+function failureText(failure, fallback) {
+  const message = failure?.message || fallback
+  const hint = typeof failure?.hint === 'string' && failure.hint ? ` ${failure.hint}` : ''
+  return `${message}${hint}`
+}
+
 function walletPost(path, body) {
   return studioFetch(`/rhobuilder/api${path}`, {
     method: 'POST',
@@ -2071,7 +2388,7 @@ function walletPost(path, body) {
   }).then(async (response) => {
     const value = await response.json().catch(() => ({}))
     if (!response.ok || value?.ok === false) {
-      throw new Error(value?.error || `wallet request failed (${response.status})`)
+      throw walletError(value, `wallet request failed (${response.status})`)
     }
     return value
   })
@@ -2083,7 +2400,7 @@ function loadWallet(network, balance = true) {
     async (response) => {
       const value = await response.json().catch(() => ({}))
       if (!response.ok || value?.ok === false) {
-        throw new Error(value?.error || `wallet is unavailable (${response.status})`)
+        throw walletError(value, `wallet is unavailable (${response.status})`)
       }
       return value
     },
@@ -2123,7 +2440,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       setError(undefined)
       return next
     } catch (failure) {
-      setError(failure?.message || 'The wallet is unavailable.')
+      setError(failureText(failure, 'The wallet is unavailable.'))
       return undefined
     }
   }
@@ -2152,7 +2469,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       const next = await refresh()
       if (onChanged) onChanged(next)
     } catch (failure) {
-      setError(failure?.message || 'The wallet action failed.')
+      setError(failureText(failure, 'The wallet action failed.'))
     } finally {
       setBusy(false)
     }
@@ -2289,13 +2606,17 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
         : 'REV for testnet deploys. The encrypted wallet stays local; the password is never stored.',
     },
     error &&
-      h('p', { style: { color: ERROR, margin: '6px 0 0', fontSize: 13 } }, error),
+      h(
+        'p',
+        { role: 'alert', style: { color: ERROR, margin: '6px 0 0', fontSize: 13, ...WRAP_TEXT } },
+        error,
+      ),
     notice &&
       h('p', { style: { color: OK, margin: '6px 0 0', fontSize: 13 } }, notice),
     wallet.tenant?.address &&
       h(
         'p',
-        { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        { style: { ...MUTED_TEXT, ...WRAP_TEXT, margin: '6px 0 0', fontSize: 12 } },
         `Signed in as ${wallet.tenant.address}${wallet.tenant.network ? ` on ${wallet.tenant.network}` : ''}.`,
       ),
     wallet.tenant?.network &&
@@ -2331,6 +2652,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
           { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
           h('input', {
             type: 'password',
+            'aria-label': 'Studio wallet password',
             autoComplete: 'current-password',
             autoFocus: focus === 'wallet',
             placeholder: 'Studio wallet password',
@@ -2376,6 +2698,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
               h('input', {
                 type: 'password',
+                'aria-label': 'Wallet password',
                 autoComplete: 'current-password',
                 autoFocus: focus === 'wallet',
                 placeholder: 'Wallet password',
@@ -2395,6 +2718,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                 h(
                   'select',
                   {
+                    'aria-label': 'Network',
                     value: network,
                     onChange: (event) => {
                       setNetwork(event.target.value)
@@ -2461,6 +2785,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                     { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
                     h('input', {
                       type: 'text',
+                      'aria-label': 'Project path inside the workspace',
                       placeholder: 'Project path inside the workspace (for example designs/booking)',
                       value: project,
                       onChange: (event) => {
@@ -2524,6 +2849,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               { style: { display: 'grid', gap: 8 } },
               h('input', {
                 type: 'password',
+                'aria-label': 'New wallet password',
                 autoComplete: 'new-password',
                 autoFocus: focus === 'wallet',
                 placeholder: 'Password (at least 8 characters)',
@@ -2533,6 +2859,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               }),
               h('input', {
                 type: 'password',
+                'aria-label': 'Confirm wallet password',
                 autoComplete: 'new-password',
                 placeholder: 'Confirm password',
                 value: confirmPassword,
@@ -2547,6 +2874,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               { style: { display: 'grid', gap: 8 } },
               h('input', {
                 type: 'file',
+                'aria-label': 'Keystore file',
                 accept: '.json,application/json',
                 onChange: (event) => {
                   const file = event.target.files && event.target.files[0]
@@ -2561,6 +2889,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               }),
               h('textarea', {
                 rows: 3,
+                'aria-label': 'Keystore JSON',
                 placeholder: 'Or paste an RWallet/MetaMask v3 keystore JSON',
                 value: keystore,
                 onChange: (event) => setKeystore(event.target.value),
@@ -2568,6 +2897,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               }),
               h('input', {
                 type: 'password',
+                'aria-label': 'Private key',
                 autoComplete: 'off',
                 placeholder: 'Or paste a private key (hex)',
                 value: privateKey,
@@ -2576,6 +2906,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               }),
               h('input', {
                 type: 'password',
+                'aria-label': 'Keystore password',
                 autoComplete: 'off',
                 placeholder: 'Keystore password (also protects the local wallet)',
                 value: password,
@@ -2589,6 +2920,46 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       'p',
       { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
       'The wallet is stored encrypted (mode 0600) under the workspace. The password is held only in this session and is never written, logged or returned.',
+    ),
+  )
+}
+
+function ProvidersEmptyDialog({ error, onRetry, onSkip }) {
+  const focusRef = useDialogFocus({ onClose: onSkip })
+  return h(
+    'div',
+    {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Connect a model provider',
+      ref: focusRef,
+      tabIndex: -1,
+      style: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1000,
+        display: 'grid',
+        placeItems: 'center',
+        padding: 18,
+        background: 'rgba(11,18,32,0.48)',
+      },
+    },
+    h(
+      'div',
+      { style: { ...CARD, width: '100%', maxWidth: 460 } },
+      h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '8px 0 12px' } },
+        error || 'Provider declarations could not load.',
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        h('button', { type: 'button', style: BUTTON, onClick: onRetry }, 'Retry'),
+        h('button', { type: 'button', style: BUTTON, onClick: onSkip }, 'Skip setup'),
+        h('button', { type: 'button', style: BUTTON, onClick: onSkip }, 'Close'),
+      ),
     ),
   )
 }
@@ -2627,12 +2998,15 @@ function SetupDialog({
 }) {
   const providerVisible = sections.includes('provider')
   const walletVisible = sections.includes('wallet')
+  const focusRef = useDialogFocus({ onClose })
   return h(
     'div',
     {
       role: 'dialog',
       'aria-modal': 'true',
       'aria-label': title,
+      ref: focusRef,
+      tabIndex: -1,
       style: {
         position: 'fixed',
         inset: 0,
@@ -2769,24 +3143,23 @@ function SetupDialog({
                   }),
                 ),
                 h(
-                  'label',
+                  'div',
                   { style: LABEL },
                   'API',
                   h(
-                    'select',
-                    {
-                      style: FIELD,
-                      value: provider.api || 'openai-completions',
-                      onChange: () => {},
-                      disabled: true,
-                    },
-                    h('option', { value: provider.api || 'openai-completions' }, provider.api || 'openai-completions'),
+                    'code',
+                    { style: { ...CODE, margin: 0, display: 'block' } },
+                    provider.api || 'openai-completions',
                   ),
                 ),
               ),
             error &&
               error !== KEY_REQUIRED_ERROR &&
-              h('p', { style: { color: ERROR, fontSize: 12, margin: '10px 0 0' } }, error),
+              h(
+                'p',
+                { role: 'alert', style: { color: ERROR, fontSize: 12, margin: '10px 0 0', ...WRAP_TEXT } },
+                error,
+              ),
             h(
               'button',
               {
@@ -2913,6 +3286,110 @@ function Examples({ examples }) {
   )
 }
 
+function ProjectRow({ row }) {
+  const [plan, setPlan] = React.useState({ state: 'idle' })
+  const [load, setLoad] = React.useState({ state: 'idle' })
+  const [busy, setBusy] = React.useState(false)
+  const inFlight = React.useRef(false)
+  const file = row.source === 'workspace' && typeof row.file === 'string' ? row.file : ''
+  const loadDesign = () => {
+    if (!file || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setLoad({ state: 'loading' })
+    studioFetch(`/rhobuilder/api/design-load?path=${encodeURIComponent(file)}`)
+      .then((response) => response.json().then((value) => ({ response, value })))
+      .then(({ response, value }) => {
+        if (!response.ok || !value?.ok) {
+          throw new Error(value?.error ?? `HTTP ${response.status}`)
+        }
+        loadDesignIntoComposer({ path: value.path, design: value.design })
+        setLoad({ state: 'loaded' })
+      })
+      .catch((error) => setLoad({ state: 'error', message: String(error?.message ?? error) }))
+      .finally(() => {
+        inFlight.current = false
+        setBusy(false)
+      })
+  }
+  const planScaffold = () => {
+    if (!file || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setPlan({ state: 'loading' })
+    studioFetch(
+      `/rhobuilder/api/scaffold-plan?designPath=${encodeURIComponent(file)}&template=full`,
+    )
+      .then((response) => response.json().then((value) => ({ response, value })))
+      .then(({ response, value }) => {
+        if (!response.ok || value?.ok === false) {
+          throw new Error(value?.error ?? `HTTP ${response.status}`)
+        }
+        setPlan({ state: 'ready', value })
+      })
+      .catch((error) => setPlan({ state: 'error', message: String(error?.message ?? error) }))
+      .finally(() => {
+        inFlight.current = false
+        setBusy(false)
+      })
+  }
+  return h(
+    'div',
+    { style: { borderTop: `1px solid ${BORDER}`, paddingTop: 9 } },
+    h('strong', null, row.name ?? row.slug),
+    h(
+      'span',
+      { style: { ...MUTED_TEXT, marginLeft: 8 } },
+      `${row.source === 'workspace' ? 'saved draft' : 'fixture'} · ${row.file ?? ''}`,
+    ),
+    h(
+      'div',
+      { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5 } },
+      (row.badges ?? []).map((badge) =>
+        h(
+          Badge,
+          { key: `${badge.label}-${badge.state}`, tone: statusTone(badge.state) },
+          badge.label,
+        ),
+      ),
+    ),
+    h(
+      'p',
+      { style: { ...MUTED_TEXT, margin: '5px 0 0' } },
+      (row.badges ?? []).map((badge) => `${badge.label}: ${badge.detail}`).join(' · '),
+    ),
+    file &&
+      h(
+        'div',
+        { style: { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', marginTop: 7 } },
+        h(
+          'button',
+          { type: 'button', style: BUTTON, disabled: busy, onClick: loadDesign },
+          'Load into composer',
+        ),
+        h(
+          'button',
+          { type: 'button', style: BUTTON, disabled: busy, onClick: planScaffold },
+          'Plan scaffold (no writes)',
+        ),
+        h(CopyButton, { text: file, label: 'Copy path' }),
+        load.state === 'loading' && h('span', { role: 'status', style: MUTED_TEXT }, 'Loading…'),
+        plan.state === 'loading' && h('span', { role: 'status', style: MUTED_TEXT }, 'Planning…'),
+      ),
+    load.state === 'loaded' && h('p', { style: MUTED_TEXT }, 'Loaded into the design composer.'),
+    load.state === 'error' &&
+      h('p', { role: 'alert', style: { color: ERROR } }, `Load failed: ${load.message}`),
+    plan.state === 'ready' &&
+      h(
+        'p',
+        { style: MUTED_TEXT },
+        `Plan: ${plan.value.count ?? 0} file(s), no writes. ${plan.value.note || ''}`,
+      ),
+    plan.state === 'error' &&
+      h('p', { role: 'alert', style: { color: ERROR } }, `Scaffold plan failed: ${plan.message}`),
+  )
+}
+
 function ProjectStatus() {
   const status = useApi('/rhobuilder/api/project-status', { projects: [] })
   const rows = Array.isArray(status.value?.projects) ? status.value.projects : []
@@ -2930,34 +3407,7 @@ function ProjectStatus() {
     h(
       'div',
       { style: { display: 'grid', gap: 10, marginTop: 8 } },
-      rows.map((row) =>
-        h(
-          'div',
-          { key: `${row.source}-${row.slug}`, style: { borderTop: `1px solid ${BORDER}`, paddingTop: 9 } },
-          h('strong', null, row.name ?? row.slug),
-          h(
-            'span',
-            { style: { ...MUTED_TEXT, marginLeft: 8 } },
-            `${row.source === 'workspace' ? 'saved draft' : 'fixture'} · ${row.file ?? ''}`,
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5 } },
-            (row.badges ?? []).map((badge) =>
-              h(
-                Badge,
-                { key: `${badge.label}-${badge.state}`, tone: statusTone(badge.state) },
-                badge.label,
-              ),
-            ),
-          ),
-          h(
-            'p',
-            { style: { ...MUTED_TEXT, margin: '5px 0 0' } },
-            (row.badges ?? []).map((badge) => `${badge.label}: ${badge.detail}`).join(' · '),
-          ),
-        ),
-      ),
+      rows.map((row) => h(ProjectRow, { key: `${row.source}-${row.slug}`, row })),
     ),
   )
 }
@@ -3150,7 +3600,8 @@ function CliHandoff() {
     Card,
     {
       title: 'CLI handoff',
-      subtitle: 'Signed, funded and live actions stay in the terminal. The UI never holds a key.',
+      subtitle:
+        'Copyable commands for keys, devnet, deploy plans and gated testnet runs. Signing and the live gate stay in the CLI.',
     },
     h('p', { style: { margin: '8px 0 0' } }, 'Inspect, repair and check the local devnet:'),
     h(CommandBlock, {
@@ -3238,12 +3689,18 @@ function publishSidebar() {
   }
 }
 
+function withForceRefresh(path, force) {
+  if (!force) return path
+  return `${path}${path.includes('?') ? '&' : '?'}refresh=1`
+}
+
 function sidebarSnapshot() {
   if (sidebarSnapshotCache === null) {
+    const forceRefresh = () => sidebarRefresh(true)
     sidebarSnapshotCache = {
-      readiness: { ...sidebarSlices.readiness, refresh: sidebarRefresh },
-      catalog: { ...sidebarSlices.catalog, refresh: sidebarRefresh },
-      summary: { ...sidebarSlices.summary, refresh: sidebarRefresh },
+      readiness: { ...sidebarSlices.readiness, refresh: forceRefresh },
+      catalog: { ...sidebarSlices.catalog, refresh: forceRefresh },
+      summary: { ...sidebarSlices.summary, refresh: forceRefresh },
     }
   }
   return sidebarSnapshotCache
@@ -3254,7 +3711,7 @@ function sidebarSubscribe(notify) {
   return () => SIDEBAR_LISTENERS.delete(notify)
 }
 
-function sidebarRefresh() {
+function sidebarRefresh(force = false) {
   if (sidebarRefreshPromise !== null) return sidebarRefreshPromise
   if (typeof fetch !== 'function') return Promise.resolve(sidebarSnapshot())
   sidebarSlices = {
@@ -3265,7 +3722,7 @@ function sidebarRefresh() {
   publishSidebar()
   sidebarRefreshPromise = Promise.all(
     Object.entries(SIDEBAR_PATHS).map(([key, path]) =>
-      studioFetch(path)
+      studioFetch(key === 'readiness' ? withForceRefresh(path, force) : path)
         .then((response) => {
           if (!response.ok) throw new Error(`The studio returned HTTP ${response.status}. Reload and try again.`)
           return response.json()
@@ -3300,7 +3757,21 @@ function useSidebarData() {
   return React.useSyncExternalStore(sidebarSubscribe, sidebarSnapshot)
 }
 
-function readinessStatus(readiness) {
+function modeNoticeFor(value = {}, selectedMode = '') {
+  const modes = value?.modes && typeof value.modes === 'object' ? value.modes : {}
+  const state = selectedMode ? modes[selectedMode] : null
+  if (!state) return value?.modeNotice || ''
+  const label = state.label || selectedMode
+  const warnings = Array.isArray(state.warnings)
+    ? state.warnings.map((warning) => warning?.name).filter(Boolean)
+    : []
+  const missing = Array.isArray(state.missing) ? state.missing : []
+  const names = warnings.length > 0 ? warnings : missing
+  if (names.length === 0) return `${label} selected.`
+  return `${label} selected. Warnings: ${names.join(', ')}. Checks that cannot run will report not_run.`
+}
+
+function readinessStatus(readiness, selectedMode = '') {
   if (readiness?.error) {
     return {
       state: 'error',
@@ -3314,7 +3785,7 @@ function readinessStatus(readiness) {
   }
   const value = readiness?.value ?? {}
   const setup = Array.isArray(value.setupRequired) ? value.setupRequired : []
-  const notice = value.modeNotice || ''
+  const notice = modeNoticeFor(value, selectedMode || value.selectedMode || '')
   if (value.ok === true) {
     return { state: 'ready', tone: 'ok', label: 'Ready', detail: 'Readiness checks pass.' }
   }
@@ -3460,7 +3931,8 @@ function networkStatus(summary) {
 }
 
 function sidebarMenuRows({ readiness, catalog, summary }) {
-  const read = readinessStatus(readiness)
+  const selected = catalog?.value?.lastMode || catalog?.value?.defaults?.mode || ''
+  const read = readinessStatus(readiness, selected)
   const mode = workModeStatus(catalog, readiness)
   const network = networkStatus(summary)
   return [
@@ -3475,7 +3947,7 @@ function sidebarMenuRows({ readiness, catalog, summary }) {
     {
       key: 'session',
       label: 'Session controls',
-      suffix: mode.label,
+      suffix: `${mode.label}${mode.degraded ? ' · warnings' : ''}`,
       tone: mode.tone,
       title: `Work mode: ${mode.label}. ${mode.detail}`,
       target: 'rhobuilder-studio',
@@ -3500,7 +3972,8 @@ function sidebarMenuRows({ readiness, catalog, summary }) {
 }
 
 function sidebarFooterAria({ readiness, catalog, summary }) {
-  const read = readinessStatus(readiness)
+  const selected = catalog?.value?.lastMode || catalog?.value?.defaults?.mode || ''
+  const read = readinessStatus(readiness, selected)
   const mode = workModeStatus(catalog, readiness)
   const network = networkStatus(summary)
   const detail = [read.detail, mode.detail, network.detail].filter(Boolean).join(' ')
@@ -3509,6 +3982,24 @@ function sidebarFooterAria({ readiness, catalog, summary }) {
 
 function sidebarDotColour(tone) {
   return { ok: OK, warn: WARN, fail: ERROR, neutral: MUTED }[tone] || MUTED
+}
+
+function sidebarDotStyle(tone) {
+  const base = {
+    flex: '0 0 auto',
+    width: 10,
+    height: 10,
+    background: sidebarDotColour(tone),
+  }
+  if (tone === 'ok') return { ...base, borderRadius: '50%' }
+  if (tone === 'warn') return { ...base, borderRadius: 2, transform: 'rotate(45deg)' }
+  if (tone === 'fail') return { ...base, clipPath: 'polygon(50% 0,100% 100%,0 100%)' }
+  return {
+    ...base,
+    borderRadius: '50%',
+    background: 'transparent',
+    border: `2px solid ${MUTED}`,
+  }
 }
 
 function hoverBackground(enter, event) {
@@ -3546,7 +4037,8 @@ function SidebarFooterAction(props) {
   const readiness = props.readiness || data.readiness
   const catalog = props.catalog || data.catalog
   const summary = props.summary || data.summary
-  const status = readinessStatus(readiness)
+  const selected = catalog?.value?.lastMode || catalog?.value?.defaults?.mode || ''
+  const status = readinessStatus(readiness, selected)
   const mode = workModeStatus(catalog, readiness)
   const tone = status.tone === 'ok' && mode.degraded ? 'warn' : status.tone
   const label = status.label === 'Ready' && mode.degraded ? 'Ready with warnings' : status.label
@@ -3607,13 +4099,7 @@ function SidebarFooterAction(props) {
     },
     h('span', {
       'aria-hidden': 'true',
-      style: {
-        flex: '0 0 auto',
-        width: 8,
-        height: 8,
-        borderRadius: '50%',
-        background: sidebarDotColour(tone),
-      },
+      style: sidebarDotStyle(tone),
     }),
     props.wide &&
       h(
@@ -3928,9 +4414,10 @@ function ModePanel({
 }
 
 function Dashboard({ ctx }) {
-  const summary = useApi('/rhobuilder/api/summary', { networks: {} })
-  const readiness = useApi('/rhobuilder/api/readiness', { checks: [] })
-  const catalog = useApi('/rhobuilder/api/studio/catalog', { modes: {}, defaults: {}, lastMode: '' })
+  const sidebar = useSidebarData()
+  const summary = sidebar.summary
+  const readiness = sidebar.readiness
+  const catalog = sidebar.catalog
   const registry = useApi('/rhobuilder/api/registry', { primitives: [], vertices: [], edges: [] })
   const examples = useApi('/rhobuilder/api/examples', { examples: [] })
   const primitives = Array.isArray(registry.value?.primitives) ? registry.value.primitives : []
@@ -3954,7 +4441,7 @@ function Dashboard({ ctx }) {
       h(
         'div',
         { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-        h(Badge, { tone: 'ok' }, 'Workspace · no signing'),
+        h(Badge, { tone: 'ok' }, 'Workspace · keys stay local'),
         h(
           'button',
           { type: 'button', style: BUTTON, onClick: () => openPanel('rhobuilder-studio') },
@@ -4020,7 +4507,7 @@ function Dashboard({ ctx }) {
     h(
       'p',
       { style: { ...MUTED_TEXT, marginTop: 16 } },
-      'Built on DeepSeek Harness (MIT). rhobuilder is AGPL-3.0-only. Signed operations are deliberately CLI-only.',
+      'Built on DeepSeek Harness (MIT). rhobuilder is AGPL-3.0-only. Signing and the live gate stay in the CLI; the studio never holds a plaintext key.',
     ),
   )
 }
@@ -4053,7 +4540,28 @@ function splitModelKey(value) {
 }
 
 function studioToken() {
-  return Math.random().toString(36).slice(2, 10)
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(12)
+      crypto.getRandomValues(bytes)
+      return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+    }
+  } catch {
+    // Fall back to the historical generator only when Web Crypto is unavailable.
+  }
+  return `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`
+}
+
+function pruneSessionTokens(ids, map) {
+  const keep = new Set(Array.isArray(ids) ? ids.map(String) : [])
+  let removed = 0
+  for (const key of [...map.keys()]) {
+    if (!keep.has(String(key))) {
+      map.delete(key)
+      removed += 1
+    }
+  }
+  return removed
 }
 
 async function postStudio(path, body) {
@@ -4084,6 +4592,10 @@ function StudioPanel({ ctx, sessionId }) {
   const readiness = useApi('/rhobuilder/api/readiness', { checks: [], modes: {} })
   const sessions = useSyncStore(ctx?.sessions?.list)
   const ids = Array.isArray(sessions?.ids) ? sessions.ids : []
+  React.useEffect(() => {
+    // An empty list is the initial loading state, not a reason to drop every token.
+    if (ids.length > 0) pruneSessionTokens(ids, STUDIO_SESSION_TOKENS)
+  }, [ids.join(' ')])
   const [active, setActive] = React.useState(sessionId || '')
   const [workspacePath, setWorkspacePath] = React.useState('')
   const [models, setModels] = React.useState({ groups: [], default: null })
@@ -4277,7 +4789,11 @@ function StudioPanel({ ctx, sessionId }) {
   const refreshModels = async () => {
     setError('')
     try {
-      const result = await ctx.remote.session.modelCatalog()
+      const result = await callWithin(
+        ctx?.remote?.session,
+        'modelCatalog',
+        'the model catalog',
+      )
       if (!result.ok) throw new Error(result.error?.message || 'model catalog failed')
       setModels(result.value)
       setNotice('Model catalog refreshed.')
@@ -4512,10 +5028,15 @@ function StudioPanel({ ctx, sessionId }) {
     }
   }
 
-  const select = (value, onChange, options) =>
+  const select = (value, onChange, options, ariaLabel = '') =>
     h(
       'select',
-      { style: FIELD, value, onChange: (event) => onChange(event.target.value) },
+      {
+        style: FIELD,
+        ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
+        value,
+        onChange: (event) => onChange(event.target.value),
+      },
       options.map(([key, label]) => h('option', { key, value: key }, label)),
     )
 
@@ -4571,7 +5092,14 @@ function StudioPanel({ ctx, sessionId }) {
       modes,
       mode,
       onChange: applyMode,
-      onRecheck: () => readiness.refresh?.(),
+      onRecheck: () => {
+        readiness.refresh?.()
+        try {
+          sidebarRefresh(true)
+        } catch {
+          // The Studio panel can still refresh its own copy.
+        }
+      },
       onStart: () => startSession(),
       onRebranch: openRebranch,
       onSetupDevnet: setupDevnet,
@@ -4586,7 +5114,7 @@ function StudioPanel({ ctx, sessionId }) {
         subtitle: activeSession ? `Active session ${active}` : 'No active session yet',
         aside:
           ids.length > 1
-            ? select(active, setActive, ids.map((id) => [id, id.slice(0, 12)]))
+            ? select(active, setActive, ids.map((id) => [id, id.slice(0, 12)]), 'Active session')
             : null,
       },
       h('div', { style: GRID },
@@ -5044,7 +5572,11 @@ function About({ ctx }) {
       ),
       ' · Originated by Patrick Mockridge.',
     ),
-    h('p', { style: MUTED_TEXT }, 'Version 0.1.0 · UI read-only · signed actions CLI-only.'),
+    h(
+      'p',
+      { style: MUTED_TEXT },
+      'Version 0.1.0 · the UI never holds a plaintext key; signing and the live gate stay in the CLI.',
+    ),
   )
 }
 
@@ -5054,11 +5586,14 @@ function quotaSelector(owner) {
 
 function QuotaNotice({ matched }) {
   const [providers, setProviders] = React.useState(STUDIO_PROVIDERS)
+  const [catalogError, setCatalogError] = React.useState(false)
   React.useEffect(() => {
     let live = true
     loadProviderCatalog()
       .then((list) => live && setProviders(list))
-      .catch(() => {})
+      .catch(() => {
+        if (live) setCatalogError(true)
+      })
     return () => {
       live = false
     }
@@ -5096,6 +5631,12 @@ function QuotaNotice({ matched }) {
         'p',
         { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
         matched.message,
+      ),
+    catalogError &&
+      h(
+        'p',
+        { role: 'status', style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+        'Billing links unavailable; connect or replace key.',
       ),
     links.length > 0 &&
       h(
@@ -5162,6 +5703,15 @@ window.__ModuleLoader__.load({
       ],
       internals: {
         buildDesignDraft,
+        formFromDesign,
+        draftForSave,
+        DesignComposer,
+        ProjectStatus,
+        ProjectRow,
+        loadDesignIntoComposer,
+        resetDesignComposer,
+        designComposerSnapshot,
+        subscribeDesignComposer,
         designReportView,
         evidenceView,
         copyText,
@@ -5213,10 +5763,24 @@ window.__ModuleLoader__.load({
         SidebarPanellistActions,
         SidebarSessionAction,
         readinessStatus,
+        modeNoticeFor,
         workModeStatus,
         networkStatus,
         sidebarMenuRows,
         sidebarFooterAria,
+        sidebarDotStyle,
+        NetworkCard,
+        useDialogFocus,
+        nextFocusIndex,
+        trapTabKey,
+        DIALOG_FOCUSABLE,
+        palette: { brand: BRAND, ink: INK, link: LINK, error: ERROR, warn: WARN, ok: OK, muted: MUTED },
+        withForceRefresh,
+        providerChoice,
+        pruneSessionTokens,
+        studioToken,
+        failureText,
+        walletError,
         useSidebarData,
         sidebarSnapshot,
         sidebarRefresh,
@@ -5249,8 +5813,15 @@ window.__ModuleLoader__.load({
         function ComposerGate({ sessionId }) {
           const directory = React.useMemo(() => directoryFor(sessionId), [sessionId])
           const setupVersion = useProviderSetupVersion()
+          const [loadError, setLoadError] = React.useState('')
           React.useEffect(() => {
-            if (directory) void directory.load().catch(() => {})
+            if (!directory) return
+            void directory
+              .load()
+              .then(() => setLoadError(''))
+              .catch((failure) =>
+                setLoadError(String(failure?.message ?? failure ?? 'the load failed')),
+              )
           }, [directory, setupVersion])
           const state = useStore(directory && directory.store)
           const [stalled, setStalled] = React.useState(false)
@@ -5264,7 +5835,9 @@ window.__ModuleLoader__.load({
           }, [state?.status, setupVersion, sessionId])
           const notice = useStudioNotice()
           const connectionReason = connectionBlockReason(notice.phase)
-          const reason = connectionReason || (directory ? gateReason(state, { stalled }) : undefined)
+          const reason =
+            connectionReason ||
+            (directory ? gateReason(state, { stalled, loadError }) : undefined)
           React.useEffect(() => {
             if (sessionId === undefined) return
             ctx.conversation.blocks.set(
@@ -5279,7 +5852,14 @@ window.__ModuleLoader__.load({
             if (!directory) return
             const selection = defaultSelection(state)
             if (!selection) return
-            void directory.select(selection).catch(() => {})
+            void directory
+              .select(selection)
+              .then(() => setLoadError(''))
+              .catch((failure) =>
+                setLoadError(
+                  String(failure?.message ?? failure ?? 'the default model could not be selected'),
+                ),
+              )
           }, [directory, state])
           return null
         }
@@ -5340,9 +5920,8 @@ window.__ModuleLoader__.load({
               }
               if (!live) return
               setProviders(list)
-              if (list.length > 0) {
-                const wanted =
-                  list.find((item) => item.slug === providerSetupSlug) || list[0]
+              const wanted = providerChoice(list, providerSetupSlug, providerId)
+              if (wanted) {
                 setProviderId(wanted.slug)
                 setUrl(wanted.baseURL)
                 setModel(wanted.defaultModel || '')
@@ -5565,40 +6144,11 @@ window.__ModuleLoader__.load({
 
           if (!needs.open) return null
           if (providers.length === 0) {
-            return h(
-              'div',
-              {
-                role: 'dialog',
-                'aria-modal': 'true',
-                'aria-label': 'Connect a model provider',
-                style: {
-                  position: 'fixed',
-                  inset: 0,
-                  zIndex: 1000,
-                  display: 'grid',
-                  placeItems: 'center',
-                  padding: 18,
-                  background: 'rgba(11,18,32,0.48)',
-                },
-              },
-              h(
-                'div',
-                { style: { ...CARD, width: '100%', maxWidth: 460 } },
-                h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
-                h(
-                  'p',
-                  { style: { ...MUTED_TEXT, margin: '8px 0 12px' } },
-                  probe.error || error || 'Provider declarations could not load.',
-                ),
-                h(
-                  'div',
-                  { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-                  h('button', { type: 'button', style: BUTTON, onClick: retry }, 'Retry'),
-                  h('button', { type: 'button', style: BUTTON, onClick: skip }, 'Skip setup'),
-                  h('button', { type: 'button', style: BUTTON, onClick: skip }, 'Close'),
-                ),
-              ),
-            )
+            return h(ProvidersEmptyDialog, {
+              error: probe.error || error,
+              onRetry: retry,
+              onSkip: skip,
+            })
           }
           return h(SetupDialog, {
             ctx,

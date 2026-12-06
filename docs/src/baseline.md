@@ -46,9 +46,10 @@ Public live remains blocked until:
    `RootConflict` and stops the plan.
 3. **The pins are resolved.** `r-share`, `r-print` and `r-bridge` remain
    `TBD-review-required`; all-five stays blocked.
-4. **An approved campaign exists.** `registry/campaigns/testnet.json` must be `approved`,
-   name the observed identity, the current window, the app scope, resolved pins and a spend
-   bound. The template is not an approval.
+4. **An approved campaign exists.** The operator-created
+   `registry/campaigns/<network>.json` must be `approved`, name the observed identity, the
+   current window, the app scope, resolved pins and a spend bound. The template is not an
+   approval.
 5. **The signed window is recorded.** The campaign evidence must name the SDK and builder
    commits, node artifact digest, genesis, per-app deploy id, inclusion block, finalized
    success and the wrong-genesis, legacy and unattested-root refusal controls.

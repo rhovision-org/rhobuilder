@@ -34,7 +34,8 @@ const execFileAsync = promisify(execFile)
 export const name = 'rhobuilder-ui'
 export const inject = ['webServer', 'connection']
 
-let readinessCache = { at: 0, value: null }
+let readinessCache = { at: 0, key: '', value: null }
+let readinessInFlight = null
 let summaryCache = { at: 0, value: null }
 let projectStatusCache = { at: 0, key: '', value: null }
 let preflightCache = { at: 0, value: null }
@@ -237,9 +238,10 @@ function walletFailure(res, value) {
   const message =
     typeof value?.error?.message === 'string' ? value.error.message : 'wallet command failed'
   const kind = typeof value?.error?.type === 'string' ? value.error.type : 'Wallet'
+  const hint = typeof value?.error?.hint === 'string' ? value.error.hint : ''
   const status =
     kind === 'WrongPassword' ? 401 : kind === 'WalletExists' ? 409 : kind === 'LiveExecutionGated' ? 409 : 400
-  sendJson(res, status, { ok: false, error: message, kind })
+  sendJson(res, status, { ok: false, error: message, kind, ...(hint ? { hint } : {}) })
 }
 
 function walletPublic(config) {
@@ -648,53 +650,67 @@ async function readJsonBody(req, res, sendJson) {
 
 async function readiness(force = false, config = null) {
   if (config?.readiness && typeof config.readiness === 'object') return config.readiness
-  if (!force && Date.now() - readinessCache.at < 20_000) return readinessCache.value
-  const script = join(ROOT, 'tools', 'launch_dsh.py')
-  let value
-  if (!existsSync(script)) {
-    value = {
-      schema: 'rhobuilder.dsh-check/v1',
-      ok: false,
-      status: 'not_run',
-      checks: [],
-      note: 'tools/launch_dsh.py is missing from this installation',
-    }
-  } else {
-    const python = process.env.RHOBUILDER_PYTHON || 'python3'
-    const args = [script, '--check', '--json']
-    if (config?.hosted) {
-      const home = config.dshHomePath || process.env.DSH_HOME
-      if (home) args.push('--hosted', '--dsh-home', home, '--workspace', config.workspace || ROOT)
-    }
-    try {
-      const { stdout } = await execFileAsync(
-        python,
-        args,
-        { cwd: ROOT, timeout: 45_000, maxBuffer: 1_000_000, env: process.env },
-      )
-      value = JSON.parse(stdout)
-    } catch (error) {
-      const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : ''
-      if (stdout.startsWith('{')) {
-        try {
-          value = JSON.parse(stdout)
-        } catch {
-          value = null
-        }
-      }
-      if (!value) {
-        value = {
-          schema: 'rhobuilder.dsh-check/v1',
-          ok: false,
-          status: 'not_run',
-          checks: [],
-          note: error?.message || 'readiness check did not run',
-        }
-      }
-    }
+  const lastMode = readPreferences(config).lastMode
+  const key = lastMode || ''
+  if (!force && Date.now() - readinessCache.at < 20_000 && readinessCache.key === key) {
+    return readinessCache.value
   }
-  readinessCache = { at: Date.now(), value }
-  return value
+  if (readinessInFlight && readinessInFlight.key === key) return readinessInFlight.promise
+  const promise = (async () => {
+    const script = join(ROOT, 'tools', 'launch_dsh.py')
+    let value
+    if (!existsSync(script)) {
+      value = {
+        schema: 'rhobuilder.dsh-check/v1',
+        ok: false,
+        status: 'not_run',
+        checks: [],
+        note: 'tools/launch_dsh.py is missing from this installation',
+      }
+    } else {
+      const python = process.env.RHOBUILDER_PYTHON || 'python3'
+      const args = [script, '--check', '--json']
+      if (lastMode) args.push('--work-mode', lastMode)
+      if (config?.hosted) {
+        const home = config.dshHomePath || process.env.DSH_HOME
+        if (home) {
+          args.push('--hosted', '--dsh-home', home, '--workspace', config.workspace || ROOT)
+        }
+      }
+      try {
+        const { stdout } = await execFileAsync(
+          python,
+          args,
+          { cwd: ROOT, timeout: 45_000, maxBuffer: 1_000_000, env: process.env },
+        )
+        value = JSON.parse(stdout)
+      } catch (error) {
+        const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : ''
+        if (stdout.startsWith('{')) {
+          try {
+            value = JSON.parse(stdout)
+          } catch {
+            value = null
+          }
+        }
+        if (!value) {
+          value = {
+            schema: 'rhobuilder.dsh-check/v1',
+            ok: false,
+            status: 'not_run',
+            checks: [],
+            note: error?.message || 'readiness check did not run',
+          }
+        }
+      }
+    }
+    readinessCache = { at: Date.now(), key, value }
+    return value
+  })().finally(() => {
+    if (readinessInFlight?.promise === promise) readinessInFlight = null
+  })
+  readinessInFlight = { key, promise }
+  return promise
 }
 
 function summary() {
@@ -1014,13 +1030,14 @@ function signedOutPage(config) {
         ? '<p>Ask your studio administrator for the launch link, or open the studio link saved for this instance.</p>'
         : '<p>Open the sign-in link printed by the launcher. If you no longer have it, quit and run the rhobuilder launcher again. While the studio tab is still open, its <strong>Sign in again</strong> dialog accepts the same link.</p>'
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed out — rhobuilder</title><style>
-:root{color-scheme:light dark}
-body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;max-width:620px;margin:10vh auto;padding:0 24px;color:#1f2328;background:#fbfaf7}
+:root{color-scheme:light dark;--rb-ink:#1f2328;--rb-paper:#fbfaf7;--rb-code:#f0ede6;--rb-line:#ddd8cc;--rb-muted:#5b6472;--rb-brand:#0f766e;--rb-on-brand:#ffffff}
+@media (prefers-color-scheme:dark){:root{--rb-ink:#e8eaed;--rb-paper:#15171b;--rb-code:#23262c;--rb-line:#3a3f47;--rb-muted:#a7adb7;--rb-brand:#2aa198;--rb-on-brand:#08110f}}
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;max-width:620px;margin:10vh auto;padding:0 24px;color:var(--rb-ink);background:var(--rb-paper)}
 h1{font-size:26px;margin:0 0 12px}
 p{margin:10px 0}
-code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#f0ede6;padding:2px 5px;border-radius:5px}
-.action{display:inline-block;margin-top:6px;padding:9px 14px;border-radius:999px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600}
-.note{margin-top:26px;padding-top:16px;border-top:1px solid #ddd8cc;color:#5b6472;font-size:13px}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rb-code);padding:2px 5px;border-radius:5px}
+.action{display:inline-block;margin-top:6px;padding:9px 14px;border-radius:999px;background:var(--rb-brand);color:var(--rb-on-brand);text-decoration:none;font-weight:600}
+.note{margin-top:26px;padding-top:16px;border-top:1px solid var(--rb-line);color:var(--rb-muted);font-size:13px}
 </style></head><body><h1>Signed out</h1><p>You're signed out of this studio in this browser.</p><p>Your chats, designs and wallet stay on this machine. Nothing was deleted.</p>${action}<p class="note">Signing out clears this browser's cookie only. Restarting the studio changes its sign-in link but does not sign out browsers that already hold a cookie; a cookie lasts until it expires (DSH default 30 days) or that browser signs out.</p></body></html>`
 }
 
@@ -1278,6 +1295,49 @@ function designTarget(body, config) {
   return { path, workspace }
 }
 
+function containedDesignPath(config, saved) {
+  const workspace = workspaceRoot(config)
+  if (typeof saved !== 'string' || saved.trim() === '') {
+    const error = new Error('designPath is required')
+    error.status = 400
+    throw error
+  }
+  const requested = saved.trim()
+  if (
+    !requested.endsWith('.json') ||
+    isAbsolute(requested) ||
+    requested.split(/[\\/]/).includes('..')
+  ) {
+    const error = new Error('designPath must be a contained saved design')
+    error.status = 400
+    throw error
+  }
+  const candidate = resolve(workspace, requested)
+  if (!within(workspace, candidate)) {
+    const error = new Error('designPath must stay inside the workspace')
+    error.status = 400
+    throw error
+  }
+  let real
+  try {
+    real = realpathSync(candidate)
+  } catch {
+    const error = new Error('designPath does not exist')
+    error.status = 404
+    throw error
+  }
+  if (!within(realpathSync(workspace), real) || !statSync(real).isFile()) {
+    const error = new Error('designPath must stay inside the workspace')
+    error.status = 400
+    throw error
+  }
+  return {
+    path: real,
+    relative: relative(workspace, real).split(sep).join('/'),
+    workspace,
+  }
+}
+
 function saveDesign(body, config) {
   const { path, workspace } = designTarget(body, config)
   const raw = `${JSON.stringify(body.design, null, 2)}\n`
@@ -1304,6 +1364,8 @@ function saveDesign(body, config) {
     }
     throw error
   }
+  // A new saved draft must appear in Project status without waiting for the 30 s cache.
+  projectStatusCache = { at: 0, key: '', value: null }
   return {
     schema: 'rhobuilder.design-save/v1',
     ok: true,
@@ -1872,6 +1934,36 @@ async function apiHandler(req, res, ctx, config) {
       }
       return
     }
+    if (path === '/design-load') {
+      let contained
+      try {
+        contained = containedDesignPath(config, target.searchParams.get('path') || '')
+      } catch (error) {
+        sendJson(res, error?.status || 400, {
+          ok: false,
+          error: String(error?.message ?? error),
+        })
+        return
+      }
+      if (statSync(contained.path).size > 1_000_000) {
+        sendJson(res, 400, { ok: false, error: 'design file is too large' })
+        return
+      }
+      let design
+      try {
+        design = JSON.parse(readFileSync(contained.path, 'utf8'))
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'design file is not valid JSON' })
+        return
+      }
+      sendJson(res, 200, {
+        schema: 'rhobuilder.ui-design/v1',
+        ok: true,
+        path: contained.relative,
+        design,
+      })
+      return
+    }
     if (path === '/' || path === '/summary') {
       sendJson(res, 200, summary())
       return
@@ -2149,23 +2241,21 @@ async function apiHandler(req, res, ctx, config) {
       const saved = target.searchParams.get('designPath') || ''
       const template = target.searchParams.get('template') || 'headless'
       const demo = target.searchParams.get('demo') === '1'
-      const workspace = workspaceRoot(config)
       let design = fixture
       let designFile
       if (saved) {
-        const candidate = resolve(workspace, saved)
-        if (
-          !saved.endsWith('.json') ||
-          isAbsolute(saved) ||
-          saved.split(/[\\/]/).includes('..') ||
-          !within(workspace, candidate) ||
-          !existsSync(candidate)
-        ) {
-          sendJson(res, 400, { ok: false, error: 'designPath must be a contained saved design' })
+        let contained
+        try {
+          contained = containedDesignPath(config, saved)
+        } catch (error) {
+          sendJson(res, error?.status || 400, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
           return
         }
-        design = saved
-        designFile = candidate
+        design = contained.relative
+        designFile = contained.path
       } else {
         if (!/^[a-z0-9-]+\.json$/.test(fixture)) {
           sendJson(res, 400, { ok: false, error: 'design must be a fixture name or designPath' })
