@@ -33,7 +33,8 @@ rhobuilder --json new /tmp/demo --design fixtures/designs/booking.json \
   every arm starts `lean_status: owed`.
 - `spec/lean/` — a self-contained Lean 4.12 stub (`lake build` passes; only `True` is
   proved, so it is a scaffold, not a model of the app).
-- `harness/` — standard-library smoke and a `not_run` behavioural runner.
+- `harness/` — standard-library smoke and a `not_run` behavioural runner. Its README carries
+  the signed-write, one-POST and release-preflight checklist.
 - `crates/` — Rust core, SDK and CLI stubs; `web/` in the full template.
 - `docs/` — mdBook source; `audit/registers/` — generated arm and finding registers.
 - `design.json`, `reuse-report.json`, `.rhobuilder.json` — the manifest records

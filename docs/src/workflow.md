@@ -22,13 +22,16 @@
    becomes a DSH project root with its own `.dsh/skills` and launcher overlay. Plan first;
    apply only after the user confirms. See [Scaffolding](scaffold.md).
 5. **Implement.** Rholang contracts and adapters. Every mutating arm needs a refusal and
-   idempotency test; every value path needs conservation.
+   idempotency test; every value path needs conservation. A signed write also needs the
+   receipt, lost-reply, reload, unfinalized-inclusion and finalized-error cases in
+   [Testing and gates](testing.md#signed-write-acceptance).
 6. **Prove.** Lean model and flow obligations. `owed` is first-class; `proved-model` is the
    ceiling, never a refinement. See [Lean and RhoApp](formal.md).
 7. **Test.** Static gates, parser check when the pinned node is present, docs, formal, then
-   devnet install and behavioural suites. A not-run suite is not a pass. Record what ran
-   with `check --record`; map requirements with `rhobuilder trace`. See
-   [Testing and gates](testing.md).
+   devnet install and behavioural suites. A not-run suite is not a pass, and a flaky retry
+   is not a pass. Browser tests run in the shipping runtime. Record what ran with
+   `check --record`; map requirements with `rhobuilder trace`. See
+   [Testing and gates](testing.md#browser-runtime-and-flakes).
 8. **Review and stage.** A reviewer records `rhobuilder review record --scope mvp` against
    the current evidence, then `rhobuilder stage check --stage mvp --record` records the
    gate. Editing any subject makes the review `stale`; a stale review or stage is not a

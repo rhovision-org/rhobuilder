@@ -19,6 +19,9 @@ lands; do not delete a risk because the documentation sounds confident.
 | R11 | A signed deploy uses the wrong genesis or replays a cached body from another chain | testnet/mainnet | maintainer | the client pins network/shard/genesis, refuses before signing, and the SDK rejects a cross-domain cache entry; default caches are genesis-segmented | mitigated |
 | R12 | Mainnet is activated before its prerequisites exist | mainnet | operator | `registry activation` recomputes every prerequisite from files; `registry-check` fails a premature profile flip; the flip is a separate reviewed commit | mitigated |
 | R13 | A campaign or root evidence outlives a network reset | testnet/mainnet | operator | campaign identity is exact; previous-genesis manifests are ignored; deep verification requires finalized success | mitigated |
+| R14 | A provisional inclusion, dropped response or finalized error is read as success, or retried as safe | testnet/mainnet | maintainer | persist signature+genesis before POST; reuse the deploy id; read the result at the inclusion block; unknown is not safe-to-retry | open; SDK op cache and tests |
+| R15 | A flaky suite or a zero-test job is counted as release evidence | release | maintainer | keep the first trace; record `flaky`; fail CI; list tests before running | open; enforced in testing |
+| R16 | A fixture or runtime differs from the release artifact | testnet/mainnet | maintainer | pin SDK/node/fixture digests; run browser tests in the shipping runtime; re-pin after landing | open; see testing |
 
 ## Review cadence
 

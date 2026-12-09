@@ -29,12 +29,12 @@ path = "skills/rhobuilder-lean4/SKILL.md"
 
 [[skill]]
 name = "rhobuilder-testing"
-description = "Design and run the behavioural harness: suites, refusal and idempotency tests, conservation, concurrency, pass/fail/not-run, devnet and testnet preflight."
+description = "Design and run the behavioural harness: suites, refusal and idempotency tests, signed-write ladder and browser recovery, isolation and flakes, conservation, concurrency, pass/fail/not-run, devnet and testnet preflight."
 path = "skills/rhobuilder-testing/SKILL.md"
 
 [[skill]]
 name = "rhobuilder-deploy"
-description = "Plan and execute a deploy: signing, shard and valid-after anchoring, finality ladder, manifests, network identity, faucet, key handling and no-retry rules."
+description = "Plan and execute a deploy: genesis-bound signing, persisted receipt, shard and valid-after anchoring, finality ladder, manifests, network identity, faucet, key handling and no-retry rules."
 path = "skills/rhobuilder-deploy/SKILL.md"
 
 [[skill]]
@@ -49,7 +49,7 @@ path = "skills/rhobuilder-primitive-reuse/SKILL.md"
 
 [[skill]]
 name = "rhobuilder-standards"
-description = "Apply the rhovision repo standard: contracts/spec/harness/crates/web/docs/audit layout, Makefile targets, graph and flow manifests, status labels, pins and secrets."
+description = "Apply the rhovision repo standard: contracts/spec/harness/crates/web/docs/audit layout, Makefile targets, graph and flow manifests, status labels, pins, release acceptance evidence and secrets."
 path = "skills/rhobuilder-standards/SKILL.md"
 
 [[skill]]

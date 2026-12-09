@@ -16,6 +16,27 @@ Environment: `RHOBUILDER_NODE` (default `http://localhost:40403`),
 `RHOBUILDER_CONTAINER` (default `devnet-bootstrap`), `RHOBUILDER_SHARD` (default `/root`),
 `RHOBUILDER_KEY_PATH` (default `/var/lib/rnode/validator.hex`).
 
-This is a deployment smoke, not a behavioural suite. Refusal, idempotency, conservation and
-concurrency suites are the app author's next step; `deployments/suite-results.json` records
-`pass`/`fail`/`not_run`, and a suite that cannot reach a healthy node is never a pass.
+This is a deployment smoke, not a behavioural suite. `deployments/suite-results.json`
+records `pass`/`fail`/`not_run`, and a suite that cannot reach a healthy node is never a
+pass.
+
+## Signed-write acceptance
+
+The smoke is not enough for a signed app. Add suites for:
+
+- refused before signing: wrong or unknown genesis, zero POSTs;
+- accepted -> included -> finalized; the execution result read at the same inclusion block;
+- timeout, 503 or ambiguous reply; the receipt survives and the same deploy id resumes after
+  a reload;
+- a finalized error is terminal and charged;
+- exactly one install POST.
+
+A suite that passed only on retry is `flaky`; keep the first trace and fail. Do not widen
+timeouts to hide it.
+
+## Release preflight
+
+Pin before any deploy: frontend source SHA + served `index.html` SHA-256 + `version.json`;
+node source SHA + binary SHA-256; networkId, shardId and block-zero genesis. A runner
+without a required pin exits nonzero and writes nothing. Record the result under
+`deployments/`; local evidence is not public-testnet authorization.

@@ -9,26 +9,38 @@ Deployment is a state transition with value at risk. Plan first; sign only in th
 
 ## Signing and submission
 
+- Choose the signing mode from node capability, not a build string. Read `/api/v1/shards`
+  (and block zero) for the shard genesis: present means D-1 genesis-bound signing; missing
+  means stop with a clear incompatibility error before any key use. `--legacy-signing` is
+  an explicit devnet-only opt-in.
+- Bind the deploy to the trusted networkId/shard/genesis pin. Cross-check the node before
+  signing. A missing, malformed or mismatched genesis is a refusal with zero signed bytes
+  and zero POSTs.
 - Sign `DeployData` with secp256k1 over blake2b256 of the protobuf bytes:
   `term=2`, `timestamp=3`, `phloPrice=7`, `phloLimit=8`, `validAfterBlockNumber=10`,
   `shardId=11`, `attachments=12`.
 - Anchor `validAfterBlockNumber` at the tip. The deploy lifespan is 50 blocks.
-- `POST /api/deploy`; the node returns a deploy signature string.
-- Poll `GET /api/v1/deploy-status/{sig}`, then `GET /api/is-finalized/{blockHash}`, then
-  read finalized state.
-- Success requires `ProcessedWithSuccess` **and** finalized **and** a `(true, …)` reply.
-  A processed deploy is not success.
+- Persist `{deploy id, signature, genesis, term hash}` before `POST /api/deploy`; reuse the
+  same deploy id after a reload, timeout or 503. Keep the receipt on an ambiguous reply.
+  Only finalized success clears it; a finalized error is terminal and charged.
+- Poll `GET /api/v1/deploy-status/{sig}`, then `GET /api/is-finalized/{blockHash}`; after
+  finalized success read the execution result for that exact inclusion block.
+- Ladder: accepted → included → finalized. A provisional inclusion is not success.
+  `ProcessedWithSuccess` and finalized are both required, with a `(true, …)` reply.
+- An unknown outcome is not safe to retry. Prove the deploy was not carried before using a
+  new id.
 
 ## Network identity
 
-Probe `/api/v1/status`, `/api/v1/capabilities`, `/api/v1/shards` and
-`/api/last-finalized-block` before any plan. Compare networkId, shard and node build with
-the registry's manifest; refuse a mismatch. The full genesis is not exposed by status, so
-take it from a verified config/genesis artifact and record the basis.
+Probe `/api/v1/status`, `/api/v1/capabilities`, `/api/v1/shards`, `/api/blocks/0/0` and
+`/api/last-finalized-block` before any plan. Compare networkId, shard and block-zero genesis
+with the registry pin; refuse a mismatch. A missing shard genesis is an incompatibility, not
+a reason to fall back to legacy. Record the node build and binary digest as evidence, not as
+the signing-mode switch.
 
-Read the committed `registry/networks/testnet.release.json` for current pins. Probe block zero
-and compare it with the manifest before planning. The pinned SDK still needs genesis-bound signing
-before a signed campaign on the December 4 chain.
+Read the committed `registry/networks/testnet.release.json` for current pins. Probe block
+zero and compare it with the manifest before planning. The pinned SDK signs `domainV1`; a
+signed campaign still needs the HTTP-admission rollout and an approved window.
 
 ## Planning rules
 
@@ -39,8 +51,9 @@ before a signed campaign on the December 4 chain.
   never hand-edited.
 - `deploy plan` is read-only and produces a plan hash. `deploy apply` is CLI-only, requires
   `--allow-live`, the plan hash and an explicit confirmation.
-- Write an op cache before submitting; on an ambiguous outcome, reuse the same signed
-  deploy/op id. Never create a new op id for a value-moving retry.
+- Write the receipt/op cache before submitting; on an ambiguous outcome, reuse the same
+  signed deploy/op id. Never create a new op id for a value-moving retry unless you have
+  proved the first deploy was not carried.
 
 ## Keys
 

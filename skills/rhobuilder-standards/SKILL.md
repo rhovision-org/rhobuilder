@@ -55,6 +55,34 @@ devnet).
 - Secrets: no `.devnet/`, `.testnet/`, `.dsh-home/` or key material in the tree. Testnet
   deploys need `--allow-live`.
 
+## Test evidence
+
+- List tests before running (`playwright test --list`, `cargo test -- --list`). Zero
+  collected is red.
+- A retry that hides a flake is not acceptance. Keep the first trace, record `flaky`, and
+  fail CI on flaky.
+- A fixture or runtime that differs from the release artifact is not evidence. Re-pin after
+  a squash or landing; a prior head's result never transfers to a new head.
+
+## Release acceptance
+
+Pin and verify the artifacts and chain identity before sending a deploy:
+
+| Artifact | Pins |
+|---|---|
+| Frontend | source SHA, served `index.html` SHA-256, `version.json` build |
+| Node | source SHA, binary SHA-256 |
+| Identity | networkId, shardId, block-zero genesis hash |
+
+- A runner without a required pin exits nonzero and writes nothing.
+- E2E: accept the POST, drop the reply, reload, resume the saved signature, observe
+  finalized success, check recovered URIs against the receipt from the same inclusion
+  block, and count exactly one install POST.
+- Write `evidence/acceptance.json` with pins, deploy/block ids, recovered addresses and the
+  POST count. Loopback only, disposable funded keys. Local evidence is not public-testnet
+  or Pages authorization.
+- Hosted CI uses the same pinned fixture and exact checkout and uploads the evidence.
+
 ## Commands
 
 ```sh

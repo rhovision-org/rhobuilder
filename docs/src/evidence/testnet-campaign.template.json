@@ -15,7 +15,13 @@
     "sdkRev": "REQUIRED: reviewed D-1 rcash-sdk commit",
     "builderCommit": "REQUIRED"
   },
+  "frontend": {
+    "sourceSha": "REQUIRED: full 40-hex source commit",
+    "indexSha256": "REQUIRED: SHA-256 of the served index.html",
+    "version": "REQUIRED: version.json build"
+  },
   "node": {
+    "sourceSha": "REQUIRED: full 40-hex source commit",
     "artifactSha256": "REQUIRED",
     "httpAdmission": {
       "status": "not_run",
@@ -62,6 +68,15 @@
     "r-share": { "status": "not_run" },
     "r-print": { "status": "not_run" }
   },
+  "recovery": {
+    "fault": "response-dropped-after-accept",
+    "reloaded": false,
+    "resumedDeployId": "",
+    "finalized": false,
+    "inclusionBlockHash": "",
+    "recoveredUris": [],
+    "installPostCount": null
+  },
   "steps": [
     { "step": "baseline plan", "status": "not_run", "evidence": "" },
     { "step": "baseline run --execute", "status": "not_run", "evidence": "" },
@@ -74,7 +89,9 @@
     "root_resolve": "not_run",
     "wrong_genesis_refusal": "not_run",
     "legacy_signing_refusal": "not_run",
-    "unattested_root_refusal": "not_run"
+    "unattested_root_refusal": "not_run",
+    "recovery_resume": "not_run",
+    "single_install_post": "not_run"
   },
   "notes": [
     "This is a template, not evidence. Do not fill it in until an approved campaign actually runs.",

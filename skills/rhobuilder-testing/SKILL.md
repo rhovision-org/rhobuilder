@@ -35,6 +35,41 @@ the current subject. A stale review is not a pass.
 4. A conservation assertion for every value-moving path.
 5. A concurrency check where two requests can race; one consumable datum, one winner.
 6. A pause/authority check where the arm is gated.
+7. For a signed write, a receipt (`deploy id`, signature, genesis, term hash) persisted
+   before the POST and reused after a reload.
+8. A lost-reply case: timeout, 503 or ambiguous reply keeps the receipt and produces
+   exactly one accepted write, not a second one.
+9. An included-but-unfinalized case, a finalized-error case, and a changed-genesis refusal
+   that stops before signing.
+
+## Signed writes
+
+A signed arm is not tested until the whole ladder is covered.
+
+| State | Required evidence |
+|---|---|
+| refused | wrong or unknown genesis, or missing shard metadata: zero signed bytes, zero POSTs |
+| accepted | deploy id returned; receipt persisted before the POST |
+| included | inclusion block hash/number recorded; the result is read at that exact block |
+| finalized | finalized success; the saved receipt is cleared |
+| finalized error | terminal; phlo is spent; do not retry under a new id |
+| unknown | timeout, 503 or ambiguous reply; the receipt is kept; not safe to retry |
+
+- `ProcessedWithSuccess` from a provisional inclusion is not completion.
+- Read the execution result whose `blockHash` equals the finalized inclusion block, never a
+  later block. Recovered ids or values must match that result.
+- Prove safe-to-retry only when the deploy was not carried.
+- A storage refusal fails closed; it never signs twice.
+
+Browser and offline cases: reload with the saved receipt; ambiguous response; timeout;
+only-503 polling; included-but-unfinalized; finalized error; storage refusal; review
+cancellation; changed genesis. Count exactly one install or write POST.
+
+Fault E2E: let the node accept the POST, drop the reply, reload, resume the saved signature,
+observe finalized success, verify the recovered URIs against the receipt from the same
+inclusion block, and assert one POST. Write `evidence/acceptance.json` with the pins,
+deploy/block ids, recovered addresses and POST count. Local evidence is not public-testnet
+or Pages authorization.
 
 ## Harness rules
 
@@ -43,13 +78,40 @@ the current subject. A stale review is not a pass.
 - Use `explore-deploy` only for context-free reads. A read that needs block height or the
   deployer is a signed deploy.
 - Anchor `validAfterBlockNumber` at the tip; the deploy lifespan is 50 blocks.
-- Finality: finalized + processedWithSuccess + a `(true, …)` reply.
+- Finality: finalized + processedWithSuccess + a `(true, …)` reply, read at the inclusion
+  block. A finalized error is terminal and charged; an unknown outcome is not safe to retry.
 - Never retry a value-moving deploy under a new op id unless you have proved the first had
   no effect.
 - One key file per campaign; `--allow-live` for testnet; fresh testnet keys, never devnet
   reuse.
 - Public testnet `explore-deploy` is rate-limited (HTTP 429). Cache reads, back off, and
   do not use exploratory deploys in a loop.
+
+## Flakes, isolation and teardown
+
+- Diagnose a flake from its trace. Do not add a retry or a longer timeout to make it green.
+  If a retry is unavoidable, keep the first attempt's trace, record `flaky`, and fail CI on
+  flaky. A test that passes only on retry is not release evidence.
+- A shared fixture key carries chain-wide state. Give each scenario a fresh funded identity
+  and assert its preconditions (no prior claim, no directory entry). Do not rely on another
+  spec's cleanup.
+- Before closing a context the test owns, `await ctx.unrouteAll({ behavior: "ignoreErrors" })`,
+  then close with `.catch(() => {})`. A `closed()` flag is not a teardown barrier. Suppress
+  only known cancellation errors; keep transport errors visible.
+- One explore slot is shared by direct node reads and browser routes. Treat an admission
+  refusal as busy: short backoff and a plain "node too busy" result. Do not hide it behind a
+  test-only queue.
+
+## Runtime and fixture parity
+
+- Run the test in the runtime that ships. Node/Playwright require
+  `import ... with { type: "json" }`; `tsc`/Vite accept it without. A typecheck or build is
+  not a browser test.
+- Prove the runner collected tests (`playwright test --list` or the runner's list mode). A
+  job that runs zero tests is not green.
+- Pin the fixture to the release candidate: node source/binary digest and SDK rev. A stale
+  localnet is not evidence. Re-pin after a squash or landing; a prior head's result never
+  transfers to a new head.
 
 ## Profiles
 
@@ -76,4 +138,6 @@ make testnet-preflight   # read-only
 
 - `RShare/harness/run_suites.py`, `RShare/harness/actors.py`, `RShare/harness/assertions.py`.
 - `RPrint/harness/sibling_*_driver.py` for cross-app fixtures.
+- The pinned SDK's `tests/signing_domain.rs` for the mock-node signer and its refusal
+  controls.
 - The app's `AGENTS.md` for the suite and arm rules.

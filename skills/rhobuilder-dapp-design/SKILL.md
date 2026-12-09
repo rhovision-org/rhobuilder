@@ -36,7 +36,9 @@ simple app.
 2. **Walk the happy path.** For that example, ask who acts and what they do, step by step.
    This yields actors, capabilities, resources, state changes and the main arms.
 3. **Walk the "no" cases.** Ask what must be refused, who must not be able to do it and what
-   must happen only once. This yields refusal tests, idempotency and concurrency.
+   must happen only once. This yields refusal tests, idempotency and concurrency. Include an
+   ambiguous signed outcome: timeout, dropped reply, reload, finalized error. Ask what the
+   person sees and how the app proves exactly one effect.
 4. **Follow the value, if any moves.** Ask what changes hands and what total must stay
    balanced (coins, points, ownership, capacity). This yields conservation assertions.
 5. **Ask what can go wrong.** Who can cancel, reclaim, retry or appeal; what is
@@ -54,13 +56,13 @@ Use this to detect gaps, never as a script.
 |---|---|---|
 | Idea and unique value | `app.*`, `uniqueValue` | "In one sentence, what can someone do here that they cannot do with an existing app?" |
 | Actors and authority | `actors[].id`, `.capabilities` | "Who uses it, and what should each person never be able to do?" |
-| Resources and lifecycle | `resources[].id`, `.owner`, `.stateCell`, `.lifecycle` | "What are the things that change, and what states do they move through?" |
+| Resources and lifecycle | `resources[].id`, `.owner`, `.stateCell`, `.lifecycle` | "What are the things that change, and what states do they move through?" For a signed write, name accepted, included and finalized, and what the person sees at each. |
 | Interaction protocol | `components[].arms`, `graph` | "Walk me through one use, step by step." |
 | Value | `conservation[].path`, `.assertion` | "What changes hands, and what total must stay the same?" |
 | Concurrency | `concurrency[].risk`, `.mechanism` | "What if two people do this at the same time?" |
 | Failure and remedy | `remedies` | "If this goes wrong, who can fix it or get their value back?" |
 | Commodity map | `components[].tag`, `.primitive`, `.adapter`, `.whyUnique`, `.noRegisteredAlternative` | "Which parts are standard plumbing we should reuse?" |
-| Acceptance | `acceptance[].given`, `.when`, `.then` | "How will we know it worked, and how will we know a 'no' was respected?" |
+| Acceptance | `acceptance[].given`, `.when`, `.then` | "How will we know it worked, how will we know a 'no' was respected, and what happens when the reply is lost or the page reloads?" |
 
 A dimension with no answer is recorded honestly (for example, no value moves, so
 `conservation` stays empty and the design says so). Do not invent an answer.
@@ -97,6 +99,8 @@ conversation opener.
   registered one exists; use an adapter or a recorded override.
 - The core never calls an extension. Edges into an extension are optional and explicit.
 - Every mutating arm has a refusal test and a Lean theorem or `owed`.
+- Every signed write names its receipt (deploy id + genesis), its recovery states, and a
+  test that exactly one effect lands.
 - Every value-moving path has a conservation assertion.
 - Write down what is **not** in scope; an empty domain must be labelled, not hidden.
 
