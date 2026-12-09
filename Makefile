@@ -6,6 +6,7 @@ SOURCE_ROOT ?= $(HOME)
 DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
+	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
 	scaffold-e2e mcp-test baseline-plan baseline-preflight devnet-status formal-check clean
@@ -17,6 +18,8 @@ help:
 	@echo "  make plugin-test    node --test agents/deepseek/plugin/test"
 	@echo "  make ui-test        check and test the rhobuilder DSH UI package"
 	@echo "  make launcher-test  python unittest for tools/"
+	@echo "  make sdk-signing-check list the pinned rcash-sdk signing tests"
+	@echo "  make sdk-signing-test  run the pinned rcash-sdk signing tests"
 	@echo "  make docs-check     mdBook build plus docs/README link/status check"
 	@echo "  make doc-claims-check verify claimed counts and referenced paths"
 	@echo "  make dsh-check      read-only DeepSeek Harness preflight"
@@ -34,7 +37,7 @@ help:
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -60,6 +63,12 @@ mcp-test:
 
 launcher-test:
 	$(PY) -m unittest discover -s tools/tests -v
+
+sdk-signing-check:
+	$(PY) tools/sdk_signing_test.py --check
+
+sdk-signing-test:
+	$(PY) tools/sdk_signing_test.py
 
 docs:
 	$(MDBOOK) build

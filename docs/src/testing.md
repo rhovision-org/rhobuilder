@@ -8,6 +8,8 @@ the generated project also runs.
 | Layer | Command | What it proves |
 |---|---|---|
 | Rust | `cargo test --workspace` | core, registry, chain, formal, gates and CLI behavior |
+| SDK signing | `make sdk-signing-test` | the pinned SDK's mock-node D-1 domain, cache and refusal tests; zero collected fails |
+| D-1 node | `make d1-node-test` | manual disposable-node qualification; `not_run` without `RHOLO_D1_NODE` |
 | Plugin | `node --test agents/deepseek/plugin/test/*.test.mjs` | argv mapping, JSON envelopes, renderers and prose errors |
 | Studio UI | `make ui-test` | host routes, save containment, slots and vm-rendered components |
 | Launcher/tools | `make launcher-test` | overlay, readiness, devnet tool and docs checker |
@@ -70,12 +72,61 @@ links, bad anchors, a second status table, a missing mode guide and a missing bu
 
 ## Signed-path tests
 
-The signing-domain tests use a mock HTTP node and never sign against public testnet. They
-cover a D-1 signature posted for the configured genesis, a wrong-genesis refusal with no
-deploy POST, a legacy signature rejected by a D-1 node, a cached body from another genesis
-refused, and a 429 reported as `not_run`. `make d1-node-test` is an explicit, manual
-qualification against a disposable patched node; without `RHOLO_D1_NODE` it reports
-`not_run` and exits 2, and it is not part of `make check`.
+Basis: rhogov #143–#145. Three layers prove different things:
+
+- **Workspace unit tests** (`cargo test --workspace`) cover identity comparison: a wrong
+  network, shard or block-zero genesis is a hard failure, and a signing identity requires a
+  valid 64-hex genesis.
+- **Pinned SDK fixture** (`make sdk-signing-test`) runs the mock-node `signing_domain` tests
+  from the pinned `rcash-sdk`: a D-1 signature posted for the configured genesis, a
+  wrong-genesis refusal with no deploy POST, a legacy signature rejected by a D-1 node, a
+  cached body from another genesis refused, and a 429 reported as `not_run`.
+  `cargo test --workspace` does not compile dependency test targets, so a workspace-green
+  run is not evidence that these ran. The runner lists the tests first and fails when zero
+  are collected. `make check` runs the collection check; CI runs the full target.
+- **Node qualification** (`make d1-node-test`) is an explicit, manual run against a
+  disposable patched node. Without `RHOLO_D1_NODE` it reports `not_run` and exits 2, and it
+  is not part of `make check`.
+
+Together these prove the signer and the refusal boundary, not a public network.
+
+## Signed-write acceptance
+
+An execution result is not completion. The ladder is accepted → included → finalized.
+
+| State | Required evidence |
+|---|---|
+| refused | wrong/unknown genesis or missing shard metadata: no signed bytes, zero POSTs |
+| accepted | deploy id returned; receipt persisted before the POST |
+| included | inclusion block hash/number; execution result read at that exact block |
+| finalized | finalized success; receipt cleared |
+| finalized error | terminal; fee spent; no retry under a new id |
+| unknown | timeout/503/ambiguous reply; receipt kept; not safe to retry |
+
+- `ProcessedWithSuccess` from a provisional inclusion is not success.
+- Prove safe-to-retry only when the deploy was not carried.
+- A reload resumes the same deploy id; a storage refusal fails closed, not twice.
+- Fault E2E: accept the POST, drop the reply, reload, resume the saved signature, observe
+  finalized success, recover the URIs from the same inclusion block, and count exactly one
+  install POST.
+- Write `evidence/acceptance.json` or the campaign record with pins, deploy/block ids,
+  recovered addresses and POST count. Local evidence is not public-testnet or Pages
+  authorization.
+
+## Browser, runtime and flakes
+
+- Run the browser suite in the runtime that ships. Node/Playwright require
+  `import ... with { type: "json" }`; `tsc`/Vite accept it without. A typecheck is not a
+  browser test.
+- Prove the runner collected tests (`playwright test --list`); zero tests is not green.
+- Diagnose flakes; do not hide them with retries or longer timeouts. If retrying, keep the
+  first trace, record `flaky`, and fail CI on flaky.
+- Give each scenario a fresh funded identity and assert its preconditions; shared fixture
+  keys carry chain-wide state.
+- Before closing an owned browser context, `await ctx.unrouteAll({ behavior: "ignoreErrors" })`,
+  then close with `.catch(() => {})`. Suppress only known cancellation errors.
+- One explore slot is shared by direct and browser reads. Treat a 429 as busy with a short
+  backoff and a plain "node too busy" result; do not queue it away in the test.
 
 ## Traceability
 

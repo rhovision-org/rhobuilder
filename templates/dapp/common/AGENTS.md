@@ -14,7 +14,12 @@ Authority order: `contracts/src` and the gates > `spec/` > `docs/` > this file.
 - No timers. Deadlines are block heights; the block timestamp is the proposer's clock.
 - `explore-deploy` has no block context. A read that needs height is a signed deploy.
 - Deploy lifespan is 50 blocks. Anchor `validAfterBlockNumber` at the tip.
-- Finality = finalized + processedWithSuccess + `(true, …)`.
+- Finality = finalized + processedWithSuccess + `(true, …)`, read at the inclusion block.
+- A signed write is bound to the shard genesis. Probe it; refuse a missing or mismatched
+  genesis before signing.
+- Persist the deploy id, signature and genesis before the POST. Reuse the same id after a
+  reload; clear only on finalized success. A finalized error is terminal and charged.
+- Accepted -> included -> finalized. An unknown outcome is not safe to retry.
 
 ## Reuse
 
@@ -28,6 +33,13 @@ repository. A `new` commodity primitive needs an approved override in `design.js
 separate and reports `not_run` without `RHOLO_DIR`. `make formal-check` is Lean. A suite
 that cannot reach a healthy devnet is `not_run`, never a pass. `proved-model` is the
 ceiling, not a refinement of the deployed Rholang.
+
+- A suite that passes only on retry is `flaky`, not green. List tests before running; zero
+  collected is red. Do not add retries or longer timeouts to hide a failure.
+- Browser E2E covers reload with the saved receipt, ambiguous response, timeout, finalized
+  error, storage refusal and review cancellation; assert exactly one install POST.
+- Before release, pin frontend source/index/version, node source/binary and network
+  identity. A runner without a required pin exits nonzero and writes nothing.
 
 ## Commands
 

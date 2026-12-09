@@ -15,7 +15,7 @@ description: Operate rholo: networks, genesis/system contracts, deploy and final
 
 Use `registry/networks/testnet.release.json` for the expected identity. Probe the endpoint and
 block zero before a campaign. A reset requires a reviewed update to the committed pins. The
-pinned r-cash SDK needs D-1 signing support for signed actions on the current chain.
+pinned SDK signs `domainV1`; probe the shard genesis before signed actions.
 
 ## Genesis and system surfaces
 
@@ -34,8 +34,9 @@ pinned r-cash SDK needs D-1 signing support for signed actions on the current ch
   (`term=2`, `timestamp=3`, `phloPrice=7`, `phloLimit=8`, `validAfterBlockNumber=10`,
   `shardId=11`, `attachments=12`), then `POST /api/deploy`.
 - Ladder: submit → `GET /api/v1/deploy-status/{sig}` → `GET /api/is-finalized/{hash}` →
-  read finalized state. Success is `ProcessedWithSuccess` **and** finalized **and** a
-  `(true, …)` reply.
+  read the execution result at that inclusion block. Success is `ProcessedWithSuccess`
+  **and** finalized **and** a `(true, …)` reply. A provisional inclusion or a later-block
+  read is not success. A finalized error is terminal and charged.
 - Capabilities: `GET /api/v1/status`, `/api/v1/capabilities`, `/api/v1/shards`,
   `/api/last-finalized-block`. Use them to choose faucet/propose behaviour; do not assume
   an admin API on a public network.
@@ -51,12 +52,16 @@ it. Record `verified: lookup|manifest|missing|mismatch`, never "verified" withou
 The public testnet rate-limits `explore-deploy` (HTTP 429 after a few calls). Default
 identity probes use only `/api/v1/status`, `/api/v1/capabilities`, `/api/v1/shards` and
 `/api/last-finalized-block`. Root verification by exploratory deploy is opt-in, cached and
-backoff-aware; a 429 is `not_run`, not a pass.
+backoff-aware; a 429 is `not_run`, not a pass. One explore slot is shared by direct reads
+and browser tests: treat a refusal as busy with a short backoff and a plain "node too busy"
+result, not a hidden queue.
 
 ## Deploy prerequisites
 
 - A funded key: the testnet faucet pays 0.3 REV (`30,000,000` drops) per request.
-- The shard id and a `validAfterBlockNumber` anchored at the tip.
+- The shard id, a valid 64-hex genesis, and a `validAfterBlockNumber` anchored at the tip.
+  A node that cannot report the shard genesis cannot take a D-1 deploy; stop before
+  signing, do not fall back to legacy.
 - Phlo price/limit from the network's capability view; a public node may not expose admin
   propose, so rely on `proposeOnDeploy`.
 - A deploy that is accepted can still fail phlo if the key is unfunded. Read the status.

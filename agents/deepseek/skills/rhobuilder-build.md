@@ -50,8 +50,9 @@ describes an idea rather than a finished design:
 ## The loop
 
 1. **Probe.** Call `rhobuilder_chain` with `{action:"probe", network}`. Compare networkId,
-   shard and node build with the registry. Refuse a mismatch. Public testnet:
-   `explore-deploy` is rate-limited; do not loop it.
+   shard and block-zero genesis with the registry. Refuse a mismatch; a missing genesis is
+   an incompatibility, not a legacy fallback. Node build/digest is evidence, not the
+   signing-mode switch. Public testnet: `explore-deploy` is rate-limited; do not loop it.
 2. **Design.** Start from the author's idea in their own words. Ask one or two plain
    questions at a time, reflect the answers back, and fill the design dimensions as an
    internal checklist. Write `design.json` (`rhobuilder.design/v1`) and `spec/design.md`
@@ -65,18 +66,22 @@ describes an idea rather than a finished design:
 4. **Scaffold.** Call `rhobuilder_scaffold` with the target, design and template. It plans
    by default. Apply only after the user confirms, and only inside the workspace.
 5. **Implement.** Write the Rholang contracts and adapters. Read
-   `rhobuilder-rholang` first. Every mutating arm gets a refusal and idempotency test.
+   `rhobuilder-rholang` first. Every mutating arm gets a refusal and idempotency test. A
+   signed write also gets the receipt, lost-reply, reload, unfinalized-inclusion and
+   finalized-error cases in `rhobuilder-testing`; exactly one effect must land.
 6. **Prove.** Read `rhobuilder-rho-calculus`, `rhobuilder-coc-types` and
    `rhobuilder-lean4`. Add the model and flow obligations. `owed` is honest; `proved-model`
    is the ceiling, never a refinement.
 7. **Test.** Read `rhobuilder-testing`. Run `rhobuilder_check` with `static`, then
-   `formal`, then `full` on a devnet. A not-run suite is not a pass. Call
-   `rhobuilder_status` and report `Scaffold`, `Implemented`, `Tested`, `Proved model`,
-   `Owed` and `Not run` separately.
+   `formal`, then `full` on a devnet. A not-run suite is not a pass, and a flaky retry is
+   not a pass. List tests first so a zero-test run is red. Call `rhobuilder_status` and
+   report `Scaffold`, `Implemented`, `Tested`, `Proved model`, `Owed` and `Not run`
+   separately.
 8. **Plan deploy.** Call `rhobuilder_plan`. It reuses registered primitives and refuses a
    duplicate, missing dependency, identity mismatch or mainnet. Present the plan; do not
-   execute it. For a testnet campaign, present `baseline preflight` blockers; never run
-   the live step without explicit approval.
+   execute it. An ambiguous signed outcome reuses the same deploy id; never mint a new one
+   for a value-moving retry. For a testnet campaign, present `baseline preflight` blockers;
+   never run the live step without explicit approval.
 
 ## Stop conditions
 

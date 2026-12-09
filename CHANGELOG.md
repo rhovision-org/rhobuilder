@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Carry the rhogov #143–#145 signed-write lessons into the builder. The testing, deploy,
+  platform, standards and design skills now require a genesis-bound signature, a receipt
+  persisted before the POST, settlement at the inclusion block, lost-reply/reload and
+  finalized-error cases, one-effect assertions, pinned release artifacts, and fail-on-flaky
+  evidence; generated projects inherit the rules in `AGENTS.md` and the harness README.
+  `make sdk-signing-test` runs the pinned `rcash-sdk` `signing_domain` tests that
+  `cargo test --workspace` cannot, `make sdk-signing-check` fails when none are collected,
+  CI runs the tests, and `make check` includes the collection check.
 - Publish the adversarial studio UI review and harden the client. A saved design can be
   reloaded into the composer and planned after a browser reload; validate/save/plan have
   one in-flight request, separate failure copy and unsaved-change protection. Readiness

@@ -62,7 +62,9 @@ kinds.
 ## Traceability
 
 Acceptance criteria may name what they cover. The fields are additive; an old design
-without them is valid but reports `incomplete` from `rhobuilder trace`.
+without them is valid but reports `incomplete` from `rhobuilder trace`. A signed write's
+criteria also cover the unknown outcome — lost reply, reload/resume, finalized failure,
+changed chain identity, busy node — because an execution result is not completion.
 
 ```json
 "acceptance": [{

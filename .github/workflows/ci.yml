@@ -17,6 +17,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: make sdk-signing-test
       - run: cargo build -p rhobuilder-cli
       - run: ./target/debug/rhobuilder --json design check --path fixtures/designs/booking.json
       - run: ./target/debug/rhobuilder --json design check --path fixtures/designs/duplicate-escrow.json && exit 1 || exit 0
