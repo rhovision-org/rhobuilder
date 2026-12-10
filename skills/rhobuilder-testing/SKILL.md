@@ -27,6 +27,12 @@ reach a healthy node is `not_run` and exits 2; it never reports pass. `rhobuilde
 maps acceptance criteria to arms and tests; `rhobuilder review record` binds the result to
 the current subject. A stale review is not a pass.
 
+The access intent is the source of truth for the two auth paths (provider key and deploy
+wallet) and the devnet/testnet/mainnet matrix. After changing a studio, host, gateway, CLI
+or template transition, run `make access-test`; a claim without a bound `@access` test
+fails. `make network-live` is opt-in, read-only and `not_run` exit 2 when a required
+network is unavailable; it never funds or deploys.
+
 ## What every mutating arm needs
 
 1. A positive path.

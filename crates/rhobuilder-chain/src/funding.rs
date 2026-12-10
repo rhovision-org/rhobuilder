@@ -53,6 +53,22 @@ pub struct FundReport {
     pub address: String,
 }
 
+// The Docker binary is fixed in production. Tests may point it at a fake script; the
+// environment override is inert unless explicitly set.
+#[cfg(test)]
+std::thread_local! {
+    static TEST_DOCKER_BIN: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn docker_bin() -> String {
+    #[cfg(test)]
+    if let Some(binary) = TEST_DOCKER_BIN.with(|cell| cell.borrow().clone()) {
+        return binary;
+    }
+    std::env::var("RHOBUILDER_DOCKER_BIN").unwrap_or_else(|_| "docker".to_string())
+}
+
 fn client() -> Result<reqwest::Client, FundingError> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -114,7 +130,7 @@ pub async fn fund_devnet(request: DevnetFundRequest<'_>) -> Result<FundReport, F
     std::fs::write(&temporary, &term).map_err(|error| FundingError::Docker(error.to_string()))?;
     let host = temporary.display().to_string();
     let inside = "/tmp/rhobuilder-fund.rho";
-    let copy = Command::new("docker")
+    let copy = Command::new(docker_bin())
         .args(["cp", &host, &format!("{}:{inside}", request.container)])
         .output()
         .map_err(|error| FundingError::Docker(error.to_string()))?;
@@ -124,7 +140,7 @@ pub async fn fund_devnet(request: DevnetFundRequest<'_>) -> Result<FundReport, F
             String::from_utf8_lossy(&copy.stderr).trim().to_string(),
         ));
     }
-    let deploy = Command::new("docker")
+    let deploy = Command::new(docker_bin())
         .args([
             "exec",
             "-i",
@@ -298,5 +314,171 @@ mod tests {
             "https://node/api/faucet"
         );
         assert_eq!(faucet_url("https://node", ""), "https://node/api/faucet");
+    }
+
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    }
+
+    /// A minimal HTTP/1.1 server: one request per connection, Content-Length responses.
+    fn mock_node<F>(handler: F) -> String
+    where
+        F: Fn(&str) -> (u16, String) + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        let handler = Arc::new(handler);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut data = Vec::new();
+                let mut buffer = [0u8; 2048];
+                let mut end = None;
+                while end.is_none() {
+                    match stream.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            data.extend_from_slice(&buffer[..read]);
+                            end = find(&data, b"\r\n\r\n").map(|index| index + 4);
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let Some(end) = end else { continue };
+                let head = String::from_utf8_lossy(&data[..end]).to_string();
+                let path = head
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_string();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while data.len().saturating_sub(end) < length {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => data.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let (status, body) = handler(&path);
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{address}")
+    }
+
+    fn fake_docker(script: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let directory = tempfile::tempdir().expect("docker dir");
+        let path = directory.path().join("docker");
+        std::fs::write(&path, script).expect("write docker");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod docker");
+        (directory, path)
+    }
+
+    fn use_docker(path: &std::path::Path) {
+        TEST_DOCKER_BIN.with(|cell| {
+            *cell.borrow_mut() = Some(path.to_string_lossy().into_owned());
+        });
+    }
+
+    fn clear_docker() {
+        TEST_DOCKER_BIN.with(|cell| *cell.borrow_mut() = None);
+    }
+
+    #[tokio::test]
+    // @access:C-DEVNET-DEGRADED
+    async fn fund_devnet_refuses_a_degraded_node_before_docker() {
+        let node = mock_node(|_| {
+            (
+                200,
+                r#"{"degraded":"degraded","acceptsDeploys":true}"#.to_string(),
+            )
+        });
+        let marker =
+            std::env::temp_dir().join(format!("rhobuilder-docker-invoked-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+        let (_directory, docker) = fake_docker(&script);
+        use_docker(&docker);
+        let result = fund_devnet(DevnetFundRequest {
+            node_url: &node,
+            container: "node",
+            shard: "/testnet",
+            key_path: "/tmp/key",
+            target_public: "04aa",
+            target_address: "1111test",
+            amount: 10 * ONE_REV,
+            timeout: Duration::from_secs(5),
+        })
+        .await;
+        clear_docker();
+        assert!(matches!(result, Err(FundingError::Degraded(_))));
+        assert!(
+            !marker.exists(),
+            "a degraded node must be refused before Docker runs"
+        );
+    }
+
+    #[tokio::test]
+    // @access:C-DEVNET-FAKE
+    async fn fund_devnet_maps_a_fake_validator_deploy_to_a_report() {
+        let node = mock_node(|path| {
+            if path.contains("/api/v1/status") {
+                (
+                    200,
+                    r#"{"degraded":"normal","acceptsDeploys":true,"latestBlockNumber":1}"#
+                        .to_string(),
+                )
+            } else if path.contains("/api/v1/deploy-status/abc123") {
+                (
+                    200,
+                    r#"{"ProcessedWithSuccess":{"block":{"blockHash":"bb"}}}"#.to_string(),
+                )
+            } else {
+                (404, "{}".to_string())
+            }
+        });
+        let (_directory, docker) = fake_docker(
+            "#!/bin/sh\nif [ \"$1\" = \"cp\" ]; then exit 0; fi\necho 'DeployId is: abc123'\n",
+        );
+        use_docker(&docker);
+        let report = fund_devnet(DevnetFundRequest {
+            node_url: &node,
+            container: "node",
+            shard: "/testnet",
+            key_path: "/tmp/key",
+            target_public: "04aa",
+            target_address: "1111test",
+            amount: 10 * ONE_REV,
+            timeout: Duration::from_secs(5),
+        })
+        .await
+        .expect("fund");
+        clear_docker();
+        assert_eq!(report.deploy_id, "abc123");
+        assert_eq!(report.status, "processedWithSuccess");
+        assert_eq!(report.block_hash.as_deref(), Some("bb"));
+        assert_eq!(report.address, "1111test");
     }
 }

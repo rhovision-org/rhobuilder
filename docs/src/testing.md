@@ -12,6 +12,9 @@ the generated project also runs.
 | D-1 node | `make d1-node-test` | manual disposable-node qualification; `not_run` without `RHOLO_D1_NODE` |
 | Plugin | `node --test agents/deepseek/plugin/test/*.test.mjs` | argv mapping, JSON envelopes, renderers and prose errors |
 | Studio UI | `make ui-test` | host routes, save containment, slots and vm-rendered components |
+| Access intent | `make access-intent-check` | schema, surface snapshots, `@access` bindings, rendered page and nonzero counts |
+| Access suites | `make access-test` | intent + agent rules + fake network matrix + generated template tests |
+| Network (live) | `make network-live` | manual opt-in read-only devnet/testnet probes; `not_run` exit 2 |
 | Launcher/tools | `make launcher-test` | overlay, readiness, devnet tool and docs checker |
 | Docs | `make docs-check` | mdBook build, SUMMARY coverage, links, anchors and canonical status |
 | Scaffold | `make scaffold-e2e` | generated project static gates, cargo check and formal check |
@@ -52,6 +55,33 @@ generated `run_suites.py` check node health first.
 `deployments/suite-results.json` records `pass`, `fail` or `not_run`. The P5 records in
 [Evidence](evidence.md) are the measured examples.
 
+## Access model and falsifiable intent
+
+The studio has two independent capability paths: an AI model-provider key (chat and
+planning) and an unlocked deploy wallet (balance, faucet and deploy). Full access means both
+are available, but neither path blocks the other, and the read-only injected wallet never
+counts as a deployer. The executable model is [Access model](access-model.md), generated
+from `access/intent.json`.
+
+Every transition, invariant, network claim and agent rule has a stable id and exactly one
+bound test, marked by an adjacent `@access:<ID>` tag. `make access-intent-check` compares the
+intent with the real host routes, client endpoints, gateway routes, plugin/MCP tools and
+template exports; an undeclared route or a dangling tag fails. The same checker renders the
+docs page, so the page cannot drift by hand, and a zero count fails.
+
+`make access-test` also checks the generated `AGENTS.md` anchors, the plugin/MCP tool
+surface, the template signing allowlist and that `run_suites.py` exits 2 without
+`RHOBUILDER_DEVNET`. The fake network mode is deterministic and uses no sockets. The live
+mode is explicit:
+
+```sh
+RHOBUILDER_NETWORK_OPT_IN=1 make network-live
+```
+
+It probes the local devnet and public testnet read-only, checks the mainnet profile is
+refused with no endpoint, and never writes, funds or deploys. An unreachable, degraded or
+rate-limited target is `not_run` exit 2, never a pass.
+
 ## What the statuses mean
 
 - **Tested** — recorded suites pass.
@@ -64,11 +94,12 @@ for flags and exit codes.
 
 ## CI
 
-`.github/workflows/ci.yml` has jobs for Rust, plugin/UI, launcher, Lean, scaffold, package
-and docs. A release package is built and self-tested on every run. The docs job runs
-`mdbook build` and `tools/check_docs.py --book`; the checker rejects unlisted pages, broken
-links, bad anchors, a second status table, a missing mode guide and a missing built
-`docs/book`.
+`.github/workflows/ci.yml` has jobs for Rust, plugin/UI, launcher (including the access
+intent, agent-rule and fake-network checks), wallet/gateway, Lean, scaffold, package and
+docs. A release package is built and self-tested on every run. The docs job runs
+`mdbook build`, `tools/check_docs.py --book` and the doc-claim checker; the checker rejects
+unlisted pages, broken links, bad anchors, a second status table, a missing mode guide, a
+stale access page and a missing built `docs/book`.
 
 ## Signed-path tests
 

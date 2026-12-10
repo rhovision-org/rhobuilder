@@ -6,7 +6,8 @@ SOURCE_ROOT ?= $(HOME)
 DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
-	gateway-test wallet-integration studio-smoke \
+	gateway-test wallet-integration studio-smoke access-intent-check access-render \
+	agent-rules-check network-access-check network-live template-test access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
@@ -22,6 +23,13 @@ help:
 	@echo "  make gateway-test   build/check the REV gateway bundle and run its tests"
 	@echo "  make wallet-integration  run the studio wallet routes against the real CLI"
 	@echo "  make studio-smoke   opt-in: launch the studio and hit the wallet API"
+	@echo "  make access-intent-check  bind access/intent.json to its tests and docs"
+	@echo "  make access-render  regenerate docs/src/access-model.md from the intent"
+	@echo "  make agent-rules-check  check the AGENTS.md, plugin/MCP and template rules"
+	@echo "  make network-access-check  deterministic fake network matrix"
+	@echo "  make network-live   opt-in read-only devnet/testnet probes (not in check)"
+	@echo "  make template-test  install and run the generated dApp template tests"
+	@echo "  make access-test    intent + agent rules + fake network + template tests"
 	@echo "  make sdk-signing-check list the pinned rcash-sdk signing tests"
 	@echo "  make sdk-signing-test  run the pinned rcash-sdk signing tests"
 	@echo "  make docs-check     mdBook build plus docs/README link/status check"
@@ -41,7 +49,7 @@ help:
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test gateway-test wallet-integration sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test gateway-test wallet-integration access-test sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -80,6 +88,27 @@ wallet-integration:
 
 studio-smoke:
 	$(PY) tools/studio_smoke.py
+
+access-intent-check:
+	$(PY) tools/check_access_intent.py --check
+
+access-render:
+	$(PY) tools/check_access_intent.py --render --write
+
+agent-rules-check:
+	$(PY) tools/check_agent_rules.py --check --json
+
+network-access-check:
+	$(PY) tools/access_network.py --fake --json
+
+network-live:
+	$(PY) tools/access_network.py --live --json
+
+template-test:
+	npm --prefix templates/dapp/full/web ci --no-audit --no-fund
+	npm --prefix templates/dapp/full/web test
+
+access-test: access-intent-check agent-rules-check network-access-check template-test
 
 sdk-signing-check:
 	$(PY) tools/sdk_signing_test.py --check

@@ -6715,6 +6715,30 @@ fn error_copy(kind: &str) -> (&'static str, Option<&'static str>) {
             "no_faucet",
             Some("This network has no public faucet. Fund the address by transfer instead."),
         ),
+        "InvalidAddress" => (
+            "invalid_address",
+            Some("Pass a 0x-prefixed 40-hex Ethereum address or a valid REV address; never paste a private key."),
+        ),
+        "DevnetAddressOnly" => (
+            "devnet_address_only",
+            Some("Devnet funding needs the unlocked deploy wallet; the address-only faucet is for testnet."),
+        ),
+        "FundingTimeout" => (
+            "funding_timeout",
+            Some("The faucet accepted the request but the balance did not appear in time. Retry or check the address later."),
+        ),
+        "RateLimited" => (
+            "rate_limited",
+            Some("Wait for the cooldown, then retry; do not loop the faucet."),
+        ),
+        "FaucetRefused" => (
+            "faucet_refused",
+            Some("The faucet refused this address. Check the network and the faucet message, then retry."),
+        ),
+        "NodeDegraded" => (
+            "node_degraded",
+            Some("The local devnet is degraded. Restore it with the devnet setup action, then retry."),
+        ),
         "Wallet" => (
             "wallet",
             Some("The wallet file or password could not be used; re-enter it in the studio."),
@@ -7184,6 +7208,12 @@ mod tests {
             "PreviousGenesis",
             "CallFailed",
             "FundingError",
+            "InvalidAddress",
+            "DevnetAddressOnly",
+            "FundingTimeout",
+            "RateLimited",
+            "FaucetRefused",
+            "NodeDegraded",
             "TermTooLarge",
             "State",
             "MissingPlan",

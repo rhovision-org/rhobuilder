@@ -445,6 +445,7 @@ export function loadClient(options = {}) {
     clearTimeout,
     queueMicrotask,
     console,
+    ...(options.globals ?? {}),
   }
   vm.runInNewContext(SOURCE, sandbox, { filename: 'client.js' })
   if (!module) throw new Error('test harness: client module did not load')
@@ -452,6 +453,7 @@ export function loadClient(options = {}) {
   const slots = new Map()
   const entries = []
   const ctx = {
+    ...(options.ctx ?? {}),
     slots: {
       inject(_name, register) {
         register()

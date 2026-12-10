@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add a falsifiable access intent and phase-transition test suites. `access/intent.json`
+  declares the two independent capability paths (provider key and deploy wallet), their
+  transitions, the network matrix, the agent boundary rules and every surface route/tool.
+  `tools/check_access_intent.py` compares that intent symmetrically with the source, binds
+  every claim to one named test by an adjacent `@access` tag, renders
+  `docs/src/access-model.md` deterministically and fails a zero count or a stale page. New
+  suites cover provider/declarations transitions, create→backup→fund and faucet
+  cancel/retry, environment and tenant network resets, host locked/plan/TTL/429 routes,
+  gateway balance/faucet/auth/tenant routes against a local fake node, Rust faucet and
+  devnet-funding transports, the CLI devnet-local/testnet-gated/mainnet-refused matrix, and
+  the generated template's `rholo` state machine, `eip1193` read-only helpers and
+  `WalletAccess` transitions. Agent rules are now checked (`AGENTS.md` anchors, plugin/MCP
+  tool snapshots, template signing allowlist, `run_suites` exit-2 `not_run`), and
+  `make access-test` joins `make check` and CI. `make network-live` probes a local devnet
+  and public testnet read-only and returns `not_run` exit 2 when unreachable; it never
+  funds or deploys.
 - Add r-wallet-style wallet access. The studio, REV gateway and generated web template can
   connect MetaMask or Brave Wallet read-only, derive the matching rholo REV address, show
   its balance, switch devnet/testnet and request test REV in one click with an honest

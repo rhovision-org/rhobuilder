@@ -18,6 +18,7 @@
 
 - [Studio contract](studio-spec.md)
 - [Wallet and deploys](wallet.md)
+- [Access model](access-model.md)
 
 # Build loop
 

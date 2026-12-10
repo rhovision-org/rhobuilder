@@ -50,8 +50,25 @@ jobs:
       - run: python3 tools/vendor_install.py --check
       - run: python3 tools/gate_sync.py --check
       - run: python3 tools/check_doc_claims.py
+      - run: python3 tools/check_access_intent.py --check --json
+      - run: python3 tools/check_agent_rules.py --check --json
+      - run: python3 tools/access_network.py --fake --json
       - run: python3 tools/launch_dsh.py --print-config headless
       - run: python3 tools/launch_dsh.py --print-config web | grep -q rhobuilder-ui
+
+  wallet-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: make gateway-test
+      - run: make wallet-integration
+      - run: make template-test
 
   lean:
     runs-on: ubuntu-latest
@@ -118,3 +135,4 @@ jobs:
           mdbook-version: "0.4.40"
       - run: mdbook build
       - run: python3 tools/check_docs.py --book
+      - run: python3 tools/check_doc_claims.py

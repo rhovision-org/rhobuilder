@@ -1,0 +1,1630 @@
+{
+  "schema": "rhobuilder.access-intent/v1",
+  "title": "rhobuilder access intent",
+  "summary": "Two independent capability paths (AI model provider and deploy wallet) over a gated network matrix. A provider route unlocks chat and planning; an unlocked deploy wallet unlocks balance, faucet and deploy. Neither path is a prerequisite of the other. The read-only injected wallet can read and request the faucet but can never sign or deploy.",
+  "full_access": {
+    "all_of": [
+      "cap.provider:routable",
+      "cap.wallet.deploy:deployable"
+    ],
+    "deploy_requires": [
+      "cap.wallet.deploy:unlocked",
+      "network:deploy-gate"
+    ],
+    "never": [
+      "cap.wallet.injected:sign",
+      "cap.wallet.injected:deploy",
+      "network:mainnet-deploy",
+      "agent:sign",
+      "agent:fund",
+      "agent:deploy"
+    ],
+    "independence": "A missing, locked or failed wallet MUST NOT block chat. A missing or failed provider MUST NOT hide the wallet section. Skipping either path MUST leave the other visible."
+  },
+  "capabilities": [
+    {
+      "id": "cap.provider",
+      "kind": "secret",
+      "owner": "studio",
+      "secret_store": "DSH credential store (0600)",
+      "states": [
+        "absent",
+        "keyed",
+        "saved",
+        "declared",
+        "routable"
+      ],
+      "provides": [
+        "chat",
+        "plan"
+      ]
+    },
+    {
+      "id": "cap.wallet.deploy",
+      "kind": "secret",
+      "owner": "local-cli",
+      "secret_store": ".ops/wallet/wallet.json (0600, V3 ciphertext)",
+      "states": [
+        "absent",
+        "created",
+        "imported",
+        "backed-up",
+        "unlocked",
+        "funded",
+        "deployable"
+      ],
+      "provides": [
+        "balance",
+        "faucet",
+        "deploy"
+      ]
+    },
+    {
+      "id": "cap.wallet.injected",
+      "kind": "read-only",
+      "owner": "browser-extension",
+      "states": [
+        "disconnected",
+        "connected"
+      ],
+      "provides": [
+        "address",
+        "balance",
+        "faucet"
+      ],
+      "never": [
+        "sign",
+        "deploy",
+        "chain-switch"
+      ]
+    }
+  ],
+  "networks": [
+    {
+      "id": "devnet",
+      "read": "allowed",
+      "faucet": "local-validator",
+      "deploy": "allowed",
+      "pre_http_refusal": false,
+      "requires": [
+        "local-devnet"
+      ],
+      "tests": [
+        "N-DEV-1"
+      ]
+    },
+    {
+      "id": "testnet",
+      "read": "allowed-without-key",
+      "faucet": "address-only",
+      "deploy": "gated",
+      "pre_http_refusal": false,
+      "requires": [
+        "funded-key",
+        "stage",
+        "campaign",
+        "allow-live",
+        "confirm-token"
+      ],
+      "tests": [
+        "N-TEST-1",
+        "N-TEST-2",
+        "N-FAUCET-1"
+      ]
+    },
+    {
+      "id": "mainnet",
+      "read": "profile-only",
+      "faucet": "none",
+      "deploy": "refused",
+      "pre_http_refusal": true,
+      "requires": [],
+      "tests": [
+        "N-MAIN-1"
+      ]
+    }
+  ],
+  "surfaces": {
+    "studio_host_routes": [
+      "/wallet",
+      "/wallet/connect",
+      "/wallet/balance",
+      "/wallet/fund-address",
+      "/wallet/export-keystore",
+      "/wallet/create",
+      "/wallet/import",
+      "/wallet/import-incoming",
+      "/wallet/unlock",
+      "/wallet/lock",
+      "/wallet/fund",
+      "/wallet/deploy-plan",
+      "/wallet/deploy",
+      "/network"
+    ],
+    "client_wallet_endpoints": [
+      "/wallet",
+      "/wallet/connect",
+      "/wallet/balance",
+      "/wallet/fund-address",
+      "/wallet/export-keystore",
+      "/wallet/create",
+      "/wallet/import",
+      "/wallet/import-incoming",
+      "/wallet/unlock",
+      "/wallet/lock",
+      "/wallet/fund",
+      "/wallet/deploy-plan",
+      "/wallet/deploy"
+    ],
+    "client_wallet_actions": [
+      "loadWallet",
+      "loadAddressBalance",
+      "connectWalletAddress",
+      "fundAddress",
+      "exportKeystore",
+      "create",
+      "createTestWallet",
+      "importWallet",
+      "importIncoming",
+      "unlock",
+      "lock",
+      "fund",
+      "faucetConnected",
+      "retryFaucet",
+      "cancelFaucet",
+      "planDeploy",
+      "executeDeploy",
+      "connectBrowserWallet",
+      "disconnectBrowserWallet",
+      "reDownloadKeystore"
+    ],
+    "gateway_routes": [
+      "/api/config",
+      "/api/session",
+      "/api/balance",
+      "/api/faucet",
+      "/api/challenge",
+      "/api/login",
+      "/api/wallet",
+      "/api/logout",
+      "/api/files",
+      "/api/files/content",
+      "/api/vault",
+      "/api/vault/prepare",
+      "/api/vault/submit",
+      "/api/vault/restore"
+    ],
+    "plugin_tools": [
+      "rhobuilder_registry",
+      "rhobuilder_design",
+      "rhobuilder_scaffold",
+      "rhobuilder_check",
+      "rhobuilder_status",
+      "rhobuilder_review",
+      "rhobuilder_plan",
+      "rhobuilder_chain"
+    ],
+    "mcp_tools": [
+      "rhobuilder_registry_list",
+      "rhobuilder_registry_get",
+      "rhobuilder_registry_graph",
+      "rhobuilder_registry_drift",
+      "rhobuilder_design_check",
+      "rhobuilder_scaffold_plan",
+      "rhobuilder_chain_probe",
+      "rhobuilder_deploy_plan",
+      "rhobuilder_baseline_plan",
+      "rhobuilder_baseline_verify",
+      "rhobuilder_check",
+      "rhobuilder_formal_check",
+      "rhobuilder_review_show",
+      "rhobuilder_review_verify"
+    ],
+    "template_exports": [
+      "readBalance",
+      "requestFaucet",
+      "runFaucetFlow",
+      "faucetCopy",
+      "revAddressOfEthAddress",
+      "isRevAddress",
+      "balanceTerm",
+      "requestAccounts",
+      "watchInjectedProvider",
+      "providerCandidates",
+      "pickInjectedProvider",
+      "providerKind",
+      "providerLabel",
+      "base58",
+      "unbase58",
+      "unhex",
+      "normalizeEthAddress",
+      "isEthAddress",
+      "NETWORKS",
+      "DEFAULT_NETWORK",
+      "MAINNET_DISABLED_REASON"
+    ],
+    "template_signing_allowlist": [
+      "eth_requestAccounts",
+      "eth_accounts",
+      "eth_chainId"
+    ],
+    "cli_commands": [
+      "wallet create",
+      "wallet import",
+      "wallet status",
+      "wallet unlock",
+      "wallet balance",
+      "wallet fund",
+      "wallet address",
+      "wallet export-keystore",
+      "deploy plan",
+      "deploy execute",
+      "baseline fund"
+    ]
+  },
+  "actions": [
+    {
+      "id": "A-STUDIO-HOST-READ",
+      "surface": "studio.host",
+      "items": [
+        "/wallet",
+        "/wallet/balance",
+        "/network"
+      ],
+      "requires": [
+        "network:read"
+      ],
+      "acceptance": "AC48"
+    },
+    {
+      "id": "A-STUDIO-HOST-READONLY-WALLET",
+      "surface": "studio.host",
+      "items": [
+        "/wallet/connect",
+        "/wallet/fund-address"
+      ],
+      "requires": [
+        "cap.wallet.injected:connected"
+      ],
+      "acceptance": "AC60"
+    },
+    {
+      "id": "A-STUDIO-HOST-WALLET-LIFECYCLE",
+      "surface": "studio.host",
+      "items": [
+        "/wallet/create",
+        "/wallet/import",
+        "/wallet/import-incoming",
+        "/wallet/unlock",
+        "/wallet/lock",
+        "/wallet/export-keystore"
+      ],
+      "requires": [
+        "cap.wallet.deploy"
+      ],
+      "acceptance": "AC46"
+    },
+    {
+      "id": "A-STUDIO-HOST-FUND",
+      "surface": "studio.host",
+      "items": [
+        "/wallet/fund"
+      ],
+      "requires": [
+        "cap.wallet.deploy:unlocked",
+        "network:faucet"
+      ],
+      "acceptance": "AC48"
+    },
+    {
+      "id": "A-STUDIO-HOST-DEPLOY",
+      "surface": "studio.host",
+      "items": [
+        "/wallet/deploy-plan",
+        "/wallet/deploy"
+      ],
+      "requires": [
+        "cap.wallet.deploy:unlocked",
+        "network:deploy-gate"
+      ],
+      "acceptance": "AC49"
+    },
+    {
+      "id": "A-STUDIO-CLIENT-READ",
+      "surface": "studio.client",
+      "items": [
+        "/wallet",
+        "/wallet/balance"
+      ],
+      "requires": [
+        "network:read"
+      ],
+      "acceptance": "AC48"
+    },
+    {
+      "id": "A-STUDIO-CLIENT-READONLY-WALLET",
+      "surface": "studio.client",
+      "items": [
+        "/wallet/connect",
+        "/wallet/fund-address"
+      ],
+      "requires": [
+        "cap.wallet.injected:connected"
+      ],
+      "acceptance": "AC60"
+    },
+    {
+      "id": "A-STUDIO-CLIENT-WALLET-LIFECYCLE",
+      "surface": "studio.client",
+      "items": [
+        "/wallet/create",
+        "/wallet/import",
+        "/wallet/import-incoming",
+        "/wallet/unlock",
+        "/wallet/lock",
+        "/wallet/export-keystore"
+      ],
+      "requires": [
+        "cap.wallet.deploy"
+      ],
+      "acceptance": "AC46"
+    },
+    {
+      "id": "A-STUDIO-CLIENT-FUND",
+      "surface": "studio.client",
+      "items": [
+        "/wallet/fund"
+      ],
+      "requires": [
+        "cap.wallet.deploy:unlocked",
+        "network:faucet"
+      ],
+      "acceptance": "AC48"
+    },
+    {
+      "id": "A-STUDIO-CLIENT-DEPLOY",
+      "surface": "studio.client",
+      "items": [
+        "/wallet/deploy-plan",
+        "/wallet/deploy"
+      ],
+      "requires": [
+        "cap.wallet.deploy:unlocked",
+        "network:deploy-gate"
+      ],
+      "acceptance": "AC49"
+    },
+    {
+      "id": "A-GATEWAY-PUBLIC",
+      "surface": "gateway",
+      "items": [
+        "/api/config",
+        "/api/session",
+        "/api/balance",
+        "/api/faucet"
+      ],
+      "requires": [
+        "network:read"
+      ],
+      "acceptance": "AC48"
+    },
+    {
+      "id": "A-GATEWAY-AUTH",
+      "surface": "gateway",
+      "items": [
+        "/api/challenge",
+        "/api/login",
+        "/api/logout",
+        "/api/wallet"
+      ],
+      "requires": [
+        "cap.wallet.injected:connected"
+      ],
+      "acceptance": "AC60"
+    },
+    {
+      "id": "A-GATEWAY-FILES",
+      "surface": "gateway",
+      "items": [
+        "/api/files",
+        "/api/files/content"
+      ],
+      "requires": [
+        "cap.provider:routable"
+      ],
+      "acceptance": "AC41"
+    },
+    {
+      "id": "A-GATEWAY-VAULT",
+      "surface": "gateway",
+      "items": [
+        "/api/vault",
+        "/api/vault/prepare",
+        "/api/vault/submit",
+        "/api/vault/restore"
+      ],
+      "requires": [
+        "cap.wallet.injected:connected"
+      ],
+      "acceptance": "AC60"
+    },
+    {
+      "id": "A-PLUGIN-READ-ONLY",
+      "surface": "plugin",
+      "items": [
+        "rhobuilder_registry",
+        "rhobuilder_design",
+        "rhobuilder_scaffold",
+        "rhobuilder_check",
+        "rhobuilder_status",
+        "rhobuilder_review",
+        "rhobuilder_plan",
+        "rhobuilder_chain"
+      ],
+      "requires": [
+        "cap.provider:routable"
+      ],
+      "forbids": [
+        "sign",
+        "fund",
+        "deploy-execute"
+      ],
+      "acceptance": "AC64"
+    },
+    {
+      "id": "A-MCP-READ-ONLY",
+      "surface": "mcp",
+      "items": [
+        "rhobuilder_registry_list",
+        "rhobuilder_registry_get",
+        "rhobuilder_registry_graph",
+        "rhobuilder_registry_drift",
+        "rhobuilder_design_check",
+        "rhobuilder_scaffold_plan",
+        "rhobuilder_chain_probe",
+        "rhobuilder_deploy_plan",
+        "rhobuilder_baseline_plan",
+        "rhobuilder_baseline_verify",
+        "rhobuilder_check",
+        "rhobuilder_formal_check",
+        "rhobuilder_review_show",
+        "rhobuilder_review_verify"
+      ],
+      "requires": [
+        "cap.provider:routable"
+      ],
+      "forbids": [
+        "sign",
+        "fund",
+        "deploy-execute"
+      ],
+      "acceptance": "AC64"
+    },
+    {
+      "id": "A-CLI-WALLET",
+      "surface": "cli",
+      "items": [
+        "wallet create",
+        "wallet import",
+        "wallet status",
+        "wallet unlock",
+        "wallet balance",
+        "wallet fund",
+        "wallet address",
+        "wallet export-keystore"
+      ],
+      "requires": [
+        "cap.wallet.deploy"
+      ],
+      "acceptance": "AC50"
+    },
+    {
+      "id": "A-CLI-DEPLOY",
+      "surface": "cli",
+      "items": [
+        "deploy plan",
+        "deploy execute",
+        "baseline fund"
+      ],
+      "requires": [
+        "cap.wallet.deploy:unlocked",
+        "network:deploy-gate"
+      ],
+      "acceptance": "AC49"
+    },
+    {
+      "id": "A-TEMPLATE-READ",
+      "surface": "template",
+      "items": [
+        "readBalance",
+        "revAddressOfEthAddress",
+        "isRevAddress",
+        "balanceTerm",
+        "requestAccounts",
+        "watchInjectedProvider"
+      ],
+      "requires": [
+        "network:read"
+      ],
+      "acceptance": "AC60"
+    },
+    {
+      "id": "A-TEMPLATE-FAUCET",
+      "surface": "template",
+      "items": [
+        "requestFaucet",
+        "runFaucetFlow",
+        "faucetCopy"
+      ],
+      "requires": [
+        "network:faucet"
+      ],
+      "acceptance": "AC61"
+    },
+    {
+      "id": "A-TEMPLATE-SUPPORT",
+      "surface": "template",
+      "items": [
+        "pickInjectedProvider",
+        "providerCandidates",
+        "providerKind",
+        "providerLabel",
+        "base58",
+        "unbase58",
+        "unhex",
+        "normalizeEthAddress",
+        "isEthAddress",
+        "NETWORKS",
+        "DEFAULT_NETWORK",
+        "MAINNET_DISABLED_REASON"
+      ],
+      "requires": [],
+      "acceptance": "AC60"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "T-PROV-1",
+      "surface": "studio.client",
+      "from": "provider:keyed",
+      "to": "provider:declared",
+      "claim": "Saving a provider stores the endpoint and credential and closes setup only when both paths are ready.",
+      "fails_if": "settings.mutate or credentials.set is skipped, or the dialog closes while the wallet is still missing.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "setup gate saves a provider key and closes when both paths are ready"
+      },
+      "acceptance": "AC3"
+    },
+    {
+      "id": "T-PROV-2",
+      "surface": "studio.client",
+      "from": "provider:absent",
+      "to": "provider:keyed",
+      "claim": "Key characters, endpoint and custom model are validated before any mutation.",
+      "fails_if": "An invalid key, endpoint or model reaches settings.mutate or credentials.set.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "setup gate validates key characters and endpoint before mutating settings"
+      },
+      "acceptance": "AC3"
+    },
+    {
+      "id": "T-PROV-3",
+      "surface": "studio.client",
+      "from": "provider:declared",
+      "to": "provider:routable",
+      "claim": "A saved provider with a model catalog clears the composer block.",
+      "fails_if": "gateReason still returns a reason after the catalog reports a routable model.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "a saved provider with a model catalog unblocks the composer"
+      },
+      "acceptance": "AC3"
+    },
+    {
+      "id": "T-PROV-4",
+      "surface": "studio.client",
+      "from": "provider:absent",
+      "to": "provider:skipped",
+      "claim": "Provider skip leaves the wallet path visible and readiness keeps warning about the provider.",
+      "fails_if": "The wallet section disappears or setup reports complete.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "provider skip keeps the wallet path visible and readiness warning"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "T-PROV-5",
+      "surface": "studio.client",
+      "from": "provider:declared",
+      "to": "provider:failed",
+      "claim": "A provider-declarations failure renders its own error and Retry and still renders the wallet card.",
+      "fails_if": "The wallet card is absent, Retry is absent, or the failure throws.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "provider declarations failure renders retry and the wallet card"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "T-PROV-6",
+      "surface": "studio.client",
+      "from": "provider:failed",
+      "to": "provider:declared",
+      "claim": "Retry re-probes the catalog and clears the declarations error.",
+      "fails_if": "Retry does not issue a new probe or the error remains.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "provider retry re-probes and clears the error"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "T-PROV-7",
+      "surface": "studio.client",
+      "from": "provider:saved",
+      "to": "composer:blocked",
+      "claim": "A model-catalog failure keeps the composer blocked with the catalog reason.",
+      "fails_if": "The composer unblocks without a routable model.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+        "name": "model catalog failure keeps the composer blocked with the catalog reason"
+      },
+      "acceptance": "AC32"
+    },
+    {
+      "id": "T-WAL-1",
+      "surface": "studio.client",
+      "from": "wallet:absent",
+      "to": "wallet:funded",
+      "claim": "Create test wallet creates, exports and verifies the backup before it requests test REV.",
+      "fails_if": "Any faucet POST happens before the export and save resolve.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "create test wallet backs up before requesting test REV"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "T-WAL-2",
+      "surface": "studio.client",
+      "from": "wallet:absent",
+      "to": "wallet:absent",
+      "claim": "Create refuses short or mismatched passwords without a create POST.",
+      "fails_if": "/wallet/create is called.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "create test wallet refuses short or mismatched passwords without a POST"
+      },
+      "acceptance": "AC46"
+    },
+    {
+      "id": "T-WAL-3",
+      "surface": "studio.client",
+      "from": "wallet:created",
+      "to": "wallet:backup-failed",
+      "claim": "A failed keystore export skips the faucet and keeps the download action.",
+      "fails_if": "A faucet request is sent or the backup action is lost.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "a failed keystore export skips the faucet and keeps the download action"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "T-WAL-4",
+      "surface": "studio.client",
+      "from": "wallet:created",
+      "to": "wallet:backup-unverified",
+      "claim": "A cancelled keystore save skips the faucet; an unverified anchor download is reported as requested, not saved.",
+      "fails_if": "A faucet request is sent or the copy claims the file was saved.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "a cancelled keystore save skips the faucet and an anchor download is reported as requested"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "T-WAL-5",
+      "surface": "studio.client",
+      "from": "wallet:waiting",
+      "to": "wallet:funded",
+      "claim": "Only an observed balance above the starting balance funds the wallet; a deploy id alone is not proof.",
+      "fails_if": "The state becomes funded while the balance is unchanged.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "a deploy id alone does not fund; only a higher balance does"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "T-WAL-6",
+      "surface": "studio.client",
+      "from": "wallet:requesting",
+      "to": "wallet:rate-limited",
+      "claim": "A faucet rate limit maps retryAfter and offers Retry.",
+      "fails_if": "The state is not rate_limited or no retry/cooldown copy renders.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "faucet rate limit maps retryAfter and offers retry"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-7",
+      "surface": "studio.client",
+      "from": "wallet:requesting",
+      "to": "wallet:refused",
+      "claim": "A faucet refusal surfaces the node message.",
+      "fails_if": "The state becomes funded or timeout, or the message is lost.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "faucet refusal surfaces the node message"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-8",
+      "surface": "studio.client",
+      "from": "wallet:waiting",
+      "to": "wallet:cancelled",
+      "claim": "Cancel aborts the faucet and a late completion cannot overwrite the cancelled state.",
+      "fails_if": "A late funded state replaces cancelled.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "cancel aborts the faucet and a late state cannot overwrite it"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-9",
+      "surface": "studio.client",
+      "from": "wallet:idle",
+      "to": "wallet:requesting",
+      "claim": "A double click sends exactly one fund request.",
+      "fails_if": "Two /wallet/fund calls are issued.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "a double click sends exactly one fund request"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-10",
+      "surface": "studio.client",
+      "from": "wallet:absent",
+      "to": "wallet:imported",
+      "claim": "Import accepts raw keys and keystores and refuses malformed JSON.",
+      "fails_if": "Malformed keystore or a short password is accepted.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "import accepts raw keys and keystores and refuses invalid JSON"
+      },
+      "acceptance": "AC51"
+    },
+    {
+      "id": "T-WAL-11",
+      "surface": "studio.client",
+      "from": "wallet:incoming",
+      "to": "wallet:imported",
+      "claim": "An incoming gateway handoff requires the wallet password and clears the incoming marker.",
+      "fails_if": "No password is required or the handoff remains pending.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "import incoming requires a password and clears the handoff"
+      },
+      "acceptance": "AC51"
+    },
+    {
+      "id": "T-WAL-12",
+      "surface": "studio.client",
+      "from": "wallet:unlocked",
+      "to": "wallet:locked",
+      "claim": "Lock clears the password and blocks export and fund.",
+      "fails_if": "Export or fund succeeds after lock.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "lock clears the password and blocks export and fund"
+      },
+      "acceptance": "AC47"
+    },
+    {
+      "id": "T-WAL-13",
+      "surface": "studio.client",
+      "from": "wallet:locked",
+      "to": "wallet:unlocked",
+      "claim": "Unlock verifies the password and only then exposes the address.",
+      "fails_if": "The address is shown before unlock or a wrong password is accepted.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "unlock verifies the password and exposes the address"
+      },
+      "acceptance": "AC47"
+    },
+    {
+      "id": "T-WAL-14",
+      "surface": "studio.client",
+      "from": "wallet:unlocked",
+      "to": "wallet:unlocked",
+      "claim": "Re-download uses the cached ciphertext when present and otherwise re-exports.",
+      "fails_if": "The cached document is lost or an unnecessary export always runs.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "redownload uses the cached ciphertext and falls back to export"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "T-WAL-15",
+      "surface": "studio.client",
+      "from": "wallet:deployable",
+      "to": "wallet:deployed",
+      "claim": "Deploy requires a fresh stored plan token and executes once.",
+      "fails_if": "Execute runs without a plan, or an expired/replayed plan succeeds.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "deploy requires a fresh plan token and executes once"
+      },
+      "acceptance": "AC49"
+    },
+    {
+      "id": "T-WAL-16",
+      "surface": "studio.client",
+      "from": "network:any",
+      "to": "network:switched",
+      "claim": "A network switch aborts the faucet and clears the plan, result and connected balance.",
+      "fails_if": "Faucet state survives the switch or the fetch signal is not aborted.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "network switch aborts the faucet and clears plan, result and balance"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-17",
+      "surface": "studio.client",
+      "from": "tenant:network",
+      "to": "network:switched",
+      "claim": "A tenant network change aborts the faucet and resets derived state.",
+      "fails_if": "Old faucet, plan or balance survives a tenant network change.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "tenant network change aborts the faucet and resets derived state"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "T-WAL-18",
+      "surface": "studio.client",
+      "from": "injected:disconnected",
+      "to": "injected:connected",
+      "claim": "Connect calls only eth_requestAccounts, and disconnect removes the watcher.",
+      "fails_if": "Any other provider method is called, or a listener remains after disconnect.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "connect calls only eth_requestAccounts and disconnect removes the watcher"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "H-EXPORT-LOCKED",
+      "surface": "studio.host",
+      "claim": "Export requires an unlocked wallet.",
+      "fails_if": "A locked export returns 200 or a keystore document.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "export-keystore returns 409 while locked"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "H-FUND-LOCKED",
+      "surface": "studio.host",
+      "claim": "Funding the deploy wallet requires an unlocked wallet.",
+      "fails_if": "The CLI is invoked while locked.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "wallet fund returns 409 while locked"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "H-DEPLOY-LOCKED",
+      "surface": "studio.host",
+      "claim": "Deploy requires an unlocked wallet.",
+      "fails_if": "The CLI is invoked while locked.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "wallet deploy returns 409 while locked"
+      },
+      "acceptance": "AC49"
+    },
+    {
+      "id": "H-FUND-429",
+      "surface": "studio.host",
+      "claim": "One in-flight fund request per network and address.",
+      "fails_if": "A second concurrent request runs a second CLI execution.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "a second concurrent fund returns 429"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "H-FUND-ARGV",
+      "surface": "studio.host",
+      "claim": "Fund executes the stored plan with live flags only off devnet.",
+      "fails_if": "The argv is wrong or a non-devnet execute lacks --allow-live/--confirm.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "fund executes the stored plan with live flags only off devnet"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "H-DEPLOY-TTL",
+      "surface": "studio.host",
+      "claim": "A deploy plan expires and can be executed only once.",
+      "fails_if": "Execute runs without a plan or a replay succeeds.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "deploy plan expires and can be executed only once"
+      },
+      "acceptance": "AC49"
+    },
+    {
+      "id": "H-BALANCE-1",
+      "surface": "studio.host",
+      "claim": "Wallet status includes the balance only for an unlocked session.",
+      "fails_if": "A balance is returned while locked or a password appears in the body.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "wallet status includes balance only for an unlocked session"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "H-NETWORK-1",
+      "surface": "studio.host",
+      "claim": "The network route returns the devnet, testnet and mainnet profiles and rejects unknown networks.",
+      "fails_if": "A profile is wrong or an unknown network returns 200.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "network route returns profiles and rejects unknown networks"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "H-SECRET-1",
+      "surface": "studio.host",
+      "claim": "No wallet route returns a password, private key or keystore except the export route.",
+      "fails_if": "A secret appears in general wallet state or a non-export response.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "no wallet route returns a password, key or ciphertext except export"
+      },
+      "acceptance": "AC47"
+    },
+    {
+      "id": "H-SANITIZE-1",
+      "surface": "studio.host",
+      "claim": "Wallet responses omit secret fields from CLI output.",
+      "fails_if": "A secret field survives sanitize.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "wallet responses omit secret fields from CLI output"
+      },
+      "acceptance": "AC47"
+    },
+    {
+      "id": "G-BAL-CACHE",
+      "surface": "gateway",
+      "claim": "A cached balance read avoids a second node call inside the cache window.",
+      "fails_if": "Two node reads occur inside the window.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "balance serves a cached value within the window"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-BAL-RATE",
+      "surface": "gateway",
+      "claim": "The balance route is per-IP rate limited.",
+      "fails_if": "A request above the limit returns 200.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "balance rate limit returns 429 with retryAfter"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-BAL-BUSY",
+      "surface": "gateway",
+      "claim": "The balance route caps concurrency and reports node failure.",
+      "fails_if": "A busy or failed read returns the wrong status.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "balance returns 503 while busy and 502 on node failure"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-FAUCET-FLOW",
+      "surface": "gateway",
+      "claim": "The faucet reports accepted and funds only after an observed balance increase.",
+      "fails_if": "It reports funded before the balance increases.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "faucet reports accepted then funded after a balance increase"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-FAUCET-PENDING",
+      "surface": "gateway",
+      "claim": "A pending faucet returns 202 and the next request hits the cooldown.",
+      "fails_if": "The next request is accepted.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "a pending faucet returns 202 and the next request returns 429"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-FAUCET-CLEAR",
+      "surface": "gateway",
+      "claim": "A failed faucet clears its in-flight and cooldown state so Retry works.",
+      "fails_if": "The address is permanently rate limited.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "a failed faucet clears its inflight and cooldown state"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-FAUCET-WAITERS",
+      "surface": "gateway",
+      "claim": "The faucet rejects at the waiter cap without submitting upstream.",
+      "fails_if": "An over-cap request is accepted.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "faucet returns 503 at the waiter cap"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "G-ORIGIN",
+      "surface": "gateway",
+      "claim": "State-changing routes require a matching Origin and ignore untrusted forwarded IPs.",
+      "fails_if": "A forged Origin is accepted or an untrusted X-Forwarded-For is trusted.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "state-changing routes require Origin and ignore untrusted forwarded IPs"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "G-AUTH",
+      "surface": "gateway",
+      "claim": "Challenge login verifies the signature and refuses an unfunded address.",
+      "fails_if": "A wrong signature is accepted, or the balance gate is skipped before tenant provisioning.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "challenge login verifies the signature and refuses an unfunded address"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "G-TENANT",
+      "surface": "gateway",
+      "claim": "Tenant hosts refuse unknown and inactive tenants.",
+      "fails_if": "An unknown host is proxied or an inactive tenant is served.",
+      "test": {
+        "file": "deploy/rev-gateway/test/server.test.mjs",
+        "name": "tenant hosts refuse unknown and inactive tenants"
+      },
+      "acceptance": "AC41"
+    },
+    {
+      "id": "C-FAUCET-OK",
+      "surface": "cli",
+      "claim": "faucet_drip parses an accepted drip.",
+      "fails_if": "A valid JSON response is treated as an error.",
+      "test": {
+        "file": "crates/rhobuilder-chain/tests/faucet_mock.rs",
+        "name": "faucet_drip_parses_an_accepted_drip"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "C-FAUCET-429",
+      "surface": "cli",
+      "claim": "faucet_drip maps HTTP 429 to RateLimited.",
+      "fails_if": "It retries or returns the wrong error.",
+      "test": {
+        "file": "crates/rhobuilder-chain/tests/faucet_mock.rs",
+        "name": "faucet_drip_maps_429_to_RateLimited"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "C-FAUCET-500",
+      "surface": "cli",
+      "claim": "faucet_drip maps a server refusal to FaucetRefused.",
+      "fails_if": "The drip is accepted.",
+      "test": {
+        "file": "crates/rhobuilder-chain/tests/faucet_mock.rs",
+        "name": "faucet_drip_maps_a_refusal_to_FaucetRefused"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "C-FAUCET-JSON",
+      "surface": "cli",
+      "claim": "faucet_drip refuses a non-JSON response.",
+      "fails_if": "A malformed body is accepted or panics.",
+      "test": {
+        "file": "crates/rhobuilder-chain/tests/faucet_mock.rs",
+        "name": "faucet_drip_refuses_non_JSON"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "C-DEVNET-DEGRADED",
+      "surface": "cli",
+      "claim": "fund_devnet refuses a degraded node before invoking Docker.",
+      "fails_if": "Docker is invoked.",
+      "test": {
+        "file": "crates/rhobuilder-chain/src/funding.rs",
+        "name": "fund_devnet_refuses_a_degraded_node_before_docker"
+      },
+      "acceptance": "AC36"
+    },
+    {
+      "id": "C-DEVNET-FAKE",
+      "surface": "cli",
+      "claim": "fund_devnet maps a fake validator deploy to a report.",
+      "fails_if": "The deploy status is never parsed or the report is wrong.",
+      "test": {
+        "file": "crates/rhobuilder-chain/src/funding.rs",
+        "name": "fund_devnet_maps_a_fake_validator_deploy_to_a_report"
+      },
+      "acceptance": "AC36"
+    },
+    {
+      "id": "C-MAIN-PREHTTP",
+      "surface": "cli",
+      "claim": "A mainnet deploy plan refuses with zero connections observed.",
+      "fails_if": "A listener accepts any connection.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "mainnet_deploy_plan_refuses_with_zero_connections"
+      },
+      "acceptance": "AC50"
+    },
+    {
+      "id": "C-DEVNET-ADDR",
+      "surface": "cli",
+      "claim": "Devnet address-only funding is refused without a wallet.",
+      "fails_if": "The plan is accepted or a wallet is touched.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "devnet_address_only_funding_is_refused"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "C-ERROR-COPY",
+      "surface": "cli",
+      "claim": "InvalidAddress and DevnetAddressOnly have specific error copy.",
+      "fails_if": "Either kind falls through to the generic status.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "InvalidAddress_and_DevnetAddressOnly_have_specific_hints"
+      },
+      "acceptance": "AC52"
+    },
+    {
+      "id": "C-MATRIX",
+      "surface": "cli",
+      "claim": "The command capability matrix is devnet local-only, testnet gated and mainnet refused.",
+      "fails_if": "Any exit code or profile disagrees.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "network_capability_matrix_matches_devnet_local_only_testnet_gated_mainnet_refused"
+      },
+      "acceptance": "AC63"
+    },
+    {
+      "id": "TP-RHOLO-BAL",
+      "surface": "template",
+      "claim": "readBalance parses ExprInt and refuses a non-numeric answer.",
+      "fails_if": "It returns the wrong number or swallows an invalid answer.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/rholo.test.ts",
+        "name": "readBalance parses ExprInt and refuses a non-numeric answer"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "TP-RHOLO-FAUCET",
+      "surface": "template",
+      "claim": "requestFaucet maps 429 retryAfter and ok:false.",
+      "fails_if": "The error shape or retryAfter is lost.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/rholo.test.ts",
+        "name": "requestFaucet maps 429 retryAfter and ok:false"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "TP-RHOLO-FLOW",
+      "surface": "template",
+      "claim": "runFaucetFlow waits for a balance increase and never trusts a deploy id.",
+      "fails_if": "It reports funded prematurely.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/rholo.test.ts",
+        "name": "runFaucetFlow waits for a balance increase and never trusts a deploy id"
+      },
+      "acceptance": "AC61"
+    },
+    {
+      "id": "TP-RHOLO-ABORT",
+      "surface": "template",
+      "claim": "runFaucetFlow cancels on abort and times out.",
+      "fails_if": "A stale state appears after abort or timeout.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/rholo.test.ts",
+        "name": "runFaucetFlow cancels on abort and times out"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "TP-EIP-READONLY",
+      "surface": "template",
+      "claim": "requestAccounts calls only eth_requestAccounts.",
+      "fails_if": "Any other provider method is called.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/eip1193.test.ts",
+        "name": "requestAccounts calls only eth_requestAccounts"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "TP-EIP-WATCH",
+      "surface": "template",
+      "claim": "watchInjectedProvider removes both listeners.",
+      "fails_if": "A listener leaks after unwatch.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/eip1193.test.ts",
+        "name": "watchInjectedProvider removes both listeners"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "TP-REV-MAP",
+      "surface": "template",
+      "claim": "revAddressOfEthAddress matches the CLI address and rejects a mutated checksum.",
+      "fails_if": "The vector is wrong or a bad checksum is accepted.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/rev.test.ts",
+        "name": "revAddressOfEthAddress matches the CLI address and rejects a mutated checksum"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "TP-COMP-CONNECT",
+      "surface": "template",
+      "claim": "WalletAccess renders the derived address and balance.",
+      "fails_if": "No address or balance appears after connect.",
+      "test": {
+        "file": "templates/dapp/full/web/src/components/WalletAccess.test.tsx",
+        "name": "WalletAccess renders the derived address and balance"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "TP-COMP-SWITCH",
+      "surface": "template",
+      "claim": "A network switch aborts the faucet and clears the balance.",
+      "fails_if": "The old fetch signal is not aborted or the balance survives.",
+      "test": {
+        "file": "templates/dapp/full/web/src/components/WalletAccess.test.tsx",
+        "name": "a network switch aborts the faucet and clears the balance"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "TP-COMP-FAUCET",
+      "surface": "template",
+      "claim": "Cancel and Retry drive the faucet state machine.",
+      "fails_if": "The buttons are absent or do not change state.",
+      "test": {
+        "file": "templates/dapp/full/web/src/components/WalletAccess.test.tsx",
+        "name": "cancel and retry drive the faucet state machine"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "TP-SCAN",
+      "surface": "template",
+      "claim": "Template source contains no signing or transaction RPC outside the read-only allowlist.",
+      "fails_if": "personal_sign, eth_sign, eth_signTypedData or eth_sendTransaction appears.",
+      "test": {
+        "file": "templates/dapp/full/web/src/lib/eip1193.test.ts",
+        "name": "template source contains no signing or transaction RPC outside the read-only allowlist"
+      },
+      "acceptance": "AC60"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "I-IND-1",
+      "claim": "A missing wallet never blocks the composer.",
+      "fails_if": "The composer block includes a wallet condition.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "a missing wallet never blocks the composer"
+      },
+      "acceptance": "AC45"
+    },
+    {
+      "id": "I-IND-2",
+      "claim": "A configured but locked wallet neither opens setup nor blocks chat.",
+      "fails_if": "A locked wallet is treated as first-run or as a chat blocker.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "a locked wallet does not open setup and does not block chat"
+      },
+      "acceptance": "AC45"
+    },
+    {
+      "id": "I-IND-3",
+      "claim": "A provider failure keeps the wallet section visible.",
+      "fails_if": "A provider error suppresses the wallet card.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "provider failure keeps the wallet section"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "I-IND-4",
+      "claim": "A wallet failure keeps the provider section visible.",
+      "fails_if": "A wallet error suppresses the provider section.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "wallet failure keeps the provider section"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "I-IND-5",
+      "claim": "Skipping either path leaves the other visible.",
+      "fails_if": "A skip hides the other path.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "skipping either path leaves the other visible"
+      },
+      "acceptance": "AC59"
+    },
+    {
+      "id": "I-IND-6",
+      "claim": "Full access requires a routable provider and a deployable wallet; an injected wallet does not satisfy deployable.",
+      "fails_if": "The complete predicate accepts either missing or an injected connection.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-independence.test.mjs",
+        "name": "full access requires a routable provider and a deployable wallet"
+      },
+      "acceptance": "AC45"
+    },
+    {
+      "id": "I-EXT-1",
+      "claim": "The injected wallet is read-only: only eth_requestAccounts is called, never a signing, transaction or chain-switching method.",
+      "fails_if": "Any forbidden provider method is invoked.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
+        "name": "connect calls only eth_requestAccounts and disconnect removes the watcher"
+      },
+      "acceptance": "AC60"
+    },
+    {
+      "id": "I-SECRET-1",
+      "claim": "No wallet route returns a password, private key or keystore except the export route.",
+      "fails_if": "A secret appears in general wallet state or a non-export response.",
+      "test": {
+        "file": "agents/deepseek/ui/test/host-wallet-transitions.test.mjs",
+        "name": "no wallet route returns a password, key or ciphertext except export"
+      },
+      "acceptance": "AC47"
+    },
+    {
+      "id": "I-NOTRUN-1",
+      "claim": "A check that cannot reach a healthy node is not_run exit 2, never pass.",
+      "fails_if": "An unreachable node yields exit 0 or a pass record.",
+      "test": {
+        "file": "tools/tests/test_access_network.py",
+        "name": "test_an_unreachable_node_reports_not_run_and_exits_2"
+      },
+      "acceptance": "AC63"
+    }
+  ],
+  "network_claims": [
+    {
+      "id": "N-DEV-1",
+      "network": "devnet",
+      "claim": "Devnet allows local validator funding and deploy and exposes no public faucet.",
+      "fails_if": "The public faucet is offered on devnet or deploy is refused.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-network.test.mjs",
+        "name": "devnet allows local funding and deploy and exposes no public faucet"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "N-TEST-1",
+      "network": "testnet",
+      "claim": "Testnet reads the balance and requests the faucet for an address without the deploy key.",
+      "fails_if": "A wallet key is required for a balance read or address faucet.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-network.test.mjs",
+        "name": "testnet reads balance and requests the faucet for an address without a wallet"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "N-TEST-2",
+      "network": "testnet",
+      "claim": "A testnet deploy needs a stage record and live approval.",
+      "fails_if": "A deploy proceeds without --allow-live and the confirmation token.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "testnet_deploy_needs_a_stage_record_and_live_approval"
+      },
+      "acceptance": "AC49"
+    },
+    {
+      "id": "N-MAIN-1",
+      "network": "mainnet",
+      "claim": "Mainnet is refused before any node connection.",
+      "fails_if": "Any TCP connection is observed or the exit is not a refusal.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "mainnet_is_refused_before_any_node_connection"
+      },
+      "acceptance": "AC50"
+    },
+    {
+      "id": "N-SWITCH-1",
+      "network": "any",
+      "claim": "A network change aborts in-flight work and clears derived state.",
+      "fails_if": "A stale faucet, plan or balance survives the change.",
+      "test": {
+        "file": "agents/deepseek/ui/test/access-network.test.mjs",
+        "name": "a network change aborts in-flight work and clears derived state"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "N-FAUCET-1",
+      "network": "testnet",
+      "claim": "The address-only faucet executes without a campaign file while a deploy is refused before execution.",
+      "fails_if": "The faucet requires a campaign, or the deploy path proceeds without its gates.",
+      "test": {
+        "file": "crates/rhobuilder-cli/tests/access_matrix.rs",
+        "name": "the_faucet_works_without_a_campaign_while_a_deploy_is_gated"
+      },
+      "acceptance": "AC48"
+    },
+    {
+      "id": "N-NOTRUN-1",
+      "network": "any",
+      "claim": "An unreachable node reports not_run and exits 2, never pass.",
+      "fails_if": "The command exits 0 or records a pass without a node.",
+      "test": {
+        "file": "tools/tests/test_access_network.py",
+        "name": "test_an_unreachable_node_reports_not_run_and_exits_2"
+      },
+      "acceptance": "AC63"
+    }
+  ],
+  "agent_rules": [
+    {
+      "id": "R-AGENTS",
+      "file": "templates/dapp/common/AGENTS.md",
+      "contains": [
+        "read-only",
+        "cannot sign a rholo deploy",
+        "Signed writes remain CLI-only"
+      ],
+      "claim": "The generated AGENTS.md contains the read-only and no-signing rules.",
+      "fails_if": "A required anchor is missing.",
+      "test": {
+        "file": "tools/tests/test_check_agent_rules.py",
+        "name": "test_the_generated_AGENTS_md_contains_the_read_only_and_no_signing_rules"
+      },
+      "acceptance": "AC64"
+    },
+    {
+      "id": "R-PLUGIN",
+      "surface": "plugin",
+      "forbidden": [
+        "wallet",
+        "fund",
+        "sign",
+        "execute"
+      ],
+      "claim": "The plugin tool snapshot has no wallet, fund or execute tool.",
+      "fails_if": "A new tool matches a forbidden name.",
+      "test": {
+        "file": "tools/tests/test_check_agent_rules.py",
+        "name": "test_the_plugin_tool_snapshot_has_no_wallet_fund_or_execute_tools"
+      },
+      "acceptance": "AC64"
+    },
+    {
+      "id": "R-MCP",
+      "surface": "mcp",
+      "forbidden": [
+        "wallet",
+        "fund",
+        "sign",
+        "execute"
+      ],
+      "claim": "The MCP tool snapshot has no signing or execution tool.",
+      "fails_if": "A forbidden tool appears.",
+      "test": {
+        "file": "tools/tests/test_check_agent_rules.py",
+        "name": "test_the_MCP_tool_snapshot_has_no_signing_or_execution_tools"
+      },
+      "acceptance": "AC64"
+    },
+    {
+      "id": "R-TEMPLATE",
+      "surface": "template",
+      "forbidden": [
+        "personal_sign",
+        "eth_sign",
+        "eth_signTypedData",
+        "eth_sendTransaction",
+        "wallet_switchEthereumChain"
+      ],
+      "claim": "Template sources contain no signing RPC outside the allowlist.",
+      "fails_if": "A forbidden RPC string appears.",
+      "test": {
+        "file": "tools/tests/test_check_agent_rules.py",
+        "name": "test_template_sources_contain_no_signing_rpc_outside_the_allowlist"
+      },
+      "acceptance": "AC64"
+    },
+    {
+      "id": "R-NOTRUN",
+      "file": "templates/dapp/common/harness/run_suites.py",
+      "contains": [
+        "not_run",
+        "return 2"
+      ],
+      "claim": "run_suites exits 2 without the devnet opt-in and never 0.",
+      "fails_if": "It exits 0 or writes a pass record.",
+      "test": {
+        "file": "tools/tests/test_check_agent_rules.py",
+        "name": "test_run_suites_exits_2_without_RHOBUILDER_DEVNET_and_never_0"
+      },
+      "acceptance": "AC63"
+    },
+    {
+      "id": "R-NETWORK",
+      "surface": "tools",
+      "claim": "The network harness passes in fake mode and returns not_run when live targets are unreachable.",
+      "fails_if": "Fake mode needs a network or live-unreachable returns 0.",
+      "test": {
+        "file": "tools/tests/test_access_network.py",
+        "name": "test_the_network_harness_passes_in_fake_mode_and_returns_not_run_when_live_targets_are_unreachable"
+      },
+      "acceptance": "AC63"
+    }
+  ]
+}

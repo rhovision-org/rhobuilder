@@ -6,7 +6,8 @@ rhobuilder needs two local keys:
 2. a **REV deploy wallet** for testnet (and eventually mainnet) deploys.
 
 The startup dialog asks for both. The API key follows the DSH credential-store path
-([Studio tour](ui.md)); the wallet is encrypted and stays on the machine.
+([Studio tour](ui.md)); the wallet is encrypted and stays on the machine. The executable
+model — phases, network matrix and bound tests — is [Access model](access-model.md).
 
 ## Create or import the wallet
 

@@ -1597,8 +1597,19 @@ async function primeStudioConfig() {
 async function studioFetch(path, options = {}) {
   const response = await fetch(path, { credentials: 'same-origin', ...options })
   if (response.status === 401) {
-    setStudioNoticePhase('signed-out')
-    throw new Error(SIGNED_OUT_ERROR)
+    // A wallet WrongPassword is also a 401 but carries a wallet `kind`; it is not a
+    // studio session sign-out and must keep its own error copy.
+    let body = {}
+    try {
+      body = await response.clone().json()
+    } catch {
+      body = {}
+    }
+    if (body?.code === 'signed-out' || body?.schema === 'rhobuilder.session/v1' || !body?.kind) {
+      setStudioNoticePhase('signed-out')
+      throw new Error(SIGNED_OUT_ERROR)
+    }
+    return response
   }
   if (response.status === 403) {
     let code = ''
@@ -2747,7 +2758,15 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   React.useEffect(() => {
     const tenantNetwork = wallet.tenant?.network
     if (['devnet', 'testnet', 'mainnet'].includes(tenantNetwork) && tenantNetwork !== network) {
+      // A tenant network change is a reset boundary: stale faucet, plan and balance state
+      // from the previous network must not survive it.
+      cancelFaucet()
       setNetwork(tenantNetwork)
+      setPlan(null)
+      setResult(null)
+      setFaucet({ state: 'idle' })
+      setConnectedBalance(null)
+      setFaucetTarget('deploy')
     }
   }, [wallet.tenant?.network])
 
@@ -3795,6 +3814,7 @@ function SetupDialog({
   onClose,
   onRetry,
   onSkip,
+  onSkipProvider,
   onSkipWallet,
   onWalletChanged,
 }) {
@@ -3981,11 +4001,11 @@ function SetupDialog({
               },
               providerActionLabel(provider, keyConfigured, busy),
             ),
-            onSkip &&
+            onSkipProvider &&
               h(
                 'button',
-                { type: 'button', style: { ...BUTTON, marginTop: 8 }, onClick: onSkip },
-                'Skip for now',
+                { type: 'button', style: { ...BUTTON, marginTop: 8 }, onClick: onSkipProvider },
+                'Skip provider for now',
               ),
             h(
               'p',
@@ -5397,7 +5417,7 @@ function StudioPanel({ ctx, sessionId }) {
   React.useEffect(() => {
     // An empty list is the initial loading state, not a reason to drop every token.
     if (ids.length > 0) pruneSessionTokens(ids, STUDIO_SESSION_TOKENS)
-  }, [ids.join(' ')])
+  }, [ids.join('\x00')])
   const [active, setActive] = React.useState(sessionId || '')
   const [workspacePath, setWorkspacePath] = React.useState('')
   const [models, setModels] = React.useState({ groups: [], default: null })
@@ -7009,6 +7029,7 @@ window.__ModuleLoader__.load({
             onClose: skip,
             onRetry: retry,
             onSkip: skip,
+            onSkipProvider: skipProvider,
             onSkipWallet: needs.walletMissing ? skipWallet : undefined,
             onWalletChanged,
           })
