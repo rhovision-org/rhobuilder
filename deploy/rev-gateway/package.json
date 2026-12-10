@@ -6,6 +6,7 @@
   "description": "REV-authenticated, per-tenant gateway for the rhobuilder DSH studio",
   "scripts": {
     "build:wallet": "esbuild src/wallet-entry.mjs --bundle --format=iife --global-name=RBWallet --outfile=public/wallet.js",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "start": "node src/server.mjs",
     "test": "node test.mjs"
   },

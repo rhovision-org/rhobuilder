@@ -204,6 +204,11 @@ npm ci
 npm run build:wallet
 ```
 
+`public/wallet.js` is generated and gitignored. Always run `npm run build:wallet`
+after changing `src/wallet-core.mjs`; a stale bundle leaves `RBWallet`
+undefined and the access page unusable. `make gateway-test` (CI) rebuilds it
+and checks the expected exports.
+
 Create `/etc/rhobuilder/broker.env` (mode 0600):
 
 ```sh
@@ -225,6 +230,17 @@ FAUCET_COOLDOWN_MS=600000
 FAUCET_IP_LIMIT=10
 FAUCET_IP_WINDOW_MS=3600000
 FAUCET_GRANT_TTL_MS=1800000
+FAUCET_MAX_WAITERS=16
+# The user-facing balance read is rate-limited, cached and bounded so it cannot
+# drain the node's explore budget.
+BALANCE_IP_LIMIT=60
+BALANCE_IP_WINDOW_MS=60000
+BALANCE_CACHE_MS=3000
+BALANCE_MAX_INFLIGHT=8
+EXPLORE_TIMEOUT_MS=8000
+# Trust X-Real-IP/X-Forwarded-For only from the loopback nginx proxy. Use "any"
+# only behind a trusted network boundary; an untrusted peer is never forwarded.
+TRUSTED_PROXY=loopback
 ```
 
 Install `rhobuilder-broker.service` and `rhobuilder-tenant@.service` from this

@@ -36,7 +36,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import devnet
@@ -91,25 +91,150 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
-def resolve_rhobuilder(args: argparse.Namespace) -> Command | None:
-    candidates: list[Path] = []
-    if args.rhobuilder:
-        candidates.append(Path(args.rhobuilder))
-    if os.environ.get("RHOBUILDER_BIN"):
-        candidates.append(Path(os.environ["RHOBUILDER_BIN"]))
-    candidates.extend(
-        [ROOT / "target" / "release" / "rhobuilder", ROOT / "target" / "debug" / "rhobuilder"]
-    )
-    found = which("rhobuilder")
-    if found:
-        candidates.append(found)
+REQUIRED_CLI_FEATURES = frozenset(
+    {
+        "wallet-address",
+        "wallet-balance-address",
+        "wallet-fund-address",
+        "wallet-export-keystore",
+    }
+)
+
+
+def _cli_feature_probe(cli: "Command", args: argparse.Namespace) -> set[str] | None:
+    """Read the CLI's advertised features, or probe subcommand help for older binaries.
+
+    A stale binary passes `version`; it must not be handed to the studio, which calls the
+    new wallet subcommands. The help probes are side-effect-free and need no node or wallet.
+    """
+    try:
+        proc = _run(cli.with_args("--json", "version"), timeout=args.timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        document = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    features = document.get("features")
+    if isinstance(features, list):
+        return {str(item) for item in features}
+
+    found: set[str] = set()
+    probes = {
+        "wallet-address": ("wallet", "address", "--help"),
+        "wallet-balance-address": ("wallet", "balance", "--help"),
+        "wallet-fund-address": ("wallet", "fund", "--help"),
+        "wallet-export-keystore": ("wallet", "export-keystore", "--help"),
+    }
+    for feature, argv in probes.items():
+        try:
+            help_proc = _run(cli.with_args(*argv), timeout=args.timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if help_proc.returncode != 0:
+            continue
+        text = help_proc.stdout + help_proc.stderr
+        if feature in ("wallet-address", "wallet-export-keystore"):
+            found.add(feature)
+        elif "--address" in text:
+            found.add(feature)
+    return found
+
+
+def _cli_capable(cli: "Command", args: argparse.Namespace) -> tuple[bool, str]:
+    features = _cli_feature_probe(cli, args)
+    if features is None:
+        return False, "did not answer version/help"
+    missing = REQUIRED_CLI_FEATURES - features
+    if missing:
+        return False, "missing " + ", ".join(sorted(missing))
+    return True, ""
+
+
+def _choose_cli(
+    candidates: list[Path], probe: Callable[[Path], tuple[bool, str]]
+) -> tuple[Path | None, str]:
+    """Pick the first capable candidate and explain skipped stale ones."""
+    notes: list[str] = []
     for candidate in candidates:
+        capable, detail = probe(candidate)
+        if capable:
+            return candidate, "; ".join(notes)
+        notes.append(f"{candidate} is stale ({detail})")
+    return None, "; ".join(notes)
+
+
+def resolve_rhobuilder(args: argparse.Namespace) -> Command | None:
+    cached = getattr(args, "_rhobuilder_resolved", None)
+    if cached is not None:
+        return cached[0]
+
+    def explicit_note(message: str) -> None:
+        args.rhobuilder_note = message
+        args._rhobuilder_resolved = (None, message)
+
+    explicit: list[Path] = []
+    if args.rhobuilder:
+        explicit.append(Path(args.rhobuilder))
+    if os.environ.get("RHOBUILDER_BIN"):
+        explicit.append(Path(os.environ["RHOBUILDER_BIN"]))
+    for candidate in explicit:
         if candidate.is_file() and os.access(candidate, os.X_OK):
-            return Command([str(candidate.resolve())], "binary")
+            cli = Command([str(candidate.resolve())], "binary")
+            capable, detail = _cli_capable(cli, args)
+            if capable:
+                args._rhobuilder_resolved = (cli, "")
+                return cli
+            explicit_note(
+                f"{candidate} is not usable: {detail}. Rebuild with "
+                "`cargo build --release -p rhobuilder-cli`, or pass a capable "
+                "--rhobuilder <binary>."
+            )
+            return None
+        explicit_note(
+            f"{candidate} is not an executable file; refusing to substitute a "
+            "different runtime. Fix the path or omit the flag."
+        )
+        return None
+
+    auto = [
+        ROOT / "target" / "release" / "rhobuilder",
+        ROOT / "target" / "debug" / "rhobuilder",
+    ]
+    auto = [path for path in auto if path.is_file() and os.access(path, os.X_OK)]
+    chosen, note = _choose_cli(
+        auto, lambda path: _cli_capable(Command([str(path.resolve())], "binary"), args)
+    )
+    if chosen is not None:
+        cli = Command([str(chosen.resolve())], "binary")
+        args.rhobuilder_note = note
+        args._rhobuilder_resolved = (cli, note)
+        return cli
+
+    found = which("rhobuilder")
+    if found is not None:
+        cli = Command([str(found.resolve())], "binary")
+        capable, detail = _cli_capable(cli, args)
+        if capable:
+            args.rhobuilder_note = note
+            args._rhobuilder_resolved = (cli, note)
+            return cli
+        note = "; ".join(filter(None, [note, f"{found} is stale ({detail})"]))
+
     if which("cargo"):
-        return Command(
+        cli = Command(
             ["cargo", "run", "-q", "-p", "rhobuilder-cli", "--"], "cargo"
         )
+        args.rhobuilder_note = note
+        args._rhobuilder_resolved = (cli, note)
+        return cli
+
+    args.rhobuilder_note = "; ".join(
+        filter(None, [note, "no capable rhobuilder CLI and no cargo"])
+    )
+    args._rhobuilder_resolved = (None, args.rhobuilder_note)
     return None
 
 
@@ -1748,14 +1873,22 @@ def _probe_dsh(args: argparse.Namespace, config: dict[str, Any]) -> Check:
 
 def _probe_cli(args: argparse.Namespace) -> Check:
     cli = resolve_rhobuilder(args)
+    note = getattr(args, "rhobuilder_note", "")
     if cli is None:
-        return Check("rhobuilder", "fail", "no rhobuilder CLI and no cargo")
+        return Check(
+            "rhobuilder",
+            "fail",
+            note or "no rhobuilder CLI and no cargo",
+            "Rebuild with `cargo build --release -p rhobuilder-cli`, or pass a "
+            "capable --rhobuilder <binary>.",
+        )
     if cli.kind == "cargo":
         return Check(
             "rhobuilder",
             "warn",
             f"{cli} (builds on launch)",
-            "The first launch may clone rcash-sdk and build; install a packaged binary for a faster start",
+            note
+            or "The first launch may clone rcash-sdk and build; install a packaged binary for a faster start",
         )
     try:
         proc = _run(cli.with_args("--json", "version"), timeout=args.timeout)
@@ -1767,11 +1900,29 @@ def _probe_cli(args: argparse.Namespace) -> Check:
         document = json.loads(proc.stdout)
     except json.JSONDecodeError:
         return Check("rhobuilder", "fail", "version did not print JSON")
-    return Check(
-        "rhobuilder",
-        "ok",
-        f"{document.get('product', '?')} {document.get('version', '?')}",
-    )
+    features = document.get("features")
+    if isinstance(features, list):
+        missing = REQUIRED_CLI_FEATURES - set(str(item) for item in features)
+        if missing:
+            return Check(
+                "rhobuilder",
+                "fail",
+                f"{cli} is missing {', '.join(sorted(missing))}",
+                "Rebuild with `cargo build --release -p rhobuilder-cli`.",
+            )
+    else:
+        capable, detail = _cli_capable(cli, args)
+        if not capable:
+            return Check(
+                "rhobuilder",
+                "fail",
+                f"{cli} is stale: {detail}",
+                "Rebuild with `cargo build --release -p rhobuilder-cli`.",
+            )
+    detail = f"{document.get('product', '?')} {document.get('version', '?')}"
+    if note:
+        return Check("rhobuilder", "warn", detail, note)
+    return Check("rhobuilder", "ok", detail)
 
 
 def _probe_plugin(args: argparse.Namespace, full: bool = True) -> Check:

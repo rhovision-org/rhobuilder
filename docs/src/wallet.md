@@ -56,10 +56,13 @@ connected address before it replaces the wallet.
 
 ## Generated test wallet and backup
 
-**Create test wallet & get test REV** creates a fresh local wallet, immediately downloads a
-standard single-key Web3 v3 keystore for the deployer key (encrypted with the wallet
-password), and then requests the selected network's faucet. The download contains only
-ciphertext; without the password it is useless. The card then shows
+**Create test wallet & get test REV** creates a fresh local wallet, requests a browser save
+of a standard single-key Web3 v3 keystore for the deployer key (encrypted with the wallet
+password), and then requests the selected network's faucet. Browsers with the File System
+Access API show a save dialog and report a verified save; the anchor fallback cannot confirm
+a blocked download, so it says "download requested" and keeps the **Download encrypted
+keystore** button. The file contains only ciphertext; without the password it is useless.
+The card then shows
 `requesting → accepted → waiting for the balance → funded`, with Cancel and Retry when the
 wait times out or the faucet is rate-limited. A faucet drip is not a deploy: it does not
 need an approved campaign, though the public faucet still drips once per address and
@@ -129,3 +132,8 @@ printf '%s\n' 'correct horse' | rhobuilder deploy execute --project designs/book
 `balance`/`fund` also need no password; commands that use the local wallet read the
 password from stdin. Use `--json` for envelopes. See
 [Command reference](command-reference.md).
+
+The studio host calls the binary the launcher selects. If
+`python3 tools/launch_dsh.py --check --json` warns that `target/release/rhobuilder` is stale,
+rebuild it with `cargo build --release -p rhobuilder-cli`, or pass a fresh
+`--rhobuilder target/debug/rhobuilder`. Never commit a binary.

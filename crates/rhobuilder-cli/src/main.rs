@@ -977,6 +977,15 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Capabilities the launcher probes before handing this binary to the studio.
+/// Keep this list in step with the wallet subcommands the host calls.
+pub const CLI_FEATURES: [&str; 4] = [
+    "wallet-address",
+    "wallet-balance-address",
+    "wallet-fund-address",
+    "wallet-export-keystore",
+];
+
 fn version(json: bool) -> ExitCode {
     if json {
         print_json(json!({
@@ -984,6 +993,7 @@ fn version(json: bool) -> ExitCode {
             "ok": true,
             "product": rhobuilder_core::PRODUCT,
             "version": rhobuilder_core::VERSION,
+            "features": CLI_FEATURES,
         }))
     } else {
         println!("{} {}", rhobuilder_core::PRODUCT, rhobuilder_core::VERSION);
@@ -2129,7 +2139,7 @@ async fn baseline_fund(
                     ExitCode::SUCCESS
                 }
             }
-            Err(error) => fail(json, "FundingError", None, &error.to_string(), 4),
+            Err(error) => funding_error(json, error),
         };
     }
     let drip = profile
@@ -2171,7 +2181,12 @@ async fn baseline_fund(
         return code;
     }
     let node_url = profile.endpoint.clone().unwrap_or_default();
-    match funding::faucet_drip(&node_url, &deployer.address).await {
+    let faucet_path = profile
+        .faucet
+        .as_ref()
+        .and_then(|faucet| faucet.path.as_deref())
+        .unwrap_or("/api/faucet");
+    match funding::faucet_drip(&node_url, faucet_path, &deployer.address).await {
         Ok(value) => print_json(json!({
             "schema": rhobuilder_core::schema("baseline-fund"),
             "ok": true,
@@ -3233,6 +3248,20 @@ fn wallet_error(json: bool, error: wallet::WalletError) -> ExitCode {
     fail(json, kind, None, &error.to_string(), code)
 }
 
+fn funding_kind(error: &funding::FundingError) -> &'static str {
+    match error {
+        funding::FundingError::Timeout => "FundingTimeout",
+        funding::FundingError::RateLimited => "RateLimited",
+        funding::FundingError::FaucetRefused { .. } => "FaucetRefused",
+        funding::FundingError::Degraded(_) => "NodeDegraded",
+        _ => "FundingError",
+    }
+}
+
+fn funding_error(json: bool, error: funding::FundingError) -> ExitCode {
+    fail(json, funding_kind(&error), None, &error.to_string(), 4)
+}
+
 fn wallet_create(json: bool, out: Option<&Path>, password_stdin: bool, force: bool) -> ExitCode {
     if !password_stdin {
         return fail(
@@ -3550,14 +3579,25 @@ async fn wallet_balance(
 }
 
 fn wallet_address(json: bool, eth: &str) -> ExitCode {
-    let address = match wallet::rev_address_from_eth(eth) {
+    let text = eth.trim();
+    let stripped = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if stripped.len() != 40 || !stripped.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return fail(
+            json,
+            "InvalidAddress",
+            Some("eth"),
+            "expected a 20-byte hex Ethereum address",
+            2,
+        );
+    }
+    let eth_address = stripped.to_ascii_lowercase();
+    let address = match wallet::rev_address_from_eth(&eth_address) {
         Ok(address) => address,
         Err(error) => return fail(json, "InvalidAddress", Some("eth"), &error.to_string(), 2),
     };
-    let eth_address = eth
-        .trim_start_matches("0x")
-        .trim_start_matches("0X")
-        .to_ascii_lowercase();
     if json {
         print_json(json!({
             "schema": rhobuilder_core::schema("wallet-address"),
@@ -3797,7 +3837,7 @@ async fn wallet_fund(
                     ExitCode::SUCCESS
                 }
             }
-            Err(error) => fail(json, "FundingError", None, &error.to_string(), 4),
+            Err(error) => funding_error(json, error),
         };
     }
     if profile.faucet.is_none() {
@@ -3859,7 +3899,12 @@ async fn wallet_fund(
     }
     // A faucet drip is not a deploy. The public faucet enforces one drip per
     // address and its own rate limits; the campaign gate belongs to deploys.
-    match funding::faucet_drip(&endpoint, &address).await {
+    let faucet_path = profile
+        .faucet
+        .as_ref()
+        .and_then(|faucet| faucet.path.as_deref())
+        .unwrap_or("/api/faucet");
+    match funding::faucet_drip(&endpoint, faucet_path, &address).await {
         Ok(value) => {
             if json {
                 let deploy_id = value.get("deployId").cloned().unwrap_or(Value::Null);
@@ -7495,5 +7540,29 @@ mod tests {
         });
         assert_eq!(envelope["schema"], "rhobuilder.version/v1");
         assert_eq!(envelope["ok"], true);
+    }
+
+    #[test]
+    fn funding_error_kinds_distinguish_timeout_and_rate_limit() {
+        assert_eq!(
+            funding_kind(&funding::FundingError::Timeout),
+            "FundingTimeout"
+        );
+        assert_eq!(
+            funding_kind(&funding::FundingError::RateLimited),
+            "RateLimited"
+        );
+    }
+
+    #[test]
+    fn version_features_cover_the_wallet_surface() {
+        for feature in [
+            "wallet-address",
+            "wallet-balance-address",
+            "wallet-fund-address",
+            "wallet-export-keystore",
+        ] {
+            assert!(CLI_FEATURES.contains(&feature), "missing {feature}");
+        }
     }
 }

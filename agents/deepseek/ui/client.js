@@ -2267,12 +2267,13 @@ function setupNeeds(input = {}) {
     probeReady === true &&
     (providersCount === 0 ||
       (!gatewayConfigured && (catalogError === true || modelsOk !== true || modelGroups === 0)))
-  const open =
-    manualOpen === true ||
-    (dismissed !== true && probeReady === true && (providerNeeded || missingWallet))
-  const providerVisible = open && (manualOpen === true || providerNeeded)
-  const walletVisible =
-    open && (manualOpen === true || missingWallet) && walletDismissed !== true
+  // The two paths are independent: skipping one must leave the other visible. The
+  // `dismissed` flag means "provider skipped"; `walletDismissed` means "wallet skipped".
+  const providerSection = (manualOpen === true || providerNeeded) && dismissed !== true
+  const walletSection = (manualOpen === true || missingWallet) && walletDismissed !== true
+  const open = manualOpen === true || (probeReady === true && (providerSection || walletSection))
+  const providerVisible = open && providerSection
+  const walletVisible = open && walletSection
   const order = focus === 'wallet' ? ['wallet', 'provider'] : ['provider', 'wallet']
   const sections = order.filter((section) =>
     section === 'provider' ? providerVisible : walletVisible,
@@ -2287,9 +2288,15 @@ function setupNeeds(input = {}) {
   if (providerNeeded && missingWallet) {
     subtitle =
       'Two independent paths: connect an AI model provider with an API key, and set up a crypto wallet. Either can be skipped; readiness stays honest.'
+  } else if (providerNeeded && dismissed === true) {
+    subtitle =
+      'The provider path was skipped; readiness keeps a warning until a model is configured. The crypto wallet path below is independent.'
   } else if (providerNeeded) {
     subtitle =
       'The composer stays blocked until a model is available. The crypto wallet path is independent and still works.'
+  } else if (missingWallet && walletDismissed === true) {
+    subtitle =
+      'The wallet path was skipped; readiness keeps a warning until one exists. The provider path is independent.'
   } else if (missingWallet) {
     subtitle =
       'Chat works without a wallet. Set one up to see balances and sign testnet deploys.'
@@ -2440,8 +2447,8 @@ function connectWalletAddress(ethAddress) {
   return walletPost('/wallet/connect', { ethAddress })
 }
 
-function fundAddress(network, address) {
-  return walletPost('/wallet/fund-address', { network, address, confirm: true })
+function fundAddress(network, address, signal) {
+  return walletPost('/wallet/fund-address', { network, address, confirm: true }, { signal })
 }
 
 function exportKeystore() {
@@ -2538,6 +2545,37 @@ function downloadKeystoreDocument(document, filename) {
   return true
 }
 
+// Save the V3 document where the browser can prove the outcome. The File System
+// Access API reports cancellation/write failure; the anchor fallback cannot, so it
+// is reported as "download requested", never as "saved".
+async function saveKeystoreDocument(document, filename) {
+  const text = typeof document === 'string' ? document : JSON.stringify(document)
+  if (typeof globalThis.showSaveFilePicker === 'function') {
+    try {
+      const handle = await globalThis.showSaveFilePicker({
+        suggestedName: filename || 'keystore.json',
+        types: [
+          {
+            description: 'Web3 v3 keystore',
+            accept: { 'application/json': ['.json'] },
+          },
+        ],
+      })
+      const writable = await handle.createWritable()
+      await writable.write(text)
+      await writable.close()
+      return { ok: true, saved: true }
+    } catch (failure) {
+      if (failure?.name === 'AbortError') return { ok: false, cancelled: true }
+      return { ok: false, error: failure?.message || 'the save dialog failed' }
+    }
+  }
+  if (downloadKeystoreDocument(document, filename)) {
+    return { ok: true, unverified: true }
+  }
+  return { ok: false, error: 'downloads are unavailable in this browser' }
+}
+
 function defaultFaucetSleep(ms, signal) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
@@ -2581,8 +2619,12 @@ async function runFaucetFlow({
   emit('requesting')
   let accepted
   try {
-    accepted = await request()
+    accepted = await request(signal)
   } catch (failure) {
+    if (signal?.aborted) {
+      emit('cancelled')
+      return { state: 'cancelled' }
+    }
     if (Number.isFinite(failure?.retryAfter)) {
       emit('rate_limited', { retryAfter: failure.retryAfter })
       return { state: 'rate_limited', retryAfter: failure.retryAfter }
@@ -2591,6 +2633,7 @@ async function runFaucetFlow({
     return { state: 'refused', error: failure?.message || '' }
   }
   emit('accepted', { deployId: accepted?.deployId, amount: accepted?.amount })
+  emit('waiting')
   for (;;) {
     if (signal?.aborted) {
       emit('cancelled')
@@ -2627,6 +2670,8 @@ function faucetCopy(state, detail = {}) {
       return detail.deployId
         ? `Faucet accepted (deploy ${String(detail.deployId).slice(0, 12)}…). Waiting for the balance…`
         : 'Faucet accepted. Waiting for the balance…'
+    case 'waiting':
+      return 'Waiting for the balance…'
     case 'funded':
       return `Funded: ${(Number(detail.drops) / 100000000).toFixed(2)} REV.`
     case 'timeout':
@@ -2675,6 +2720,8 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   const [faucetTarget, setFaucetTarget] = React.useState('deploy')
   const [keystoreDocument, setKeystoreDocument] = React.useState(null)
   const faucetFlow = React.useRef({ id: 0, controller: null })
+  const injectedWatcher = React.useRef(null)
+  const connectionId = React.useRef(0)
 
   const refresh = async () => {
     try {
@@ -2723,11 +2770,17 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
     }
   }
 
+  const connectedRefreshId = React.useRef(0)
   const refreshConnected = async () => {
     if (!connected?.address) return
+    const id = connectedRefreshId.current + 1
+    connectedRefreshId.current = id
     try {
-      setConnectedBalance(await loadAddressBalance(network, connected.address))
+      const value = await loadAddressBalance(network, connected.address)
+      if (connectedRefreshId.current !== id) return
+      setConnectedBalance(value)
     } catch (failure) {
+      if (connectedRefreshId.current !== id) return
       setConnectedBalance({ error: failureText(failure, 'Balance unavailable.') })
     }
   }
@@ -2750,51 +2803,67 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
     try {
       const ethAddress = await requestInjectedAccounts(detected.provider)
       const value = await connectWalletAddress(ethAddress)
+      const id = connectionId.current + 1
+      connectionId.current = id
       setConnected({
         ethAddress: value.ethAddress || ethAddress,
         address: value.address,
         kind: detected.kind,
       })
       setConnectedBalance(null)
+      if (typeof injectedWatcher.current === 'function') injectedWatcher.current()
+      injectedWatcher.current = watchInjectedProvider(detected.provider, {
+        onAccountsChanged: (accounts) => {
+          if (connectionId.current !== id) return
+          if (!accounts.length) {
+            disconnectBrowserWallet()
+            return
+          }
+          const nextEth = String(accounts[0]).toLowerCase()
+          void connectWalletAddress(nextEth)
+            .then((next) => {
+              if (connectionId.current !== id) return
+              setConnected({
+                ethAddress: next.ethAddress || nextEth,
+                address: next.address,
+                kind: detected.kind,
+              })
+            })
+            .catch((failure) => {
+              if (connectionId.current === id) {
+                setConnectError(failureText(failure, 'The browser wallet account changed.'))
+              }
+            })
+        },
+        onChainChanged: () => {
+          if (connectionId.current === id) {
+            setConnectError(
+              'The browser wallet changed its EVM chain. The rholo network selector is separate.',
+            )
+          }
+        },
+      })
     } catch (failure) {
       setConnectError(failureText(failure, 'The browser wallet could not be connected.'))
     }
   }
 
   const disconnectBrowserWallet = () => {
+    connectionId.current += 1
+    if (typeof injectedWatcher.current === 'function') injectedWatcher.current()
+    injectedWatcher.current = null
     setConnected(null)
     setConnectedBalance(null)
     setConnectError('')
   }
 
-  React.useEffect(() => {
-    const detected = pickInjectedProvider(globalThis)
-    if (!detected) return undefined
-    return watchInjectedProvider(detected.provider, {
-      onAccountsChanged: (accounts) => {
-        if (!accounts.length) {
-          disconnectBrowserWallet()
-          return
-        }
-        const ethAddress = String(accounts[0]).toLowerCase()
-        void connectWalletAddress(ethAddress)
-          .then((value) => {
-            setConnected({
-              ethAddress: value.ethAddress || ethAddress,
-              address: value.address,
-              kind: detected.kind,
-            })
-          })
-          .catch((failure) =>
-            setConnectError(failureText(failure, 'The browser wallet account changed.')),
-          )
-      },
-      onChainChanged: () =>
-        setConnectError(
-          'The browser wallet changed its EVM chain. The rholo network selector is separate.',
-        ),
-    })
-  }, [network])
+  React.useEffect(
+    () => () => {
+      if (typeof injectedWatcher.current === 'function') injectedWatcher.current()
+      injectedWatcher.current = null
+    },
+    [],
+  )
 
   const cancelFaucet = () => {
     faucetFlow.current.controller?.abort()
@@ -2831,7 +2900,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
     if (!connected?.address) return undefined
     setFaucetTarget('connected')
     return startFaucet({
-      request: () => fundAddress(network, connected.address),
+      request: (signal) => fundAddress(network, connected.address, signal),
       readBalance: async () =>
         (await loadAddressBalance(network, connected.address)).balanceDrops,
       baselineDrops: Number(connectedBalance?.balanceDrops) || 0,
@@ -2851,6 +2920,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
     setError(undefined)
     setNotice('')
     let downloaded = false
+    let saveResult = null
     try {
       const created = await walletPost('/wallet/create', { password })
       let backup = null
@@ -2861,7 +2931,8 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
           filename: exported.filename || `rhobuilder-${created.address}.json`,
         }
         setKeystoreDocument(backup)
-        downloaded = downloadKeystoreDocument(backup.document, backup.filename)
+        saveResult = await saveKeystoreDocument(backup.document, backup.filename)
+        downloaded = saveResult.ok
       } catch (failure) {
         setNotice(
           `Wallet created, but the keystore backup failed: ${failureText(failure, 'export failed')}`,
@@ -2870,36 +2941,72 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       setPassword('')
       setConfirmPassword('')
       const next = await refresh()
-      if (onChanged) onChanged(next)
       if (!backup) {
+        if (onChanged) onChanged(next)
         setBusy(false)
         return
       }
       if (!downloaded) {
+        if (onChanged) onChanged(next)
         setNotice(
-          'Wallet created. Download the encrypted keystore backup below before requesting test REV.',
+          saveResult?.cancelled
+            ? 'Keystore save cancelled. Use Download encrypted keystore before requesting test REV.'
+            : 'Wallet created. Use Download encrypted keystore before requesting test REV.',
         )
         setBusy(false)
         return
       }
-      setNotice('Keystore downloaded. Requesting test REV…')
+      setNotice(
+        saveResult?.saved
+          ? 'Keystore saved. Requesting test REV…'
+          : 'Keystore backup download requested. Requesting test REV…',
+      )
     } catch (failure) {
       setError(failureText(failure, 'The test wallet could not be created.'))
       setBusy(false)
       return
     }
+    setFaucetTarget('deploy')
     setBusy(false)
     await startFaucet({
-      request: () => walletPost('/wallet/fund', { network, confirm: true }),
+      request: (signal) =>
+        walletPost('/wallet/fund', { network, confirm: true }, { signal }),
       readBalance: async () => (await loadWallet(network)).balance?.balanceDrops ?? 0,
       baselineDrops: 0,
     })
+    if (onChanged) {
+      onChanged(await loadWallet(network).catch(() => undefined))
+    }
   }
 
-  const reDownloadKeystore = () => {
-    if (!keystoreDocument) return
-    if (!downloadKeystoreDocument(keystoreDocument.document, keystoreDocument.filename)) {
-      setError('The browser blocked the download. Allow downloads for this studio and try again.')
+  const reDownloadKeystore = async () => {
+    setError(undefined)
+    setNotice('')
+    let backup = keystoreDocument
+    if (!backup) {
+      try {
+        const exported = await exportKeystore()
+        backup = {
+          document: exported.document,
+          filename: exported.filename || 'rhobuilder-keystore.json',
+        }
+        setKeystoreDocument(backup)
+      } catch (failure) {
+        setError(failureText(failure, 'The keystore export failed.'))
+        return
+      }
+    }
+    const saved = await saveKeystoreDocument(backup.document, backup.filename)
+    if (!saved.ok) {
+      setError(
+        saved.cancelled
+          ? 'Keystore save cancelled.'
+          : saved.error || 'The keystore could not be saved.',
+      )
+    } else if (saved.unverified) {
+      setNotice('Keystore backup download requested. Use the button if the file did not appear.')
+    } else {
+      setNotice('Keystore saved.')
     }
   }
 
@@ -2966,12 +3073,16 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   const fund = () => {
     setFaucetTarget('deploy')
     return startFaucet({
-      request: () => walletPost('/wallet/fund', { network, confirm: true }),
+      request: (signal) =>
+        walletPost('/wallet/fund', { network, confirm: true }, { signal }),
       readBalance: async () => (await loadWallet(network)).balance?.balanceDrops ?? 0,
       baselineDrops: Number(wallet.balance?.balanceDrops) || 0,
     })
   }
-  const retryFaucet = () => (faucetTarget === 'connected' ? faucetConnected() : fund())
+  const retryFaucet = () => {
+    if (faucetTarget === 'connected' && connected) return faucetConnected()
+    return fund()
+  }
   const planDeploy = () => {
     if (!project.trim()) {
       setError('Enter the project path inside the workspace.')
@@ -3002,6 +3113,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
 
   const selected = wallet.networks?.find((item) => item.name === network)
   const disabledNetwork = selected && (selected.deploy === 'refused' || selected.status === 'unavailable')
+  const faucetActive = ['requesting', 'accepted', 'waiting'].includes(faucet.state)
   const injectedCandidates = (() => {
     const seen = new Set()
     return injectedProviderCandidates(globalThis)
@@ -3074,10 +3186,13 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
             'aria-label': 'rholo network',
             value: network,
             onChange: (event) => {
+              cancelFaucet()
               setNetwork(event.target.value)
               setPlan(null)
               setResult(null)
               setFaucet({ state: 'idle' })
+              setConnectedBalance(null)
+              setFaucetTarget('deploy')
             },
             style: { ...field, flex: '0 1 160px' },
           },
@@ -3152,9 +3267,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                   'Request testnet faucet',
                   faucetConnected,
                   false,
-                  busy ||
-                    faucet.state === 'requesting' ||
-                    faucet.state === 'accepted',
+                  busy || faucetActive,
                 ),
               network === 'devnet' &&
                 h(
@@ -3350,7 +3463,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                     network === 'devnet' ? 'Fund from devnet validator' : 'Request testnet faucet',
                     fund,
                     false,
-                    busy,
+                    busy || faucetActive,
                   ),
                   h(
                     'span',
@@ -3451,7 +3564,12 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                 onChange: (event) => setConfirmPassword(event.target.value),
                 style: field,
               }),
-              action('Create test wallet & get test REV', createTestWallet, true),
+              action(
+                'Create test wallet & get test REV',
+                createTestWallet,
+                true,
+                busy || faucetActive,
+              ),
               h(
                 'p',
                 { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
@@ -3506,7 +3624,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               action('Import and encrypt', importWallet, true),
             ),
         ),
-    keystoreDocument &&
+    (keystoreDocument || (wallet.configured && !wallet.locked)) &&
       h(
         'div',
         {
@@ -3519,11 +3637,12 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
           },
         },
         action('Download encrypted keystore', reDownloadKeystore),
-        h(
-          'span',
-          { style: { ...MUTED_TEXT, fontSize: 11 } },
-          keystoreDocument.filename,
-        ),
+        keystoreDocument &&
+          h(
+            'span',
+            { style: { ...MUTED_TEXT, fontSize: 11 } },
+            keystoreDocument.filename,
+          ),
       ),
     h(
       'p',
@@ -3540,6 +3659,7 @@ function ProvidersEmptyDialog({
   walletMissing = false,
   focus = 'provider',
   showProvider = true,
+  walletDismissed = false,
   onRetry,
   onSkipProvider,
   onClose,
@@ -3620,20 +3740,23 @@ function ProvidersEmptyDialog({
             ),
         ),
       ),
-      h(WalletCard, {
-        ctx,
-        compact: true,
-        initial: wallet,
-        focus,
-        onChanged: onWalletChanged,
-      }),
-      onSkipWallet &&
+      !walletDismissed &&
+        h(WalletCard, {
+          ctx,
+          compact: true,
+          initial: wallet,
+          focus,
+          onChanged: onWalletChanged,
+        }),
+      !walletDismissed &&
+        onSkipWallet &&
         h(
           'button',
           { type: 'button', style: BUTTON, onClick: onSkipWallet },
           'Skip wallet for now',
         ),
-      walletMissing &&
+      !walletDismissed &&
+        walletMissing &&
         h(
           'p',
           { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
@@ -6432,6 +6555,7 @@ window.__ModuleLoader__.load({
         requestInjectedAccounts,
         watchInjectedProvider,
         downloadKeystoreDocument,
+        saveKeystoreDocument,
         ProvidersEmptyDialog,
         callWithin,
         SetupDialog,
@@ -6702,7 +6826,7 @@ window.__ModuleLoader__.load({
           const retry = () => setProbeNonce((value) => value + 1)
           const skip = () => {
             setDismissed(true)
-            setWalletDismissed(false)
+            setWalletDismissed(true)
             setNotice('')
             closeProviderSetup()
           }
@@ -6828,7 +6952,9 @@ window.__ModuleLoader__.load({
             }
             setNotice(
               next.providerNeeded
-                ? 'Wallet ready. Connect a model provider above to finish.'
+                ? dismissed
+                  ? 'Wallet ready. The provider path was skipped; readiness keeps a warning until a model is configured.'
+                  : 'Wallet ready. Connect a model provider above to finish.'
                 : 'Wallet ready for deploy planning.',
             )
             if (!next.providerNeeded) {
@@ -6846,6 +6972,7 @@ window.__ModuleLoader__.load({
               walletMissing: needs.walletMissing,
               focus,
               showProvider: dismissed !== true,
+              walletDismissed,
               onRetry: retry,
               onSkipProvider: skipProvider,
               onClose: skip,

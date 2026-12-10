@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_NETWORK, MAINNET_DISABLED_REASON, NETWORKS, type NetworkConfig } from '../config'
 import {
   pickInjectedProvider,
+  providerCandidates,
+  providerKind,
   providerLabel,
   requestAccounts,
   watchInjectedProvider,
+  type Eip1193Provider,
   type InjectedKind,
 } from '../lib/eip1193'
 import { revAddressOfEthAddress } from '../lib/rev'
@@ -42,9 +45,9 @@ export default function WalletAccess() {
     void refresh(nextAddress, network)
   }
 
-  const connect = async () => {
+  const connect = async (selected?: { provider: Eip1193Provider; kind: InjectedKind }) => {
     setError('')
-    const detected = pickInjectedProvider()
+    const detected = selected ?? pickInjectedProvider()
     if (!detected) {
       setError('No MetaMask or Brave Wallet was detected. Install one in this browser.')
       return
@@ -88,8 +91,8 @@ export default function WalletAccess() {
     const controller = new AbortController()
     flow.current.controller = controller
     const result = await runFaucetFlow({
-      request: () => requestFaucet(network, address),
-      readBalance: () => readBalance(network, address),
+      request: (signal) => requestFaucet(network, address, fetch, signal),
+      readBalance: (signal) => readBalance(network, address, fetch, signal),
       baselineDrops: balance ?? 0,
       signal: controller.signal,
       onState: (state) => {
@@ -107,8 +110,19 @@ export default function WalletAccess() {
     setFaucet({ state: 'cancelled' })
   }
 
-  const active = faucet.state === 'requesting' || faucet.state === 'accepted'
+  const active =
+    faucet.state === 'requesting' || faucet.state === 'accepted' || faucet.state === 'waiting'
   const retryable = ['timeout', 'rate_limited', 'refused'].includes(faucet.state)
+  const injectedChoices = (() => {
+    const seen = new Set<string>()
+    return providerCandidates()
+      .map((provider) => ({ provider, kind: providerKind(provider) }))
+      .filter((item) => {
+        if (seen.has(item.kind)) return false
+        seen.add(item.kind)
+        return true
+      })
+  })()
 
   return (
     <section
@@ -129,7 +143,16 @@ export default function WalletAccess() {
       </p>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <span>rholo network</span>
-        <select value={networkId} onChange={(event) => setNetworkId(event.target.value)}>
+        <select
+          value={networkId}
+          onChange={(event) => {
+            flow.current.controller?.abort()
+            flow.current.id += 1
+            setFaucet({ state: 'idle' })
+            setBalance(null)
+            setNetworkId(event.target.value)
+          }}
+        >
           {NETWORKS.map((item) => (
             <option key={item.id} value={item.id}>
               {item.label}
@@ -139,9 +162,21 @@ export default function WalletAccess() {
         </select>
       </label>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" onClick={connect}>
-          {kind ? `Connected ${providerLabel(kind)}` : 'Connect MetaMask or Brave Wallet'}
-        </button>
+        {kind ? (
+          <button type="button" onClick={() => connect()}>
+            {`Connected ${providerLabel(kind)}`}
+          </button>
+        ) : injectedChoices.length > 1 ? (
+          injectedChoices.map((item) => (
+            <button key={item.kind} type="button" onClick={() => connect(item)}>
+              {`Connect ${providerLabel(item.kind)}`}
+            </button>
+          ))
+        ) : (
+          <button type="button" onClick={() => connect()}>
+            Connect MetaMask or Brave Wallet
+          </button>
+        )}
         {network.faucet && address && (
           <button type="button" onClick={startFaucet} disabled={active}>
             Request test REV

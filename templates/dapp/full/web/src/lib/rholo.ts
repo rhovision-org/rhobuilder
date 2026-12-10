@@ -6,6 +6,7 @@ export interface FaucetState {
     | 'idle'
     | 'requesting'
     | 'accepted'
+    | 'waiting'
     | 'funded'
     | 'timeout'
     | 'rate_limited'
@@ -43,11 +44,13 @@ export async function readBalance(
   network: NetworkConfig,
   address: string,
   fetchImpl: FetchLike = fetch,
+  signal?: AbortSignal,
 ): Promise<number> {
   const response = await fetchImpl(`${network.explore.replace(/\/+$/, '')}/api/explore-deploy`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(balanceTerm(address)),
+    signal,
   })
   const data = await response.json().catch(() => ({}))
   const value = exprValue((data as { expr?: unknown[] })?.expr?.[0])
@@ -61,12 +64,14 @@ export async function requestFaucet(
   network: NetworkConfig,
   address: string,
   fetchImpl: FetchLike = fetch,
+  signal?: AbortSignal,
 ): Promise<{ deployId?: string; amount?: number }> {
   if (!network.faucet) throw new Error(`${network.label} has no faucet configured`)
   const response = await fetchImpl(network.faucet, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ address }),
+    signal,
   })
   const data = (await response.json().catch(() => ({}))) as {
     ok?: boolean
@@ -86,8 +91,8 @@ export async function requestFaucet(
 }
 
 export interface FaucetFlowOptions {
-  request: () => Promise<{ deployId?: string; amount?: number }>
-  readBalance: () => Promise<number>
+  request: (signal?: AbortSignal) => Promise<{ deployId?: string; amount?: number }>
+  readBalance: (signal?: AbortSignal) => Promise<number>
   baselineDrops?: number
   pollMs?: number
   timeoutMs?: number
@@ -137,8 +142,12 @@ export async function runFaucetFlow(
   emit({ state: 'requesting' })
   let accepted: { deployId?: string; amount?: number }
   try {
-    accepted = await request()
+    accepted = await request(signal)
   } catch (failure) {
+    if (signal?.aborted) {
+      emit({ state: 'cancelled' })
+      return { state: 'cancelled' }
+    }
     const error = failure as Error & { retryAfter?: number }
     if (Number.isFinite(error?.retryAfter)) {
       emit({ state: 'rate_limited', retryAfter: error.retryAfter })
@@ -148,6 +157,7 @@ export async function runFaucetFlow(
     return { state: 'refused', error: error?.message || '' }
   }
   emit({ state: 'accepted', deployId: accepted.deployId, amount: accepted.amount })
+  emit({ state: 'waiting' })
   for (;;) {
     if (signal?.aborted) {
       emit({ state: 'cancelled' })
@@ -164,7 +174,7 @@ export async function runFaucetFlow(
     }
     let drops: number | undefined
     try {
-      drops = await readBalance()
+      drops = await readBalance(signal)
     } catch {
       drops = undefined
     }
@@ -183,6 +193,8 @@ export function faucetCopy(state: FaucetState): string {
       return state.deployId
         ? `Faucet accepted (deploy ${String(state.deployId).slice(0, 12)}…). Waiting for the balance…`
         : 'Faucet accepted. Waiting for the balance…'
+    case 'waiting':
+      return 'Waiting for the balance…'
     case 'funded':
       return `Funded: ${(Number(state.drops) / 100000000).toFixed(2)} REV.`
     case 'timeout':

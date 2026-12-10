@@ -14,6 +14,12 @@
   `wallet address --eth`, address-only `balance`/`fund`, and `wallet export-keystore`; the
   testnet faucet no longer requires an approved campaign (deploys still do), and the studio
   spec now carries a narrow, documented keystore-export exception.
+- Harden the wallet access work after an independent audit: fix the export
+  `--password-stdin`, capability-gate the launcher against stale release binaries, follow
+  the chosen EIP-1193 provider and make Disconnect persistent, keep the provider/wallet
+  setup paths independent, cancel stale faucets on network change, add the real `waiting`
+  state, rate-limit/cache/bound the gateway balance read and fix the faucet identity,
+  cooldown and 202 semantics, and add real-CLI, launch-smoke and gateway bundle/limit tests.
 - Carry the rhogov #143–#145 signed-write lessons into the builder. The testing, deploy,
   platform, standards and design skills now require a genesis-bound signature, a receipt
   persisted before the POST, settlement at the inclusion block, lost-reply/reload and

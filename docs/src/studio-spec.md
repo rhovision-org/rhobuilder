@@ -586,7 +586,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC58 | A local **Sign in again** accepts only a same-origin http(s) link with one non-empty `token`, masks the input, preflights it so a stale token fails in place, and never stores, logs or echoes the link. A hosted studio links to its account page instead. | Client test + manual paste check. |
 | AC59 | The startup dialog treats the provider key and the crypto wallet as independent paths; a provider-declarations failure renders its own error/Retry and still renders the wallet card, and the default timeout no longer throws `Illegal invocation` in a browser. | Client/host tests + manual launch check. |
 | AC60 | MetaMask/Brave connect is read-only: it calls `eth_requestAccounts`, derives the REV address, reads the balance and requests the faucet, and never calls a signing, transaction or chain-switching method. | Client/gateway tests + code review. |
-| AC61 | A generated test wallet downloads a V3 ciphertext backup before funding, polls the balance to `funded` (a deploy id is not proof), and its export is the only keystore response (unlocked session, `no-store`, never in general wallet state). | Host/client/Rust tests + manual check. |
+| AC61 | A generated test wallet requests/saves a V3 ciphertext backup before funding (the File System Access save is verified; the anchor fallback is reported as a download request), polls the balance to `funded` (a deploy id is not proof), and its export is the only keystore response (unlocked session, `no-store`, never in general wallet state). | Host/client/Rust tests + manual check. |
 
 ## Compatibility and evolution
 

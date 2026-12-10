@@ -358,7 +358,8 @@ test('setup needs waits for the probe and honours a skip', () => {
     modelGroups: 0,
     wallet: { configured: false },
   })
-  assert.equal(skipped.open, false)
+  assert.equal(skipped.open, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(skipped.sections)), ['wallet'])
   const walletSkipped = setupNeeds({
     probeReady: true,
     walletDismissed: true,
@@ -1454,7 +1455,7 @@ test('the faucet flow funds only after the balance rises', async () => {
   })
   assert.equal(result.state, 'funded')
   assert.equal(result.drops, 42)
-  assert.deepEqual(states, ['requesting', 'accepted', 'funded'])
+  assert.deepEqual(states, ['requesting', 'accepted', 'waiting', 'funded'])
   assert.match(faucetCopy('accepted', { deployId: 'abc123' }), /Waiting for the balance/)
   assert.match(faucetCopy('funded', { drops: 30000000 }), /0\.30 REV/)
 })
@@ -1577,4 +1578,49 @@ test('a provider failure still renders the wallet path', () => {
   assert.match(words, /Connected wallet \(read-only\)/)
   assert.match(words, /Create test wallet & get test REV/)
   assert.match(words, /read-only/i)
+})
+
+test('the provider and wallet setup paths skip independently', () => {
+  const { setupNeeds } = load().internals
+  const wallet = { configured: false, locked: true }
+  const base = { probeReady: true, providersCount: 0, wallet }
+  const providerSkipped = setupNeeds({ ...base, dismissed: true })
+  assert.equal(providerSkipped.open, true)
+  assert.deepEqual(Array.from(providerSkipped.sections), ['wallet'])
+  const walletSkipped = setupNeeds({ ...base, walletDismissed: true })
+  assert.equal(walletSkipped.open, true)
+  assert.deepEqual(Array.from(walletSkipped.sections), ['provider'])
+  const both = setupNeeds({ ...base, dismissed: true, walletDismissed: true })
+  assert.equal(both.open, false)
+  assert.deepEqual(Array.from(both.sections), [])
+})
+
+test('the keystore save path verifies the picker and reports cancellation', async () => {
+  let written = ''
+  const { saveKeystoreDocument } = load({
+    showSaveFilePicker: async () => ({
+      createWritable: async () => ({
+        write: async (text) => {
+          written = text
+        },
+        close: async () => {},
+      }),
+    }),
+  }).internals
+  const saved = await saveKeystoreDocument('{"version":3}', 'backup.json')
+  assert.equal(saved.ok, true)
+  assert.equal(saved.saved, true)
+  assert.equal(written, '{"version":3}')
+
+  const cancelled = load({
+    showSaveFilePicker: async () => {
+      throw Object.assign(new Error('cancelled'), { name: 'AbortError' })
+    },
+  }).internals.saveKeystoreDocument
+  const cancelledResult = await cancelled('{}', 'x.json')
+  assert.equal(cancelledResult.ok, false)
+  assert.equal(cancelledResult.cancelled, true)
+
+  const fallback = await load().internals.saveKeystoreDocument('{}', 'x.json')
+  assert.equal(fallback.ok, false)
 })

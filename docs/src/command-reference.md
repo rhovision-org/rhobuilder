@@ -45,7 +45,7 @@ no password.
 | `status` | `--out` | Public address; no password. |
 | `address` | `--eth` | Derive the REV address of a 20-byte Ethereum account; read-only, no key. |
 | `unlock` | `--out`, `--password-stdin` | Verify the password for this process (no signing, no persisted unlock). |
-| `balance` | `--network`, `--out`, `--password-stdin` or `--address`, | Native REV balance for the wallet or any REV address; read-only. |
+| `balance` | `--network`, `--out`, `--password-stdin` or `--address` | Native REV balance for the wallet or any REV address; read-only. |
 | `fund` | `--network`, `--address` or `--out --password-stdin`, `--plan`/`--execute`, `--allow-live`, `--confirm` | Testnet faucet by address or from the wallet; devnet validator. The faucet does not need an approved campaign. |
 | `export-keystore` | `--out`, `--keystore-out`, `--password-stdin` | Export the deployer key as a standard V3 keystore (ciphertext only; mode 0600 when written). |
 

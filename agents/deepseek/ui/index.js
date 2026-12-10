@@ -58,7 +58,7 @@ function sanitize(value) {
   if (!value || typeof value !== 'object') return value
   const out = {}
   for (const [key, item] of Object.entries(value)) {
-    if (/secret|private.?key|keystore|passphrase/i.test(key)) continue
+    if (/secret|private.?key|keystore|passphrase|password/i.test(key)) continue
     out[key] = sanitize(item)
   }
   return out
@@ -294,7 +294,13 @@ async function walletFundByAddress(config, network, address) {
 function walletExportKeystore(config) {
   return runWalletCli(
     config,
-    ['wallet', 'export-keystore', '--out', walletPath(config)],
+    [
+      'wallet',
+      'export-keystore',
+      '--out',
+      walletPath(config),
+      '--password-stdin',
+    ],
     { input: walletSession.password },
   )
 }
@@ -1928,6 +1934,17 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'unknown network' })
         return
       }
+      const key = `${network}:${walletSession.address || 'deploy'}`
+      if (walletFaucetInFlight.has(key)) {
+        sendJson(res, 429, {
+          ok: false,
+          kind: 'RateLimited',
+          error: 'a faucet request for this wallet is already in progress',
+          retryAfter: 5,
+        })
+        return
+      }
+      walletFaucetInFlight.add(key)
       const base = [
         'wallet',
         'fund',
@@ -1937,25 +1954,29 @@ async function apiHandler(req, res, ctx, config) {
         walletPath(config),
         '--password-stdin',
       ]
-      const planned = await runWalletCli(config, [...base, '--plan'], {
-        input: walletSession.password,
-      })
-      if (!planned.ok) {
-        walletFailure(res, planned)
-        return
+      try {
+        const planned = await runWalletCli(config, [...base, '--plan'], {
+          input: walletSession.password,
+        })
+        if (!planned.ok) {
+          walletFailure(res, planned)
+          return
+        }
+        const executeArgs = [...base, '--execute']
+        if (network !== 'devnet') {
+          executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
+        }
+        const funded = await runWalletCli(config, executeArgs, {
+          input: walletSession.password,
+        })
+        if (!funded.ok) {
+          walletFailure(res, funded)
+          return
+        }
+        sendJson(res, 200, sanitize(funded))
+      } finally {
+        walletFaucetInFlight.delete(key)
       }
-      const executeArgs = [...base, '--execute']
-      if (network !== 'devnet') {
-        executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
-      }
-      const funded = await runWalletCli(config, executeArgs, {
-        input: walletSession.password,
-      })
-      if (!funded.ok) {
-        walletFailure(res, funded)
-        return
-      }
-      sendJson(res, 200, sanitize(funded))
       return
     }
     if (path === '/wallet/deploy-plan') {

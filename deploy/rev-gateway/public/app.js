@@ -108,10 +108,10 @@
     );
   };
 
-  const readBalance = async (network, address) => {
+  const readBalance = async (network, address, signal) => {
     const res = await fetch(
       `/api/balance?network=${encodeURIComponent(network)}&address=${encodeURIComponent(address)}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal },
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
@@ -120,11 +120,12 @@
     return data;
   };
 
-  const requestFaucet = async (network, address) => {
+  const requestFaucet = async (network, address, signal) => {
     const res = await fetch("/api/faucet", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ network, address, wait: false }),
+      signal,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
@@ -143,6 +144,8 @@
         return state.deployId
           ? `Faucet accepted (deploy ${String(state.deployId).slice(0, 12)}…). Waiting for the balance…`
           : "Faucet accepted. Waiting for the balance…";
+      case "waiting":
+        return "Waiting for the balance…";
       case "funded":
         return `Funded: ${(Number(state.drops) / 100000000).toFixed(2)} REV.`;
       case "timeout":
@@ -199,13 +202,17 @@
   };
 
   const connectAccount = async (ethAddress) => {
-    connected = {
-      ethAddress: String(ethAddress).toLowerCase(),
-      address: RBWallet.revAddressOfEthAddress(ethAddress),
-      kind: connected?.kind || "injected",
-    };
-    showConnected();
-    await refreshConnectedBalance();
+    try {
+      connected = {
+        ethAddress: String(ethAddress).toLowerCase(),
+        address: RBWallet.revAddressOfEthAddress(ethAddress),
+        kind: connected?.kind || "injected",
+      };
+      showConnected();
+      await refreshConnectedBalance();
+    } catch (error) {
+      setConnectError(error.message || "the wallet returned an invalid account");
+    }
   };
 
   const renderConnectActions = () => {
@@ -215,8 +222,8 @@
     const candidates = RBWallet.injectedProviderCandidates()
       .map((provider) => ({ provider, kind: RBWallet.injectedProviderKind(provider) }))
       .filter((item) => {
-        if (seen.has(item.kind)) return false;
-        seen.add(item.kind);
+        if (seen.has(item.provider)) return false;
+        seen.add(item.provider);
         return true;
       });
     if (candidates.length === 0) {
@@ -228,11 +235,19 @@
       container.append(button);
       return;
     }
+    const counts = {};
+    const seenKinds = {};
+    for (const item of candidates) counts[item.kind] = (counts[item.kind] || 0) + 1;
     for (const candidate of candidates) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button";
-      button.textContent = `Connect ${RBWallet.injectedProviderLabel(candidate.kind)}`;
+      seenKinds[candidate.kind] = (seenKinds[candidate.kind] || 0) + 1;
+      const label = RBWallet.injectedProviderLabel(candidate.kind);
+      button.textContent =
+        counts[candidate.kind] > 1
+          ? `Connect ${label} ${seenKinds[candidate.kind]}`
+          : `Connect ${label}`;
       button.addEventListener("click", () => connectBrowserWallet(candidate));
       container.append(button);
     }
@@ -378,10 +393,19 @@
     }
   };
 
-  const startFaucet = async ({ address, baselineDrops = 0, target = "local" }) => {
+  const startFaucet = async ({ address, target = "local" }) => {
     const network = networkById(currentNetwork());
     if (!network?.faucet) {
       setError(`${network?.label || currentNetwork()} has no faucet configured.`);
+      return { state: "refused" };
+    }
+    let baselineDrops = 0;
+    try {
+      baselineDrops = Number((await readBalance(network.id, address)).balanceDrops) || 0;
+    } catch (error) {
+      const message = `Could not read the starting balance before funding: ${error.message}`;
+      if (target === "connected") setConnectError(message);
+      else setError(message);
       return { state: "refused" };
     }
     const id = faucetFlow.id + 1;
@@ -391,8 +415,8 @@
     faucetFlow.controller = controller;
     faucetFlow.target = target;
     const result = await RBWallet.runFaucetFlow({
-      request: () => requestFaucet(network.id, address),
-      readBalance: () => readBalance(network.id, address),
+      request: (signal) => requestFaucet(network.id, address, signal),
+      readBalance: (signal) => readBalance(network.id, address, signal),
       baselineDrops,
       signal: controller.signal,
       onState: (state) => {
@@ -427,7 +451,7 @@
       setError(`Wallet created, but the keystore download failed: ${error.message}`);
     }
     renderFaucet({ state: "requesting" });
-    await startFaucet({ address: loaded.address, baselineDrops: 0, target: "local" });
+    await startFaucet({ address: loaded.address, target: "local" });
   });
 
   $("download-keystore").addEventListener("click", async () => {
@@ -469,7 +493,7 @@
   $("connected-faucet").addEventListener("click", async () => {
     if (!connected) return;
     setConnectError("");
-    await startFaucet({ address: connected.address, baselineDrops: 0, target: "connected" });
+    await startFaucet({ address: connected.address, target: "connected" });
   });
 
   $("network").addEventListener("change", () => {
@@ -484,7 +508,7 @@
     setError("");
     const loaded = validateStart();
     if (!loaded) return;
-    await startFaucet({ address: loaded.address, baselineDrops: 0, target: "local" });
+    await startFaucet({ address: loaded.address, target: "local" });
   });
 
   $("faucet-cancel").addEventListener("click", () => {
@@ -495,11 +519,11 @@
 
   $("faucet-retry").addEventListener("click", async () => {
     if (faucetFlow.target === "connected" && connected) {
-      await startFaucet({ address: connected.address, baselineDrops: 0, target: "connected" });
+      await startFaucet({ address: connected.address, target: "connected" });
       return;
     }
     const loaded = setKeyState();
-    if (loaded) await startFaucet({ address: loaded.address, baselineDrops: 0, target: "local" });
+    if (loaded) await startFaucet({ address: loaded.address, target: "local" });
   });
 
   $("sign-in").addEventListener("click", signIn);

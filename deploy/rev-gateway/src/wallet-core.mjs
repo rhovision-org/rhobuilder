@@ -369,8 +369,12 @@ export async function runFaucetFlow({
   emit("requesting");
   let accepted;
   try {
-    accepted = await request();
+    accepted = await request(signal);
   } catch (failure) {
+    if (signal?.aborted) {
+      emit("cancelled");
+      return { state: "cancelled" };
+    }
     if (Number.isFinite(failure?.retryAfter)) {
       emit("rate_limited", { retryAfter: failure.retryAfter });
       return { state: "rate_limited", retryAfter: failure.retryAfter };
@@ -379,6 +383,7 @@ export async function runFaucetFlow({
     return { state: "refused", error: failure?.message || "" };
   }
   emit("accepted", { deployId: accepted?.deployId, amount: accepted?.amount });
+  emit("waiting");
   for (;;) {
     if (signal?.aborted) {
       emit("cancelled");
@@ -395,7 +400,7 @@ export async function runFaucetFlow({
     }
     let value;
     try {
-      value = await readBalance();
+      value = await readBalance(signal);
     } catch {
       value = undefined;
     }

@@ -537,3 +537,87 @@ fn wallet_fund_address_mode_refuses_devnet_without_touching_a_wallet() {
     assert_eq!(value["error"]["type"], "DevnetAddressOnly");
     assert!(!wallet.exists());
 }
+
+#[test]
+fn wallet_address_accepts_uppercase_0x_and_echoes_normalized_hex() {
+    let input = format!("0X{KNOWN_ETH_ADDRESS}");
+    let output = run(&["--json", "wallet", "address", "--eth", &input]);
+    assert!(
+        output.status.success(),
+        "uppercase 0X failed: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("address json"));
+    assert_eq!(value["address"], KNOWN_REV_ADDRESS);
+    assert_eq!(value["ethAddress"], KNOWN_ETH_ADDRESS);
+}
+
+#[test]
+fn wallet_export_keystore_requires_password_stdin() {
+    let temp = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+    let wallet = temp.path().join("wallet.json");
+    let wallet_arg = wallet.to_string_lossy().into_owned();
+    let output = run(&["--json", "wallet", "export-keystore", "--out", &wallet_arg]);
+    assert_eq!(output.status.code(), Some(2));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("export error json"));
+    assert_eq!(value["error"]["type"], "Usage");
+    assert_eq!(value["error"]["field"], "password-stdin");
+}
+
+#[test]
+fn wallet_export_keystore_writes_an_owner_only_v3_file() {
+    let temp = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+    let wallet = temp.path().join("wallet.json");
+    let wallet_arg = wallet.to_string_lossy().into_owned();
+    let created = run_with_stdin(
+        &[
+            "--json",
+            "wallet",
+            "create",
+            "--out",
+            &wallet_arg,
+            "--password-stdin",
+        ],
+        "correct horse\n",
+    );
+    assert!(
+        created.status.success(),
+        "wallet create failed: {}",
+        String::from_utf8_lossy(&created.stdout)
+    );
+    let target = temp.path().join("deployer.keystore.json");
+    let target_arg = target.to_string_lossy().into_owned();
+    let exported = run_with_stdin(
+        &[
+            "--json",
+            "wallet",
+            "export-keystore",
+            "--out",
+            &wallet_arg,
+            "--keystore-out",
+            &target_arg,
+            "--password-stdin",
+        ],
+        "correct horse\n",
+    );
+    assert!(
+        exported.status.success(),
+        "wallet export-keystore failed: {}",
+        String::from_utf8_lossy(&exported.stdout)
+    );
+    let text = std::fs::read_to_string(&target).unwrap_or_else(|_| panic!("keystore file"));
+    let keystore: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("keystore json"));
+    assert_eq!(keystore["version"], 3);
+    assert_eq!(keystore["crypto"]["cipher"], "aes-128-ctr");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

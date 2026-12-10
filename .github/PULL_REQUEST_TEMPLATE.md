@@ -9,7 +9,8 @@
 - [ ] `python3 tools/check_doc_claims.py`
 - [ ] Stage/evidence: `trace`, `check --record`, `review record` or `stage check` where
       the change claims them
-- [ ] No live testnet action, or an approved campaign is linked
+- [ ] No live testnet deploy, or an approved campaign is linked, or the action is a
+      rate-limited public-faucet request (`wallet fund --address`) with no deploy
 - [ ] No secret, keystore or funded address in the diff
 - [ ] No sibling repository modified
 
