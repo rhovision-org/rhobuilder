@@ -49,6 +49,8 @@ const FAUCET_IP_WINDOW_MS = Number(env.FAUCET_IP_WINDOW_MS || 60 * 60 * 1000);
 const FAUCET_GRANT_TTL_MS = Number(env.FAUCET_GRANT_TTL_MS || 30 * 60 * 1000);
 const FAUCET_STATUS_TIMEOUT_MS = Number(env.FAUCET_STATUS_TIMEOUT_MS || 5000);
 const FAUCET_MAX_WAITERS = Number(env.FAUCET_MAX_WAITERS || "16");
+const FAUCET_WAIT_MS = Number(env.FAUCET_WAIT_MS || "75000");
+const FAUCET_POLL_MS = Number(env.FAUCET_POLL_MS || "1000");
 const TRUSTED_PROXY = (env.TRUSTED_PROXY || "loopback").toLowerCase();
 const BALANCE_IP_LIMIT = Number(env.BALANCE_IP_LIMIT || "60");
 const BALANCE_IP_WINDOW_MS = Number(env.BALANCE_IP_WINDOW_MS || "60000");
@@ -341,7 +343,7 @@ async function submitFaucet(network, address) {
   }
 }
 
-async function waitFaucet(network, deployId, amount, timeoutMs = 75_000) {
+async function waitFaucet(network, deployId, amount, timeoutMs = FAUCET_WAIT_MS) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const status = await faucetDeployStatus(network, deployId);
@@ -349,7 +351,7 @@ async function waitFaucet(network, deployId, amount, timeoutMs = 75_000) {
       return { deployId, amount, status: "success", blockNumber: status.blockNumber };
     }
     if (status.state === "error") throw new Error(`faucet deploy failed: ${status.reason}`);
-    await sleep(1000);
+    await sleep(FAUCET_POLL_MS);
   }
   return { deployId, amount, status: "pending" };
 }
@@ -760,7 +762,7 @@ async function handleApi(req, res, url) {
       });
     }
     balanceHits.set(ip, allowance.hits);
-    const cacheKey = `${network.id} ${address}`;
+    const cacheKey = `${network.id}::${address}`;
     const cached = balanceCache.get(cacheKey);
     if (cached && now - cached.at < BALANCE_CACHE_MS) {
       return json(res, 200, { ...cached.value, cached: true });

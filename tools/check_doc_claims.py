@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CLAIMS = ROOT / "docs" / "claims.toml"
 HOLE = re.compile(r"\{([^}]*)\}")
 INLINE_PATH = re.compile(
-    r"`((?:crates|docs|gates|templates|registry|fixtures|tools|agents|mcp|formal|skills)/[^`\s]+)`"
+    r"`((?:access|crates|docs|gates|templates|registry|fixtures|tools|agents|mcp|formal|skills)/[^`\s]+)`"
 )
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 # Paths that exist only inside a scaffolded project, not in this tree.
@@ -73,6 +73,24 @@ def count_p5_suites(root: Path) -> int:
     return len(suites) if isinstance(suites, list) else 0
 
 
+def count_access(root: Path, key: str) -> int:
+    path = root / "access" / "intent.json"
+    if not path.is_file():
+        return 0
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if key == "tests":
+        claims: list[dict] = []
+        for name in ("transitions", "invariants", "network_claims", "agent_rules"):
+            claims.extend(document.get(name, []))
+        return len(
+            {
+                (claim.get("test", {}).get("file"), claim.get("test", {}).get("name"))
+                for claim in claims
+            }
+        )
+    return len(document.get(key, []))
+
+
 PROBES = {
     "crates.workspace": count_crates,
     "gates.files": count_gate_files,
@@ -80,6 +98,10 @@ PROBES = {
     "mcp.tools": lambda root: count_tool_names(root / "mcp/server.mjs"),
     "fixtures.designs": count_fixtures,
     "evidence.p5_devnet.suites": count_p5_suites,
+    "access.transitions": lambda root: count_access(root, "transitions"),
+    "access.invariants": lambda root: count_access(root, "invariants"),
+    "access.actions": lambda root: count_access(root, "actions"),
+    "access.tests": lambda root: count_access(root, "tests"),
 }
 
 

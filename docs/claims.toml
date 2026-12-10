@@ -18,3 +18,7 @@ template = '- The DSH plugin registers `{plugin.tools}` tools; the MCP server ex
 [[claim]]
 page = "docs/src/index.md"
 template = '- The design fixtures number `{fixtures.designs}`; the measured P5 devnet record has `{evidence.p5_devnet.suites}` suites.'
+
+[[claim]]
+page = "docs/src/access-model.md"
+template = '- The access intent binds `{access.transitions}` transitions, `{access.invariants}` invariants, `{access.actions}` actions and `{access.tests}` tests.'
