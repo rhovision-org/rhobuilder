@@ -21,6 +21,16 @@ Authority order: `contracts/src` and the gates > `spec/` > `docs/` > this file.
   reload; clear only on finalized success. A finalized error is terminal and charged.
 - Accepted -> included -> finalized. An unknown outcome is not safe to retry.
 
+## Wallet access (read-only)
+
+- The web client may connect an injected EIP-1193 wallet (MetaMask, Brave) to derive the
+  rholo/REV address, read the balance and request test REV. That connection is read-only.
+- MetaMask and Brave cannot sign a rholo deploy: rholo needs DER secp256k1 over BLAKE2b-256
+  of the D-1 preimage, which EIP-1193 does not expose. Never present an extension account as
+  a deployer or call a signing/transaction RPC for a rholo write.
+- Signed writes remain CLI-only with the encrypted local wallet; a browser test key is not a
+  deploy signer. Mainnet is refused; faucet funds are test-only.
+
 ## Reuse
 
 The design's component tags are binding. Reuse a registered primitive by `rho:id:` through

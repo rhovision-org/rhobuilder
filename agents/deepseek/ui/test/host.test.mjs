@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
@@ -21,9 +21,45 @@ process.stdin.on('data', (chunk) => { input += chunk })
 process.stdin.on('end', () => {
   const argv = process.argv.join(' ')
   const parts = process.argv.slice(2)
+  try {
+    require('node:fs').appendFileSync(
+      require('node:path').join(__dirname, 'argv.log'),
+      parts.join(' ') + '\\n',
+    )
+  } catch {}
+  const failUsage = (message) => {
+    process.stdout.write(JSON.stringify({
+      schema: 'rhobuilder.error/v1',
+      ok: false,
+      error: { type: 'Usage', message, hint: 'fix the argv' },
+    }))
+    process.exit(2)
+  }
   const walletAt = parts.indexOf('wallet')
   if (walletAt >= 0) {
     const action = parts[walletAt + 1]
+    if (action === 'address' && !parts.includes('--eth')) {
+      failUsage('wallet address needs --eth')
+    }
+    if (action === 'balance' && !parts.includes('--address') && !parts.includes('--password-stdin')) {
+      failUsage('wallet balance needs --address or --password-stdin')
+    }
+    if (action === 'fund' && parts.includes('--address')) {
+      if (!parts.includes('--plan') && !parts.includes('--execute')) {
+        failUsage('wallet fund needs --plan or --execute')
+      }
+      if (
+        parts.includes('--execute') &&
+        (!parts.includes('--allow-live') || !parts.includes('--confirm'))
+      ) {
+        failUsage('wallet fund --execute needs --allow-live and --confirm')
+      }
+    }
+    if (action === 'export-keystore') {
+      if (!parts.includes('--password-stdin') || input.trim().length === 0) {
+        failUsage('wallet export-keystore needs --password-stdin')
+      }
+    }
     if (input.includes('hint-test')) {
       process.stdout.write(JSON.stringify({
         schema: 'rhobuilder.error/v1',
@@ -44,7 +80,24 @@ process.stdin.on('end', () => {
       ethAddress: 'eth-test',
     }
     if (action === 'status') value.configured = false
-    if (action === 'fund') value.confirmation = 'faucet-token'
+    if (action === 'address') value.address = '1111derived'
+    if (action === 'balance') {
+      value.address = '1111test'
+      value.balanceDrops = 123
+      value.balanceRev = 0.00000123
+    }
+    if (action === 'fund') {
+      if (parts.includes('--plan')) {
+        value.confirmation = 'faucet-token'
+      } else {
+        value.amount = 30000000
+        value.deployId = 'faucet-deploy'
+        value.faucet = { deployId: 'faucet-deploy', amount: 30000000 }
+      }
+    }
+    if (action === 'export-keystore') {
+      value.document = '{"version":3,"address":"eth-test","crypto":{"cipher":"aes-128-ctr"}}'
+    }
     process.stdout.write(JSON.stringify(value))
     process.exit(0)
   }
@@ -978,13 +1031,25 @@ const BOOKING = JSON.parse(
 
 function designApi(options = {}) {
   const workspace = options.workspace ?? mkdtempSync(join(tmpdir(), 'rhobuilder-ui-save-'))
+  const command = options.command ?? fakeCli()
   const { routes } = harness({
     admit: () => ({ peer: {} }),
     workspace,
-    command: fakeCli(),
     ...options,
+    command,
   })
-  return { api: routes.find((route) => route.path === '/rhobuilder/api'), workspace }
+  return { api: routes.find((route) => route.path === '/rhobuilder/api'), workspace, command }
+}
+
+function argvLog(command) {
+  try {
+    return readFileSync(join(dirname(command), 'argv.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+  } catch {
+    return []
+  }
 }
 
 function post(api, path, value) {
@@ -1204,4 +1269,107 @@ test('a saved design appears in project-status without the cache wait', async ()
   assert.equal(saved.status, 200)
   const after = await call(api, '/rhobuilder/api/project-status')
   assert.ok(JSON.parse(after.body).projects.some((row) => row.source === 'workspace'))
+})
+
+const REV_TEST_ADDRESS =
+  '11112VYAt8rUGNRRZX3eJdgagaAhtWTK8Js7F7X5iqddMVqyDTtYau'
+
+test('a read-only wallet connect derives the REV address without a password', async () => {
+  const { api, command } = designApi()
+  const ok = await post(api, '/rhobuilder/api/wallet/connect', {
+    ethAddress: `0x${'11'.repeat(20)}`,
+  })
+  assert.equal(ok.status, 200)
+  const value = JSON.parse(ok.body)
+  assert.equal(value.readOnly, true)
+  assert.equal(value.address, '1111derived')
+  assert.doesNotMatch(ok.body, /password|private/i)
+  assert.ok(
+    argvLog(command).some((line) => line.includes('wallet address --eth')),
+    'connect must call wallet address --eth',
+  )
+  const bad = await post(api, '/rhobuilder/api/wallet/connect', { ethAddress: '0x1234' })
+  assert.equal(bad.status, 400)
+  assert.equal(JSON.parse(bad.body).kind, 'InvalidAddress')
+})
+
+test('address balance and one-click faucet work without an unlocked wallet', async () => {
+  const { api, command } = designApi()
+  const balance = await call(
+    api,
+    `/rhobuilder/api/wallet/balance?network=testnet&address=${REV_TEST_ADDRESS}`,
+  )
+  assert.equal(balance.status, 200)
+  const balanceValue = JSON.parse(balance.body)
+  assert.equal(balanceValue.balanceDrops, 123)
+  assert.equal(balanceValue.balanceRev, 0.00000123)
+  const bad = await call(api, '/rhobuilder/api/wallet/balance?network=testnet&address=nope')
+  assert.equal(bad.status, 400)
+  const noConfirm = await post(api, '/rhobuilder/api/wallet/fund-address', {
+    network: 'testnet',
+    address: REV_TEST_ADDRESS,
+  })
+  assert.equal(noConfirm.status, 400)
+  const funded = await post(api, '/rhobuilder/api/wallet/fund-address', {
+    network: 'testnet',
+    address: REV_TEST_ADDRESS,
+    confirm: true,
+  })
+  assert.equal(funded.status, 200)
+  const fundedValue = JSON.parse(funded.body)
+  assert.equal(fundedValue.amount, 30000000)
+  assert.equal(fundedValue.deployId, 'faucet-deploy')
+  assert.doesNotMatch(funded.body, /password/)
+  const argv = argvLog(command)
+  assert.ok(
+    argv.some((line) =>
+      line.includes(`wallet balance --network testnet --address ${REV_TEST_ADDRESS}`),
+    ),
+    'balance must call wallet balance --address',
+  )
+  assert.ok(
+    argv.some(
+      (line) =>
+        line.includes(`wallet fund --network testnet --address ${REV_TEST_ADDRESS}`) &&
+        line.includes('--plan'),
+    ),
+    'fund-address must plan first',
+  )
+  assert.ok(
+    argv.some(
+      (line) =>
+        line.includes(`wallet fund --network testnet --address ${REV_TEST_ADDRESS}`) &&
+        line.includes('--execute') &&
+        line.includes('--allow-live') &&
+        line.includes('--confirm faucet-token'),
+    ),
+    'fund-address must execute with the plan confirmation token',
+  )
+})
+
+test('keystore export needs an unlocked wallet and never enters general state', async () => {
+  const { api, command } = designApi()
+  const locked = await post(api, '/rhobuilder/api/wallet/export-keystore', {})
+  assert.equal(locked.status, 409)
+  const unlocked = await post(api, '/rhobuilder/api/wallet/unlock', {
+    password: 'correct horse',
+  })
+  assert.equal(unlocked.status, 200)
+  const exported = await post(api, '/rhobuilder/api/wallet/export-keystore', {})
+  assert.equal(exported.status, 200)
+  assert.equal(exported.headers['cache-control'], 'no-store')
+  const value = JSON.parse(exported.body)
+  assert.match(value.filename, /^rhobuilder-.*\.json$/)
+  assert.equal(JSON.parse(value.document).version, 3)
+  assert.doesNotMatch(exported.body, /correct horse/)
+  assert.ok(
+    argvLog(command).some(
+      (line) =>
+        line.includes('wallet export-keystore') && line.includes('--password-stdin'),
+    ),
+    'export must pass --password-stdin',
+  )
+  const state = await call(api, '/rhobuilder/api/wallet?network=testnet')
+  assert.equal(state.status, 200)
+  assert.doesNotMatch(state.body, /document|ciphertext|keystore/i)
 })

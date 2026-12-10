@@ -117,6 +117,8 @@ check did not execute.
 | A skill toggle did not take effect | Skills apply from the next turn, and only to a session created from the Studio. | Send the next turn, or start a Studio session; an old session keeps its preset. |
 | Changing the agent family is refused | DSH locks a preset after the first turn. | Use **Rebranch**; the studio starts a new session with a continuity brief. |
 | Studio says the skill catalog is shared | The runtime could not register a token-scoped preset. | Expected fallback: concurrent sessions in the same family share the active set. |
+| `wallet command did not return JSON` | The studio host called a stale `rhobuilder` binary that lacks the wallet subcommands. | Rebuild with `cargo build --release -p rhobuilder-cli`, or launch with `--rhobuilder target/debug/rhobuilder`. `python3 tools/launch_dsh.py --check --json` warns when the release binary is stale and names the missing features. |
+| Keystore backup says "download requested", not "saved" | The browser used the anchor fallback, which cannot confirm a blocked download. | Use **Download encrypted keystore** and confirm the file appears. Browsers with the File System Access API use a save dialog and report a verified save. |
 
 ## Docs and release
 

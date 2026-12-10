@@ -358,7 +358,8 @@ test('setup needs waits for the probe and honours a skip', () => {
     modelGroups: 0,
     wallet: { configured: false },
   })
-  assert.equal(skipped.open, false)
+  assert.equal(skipped.open, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(skipped.sections)), ['wallet'])
   const walletSkipped = setupNeeds({
     probeReady: true,
     walletDismissed: true,
@@ -407,6 +408,25 @@ test('withTimeout rejects a hung probe and clears its timer on success', async (
   })
   assert.equal(value, 'ok')
   assert.equal(cleared, 1)
+})
+
+test('withTimeout default timers keep the window receiver', async () => {
+  // Chrome/Firefox timer functions throw "Illegal invocation" when called as
+  // a method of an arbitrary object. The old default `{ setTimeout,
+  // clearTimeout }` timer bag did exactly that, so provider declarations
+  // failed to load in the browser even though Node's plain functions passed
+  // the tests. The default path must call through `globalThis`.
+  const receiverSensitive = (fn) =>
+    function (...args) {
+      if (!this || !('console' in this)) throw new TypeError('Illegal invocation')
+      return fn(...args)
+    }
+  const { withTimeout } = load({
+    setTimeout: receiverSensitive(globalThis.setTimeout),
+    clearTimeout: receiverSensitive(globalThis.clearTimeout),
+  }).internals
+  const value = await withTimeout(Promise.resolve('ok'), 8000, 'probe')
+  assert.equal(value, 'ok')
 })
 
 test('gate reason reports a stalled catalog instead of checking forever', () => {
@@ -1419,4 +1439,188 @@ test('the shared sidebar store reports a signed-out failure without Ready', asyn
   assert.equal(status.label, 'Unknown')
   assert.match(status.detail, /Signed out/)
   assert.equal(internals.studioNoticeSnapshot().phase, 'signed-out')
+})
+
+test('the faucet flow funds only after the balance rises', async () => {
+  const { runFaucetFlow, faucetCopy } = load().internals
+  const states = []
+  const result = await runFaucetFlow({
+    request: async () => ({ deployId: 'abc123', amount: 30000000 }),
+    readBalance: async () => ({ balanceDrops: 42 }),
+    baselineDrops: 0,
+    pollMs: 1,
+    timeoutMs: 1000,
+    sleep: async () => {},
+    onState: (next) => states.push(next.state),
+  })
+  assert.equal(result.state, 'funded')
+  assert.equal(result.drops, 42)
+  assert.deepEqual(states, ['requesting', 'accepted', 'waiting', 'funded'])
+  assert.match(faucetCopy('accepted', { deployId: 'abc123' }), /Waiting for the balance/)
+  assert.match(faucetCopy('funded', { drops: 30000000 }), /0\.30 REV/)
+})
+
+test('the faucet flow reports timeout, rate limits and cancellation honestly', async () => {
+  const { runFaucetFlow } = load().internals
+  let clock = 0
+  const timedOut = await runFaucetFlow({
+    request: async () => ({ deployId: 'pending' }),
+    readBalance: async () => 0,
+    pollMs: 3000,
+    timeoutMs: 9000,
+    now: () => clock,
+    sleep: async () => {
+      clock += 3000
+    },
+    onState: () => {},
+  })
+  assert.equal(timedOut.state, 'timeout')
+
+  const limited = await runFaucetFlow({
+    request: async () => {
+      throw Object.assign(new Error('rate limited'), { retryAfter: 30 })
+    },
+    readBalance: async () => 0,
+    onState: () => {},
+  })
+  assert.equal(limited.state, 'rate_limited')
+  assert.equal(limited.retryAfter, 30)
+
+  const controller = new AbortController()
+  const cancelled = await runFaucetFlow({
+    request: async () => ({ deployId: 'x' }),
+    readBalance: async () => 0,
+    signal: controller.signal,
+    sleep: async () => {
+      controller.abort()
+    },
+    onState: () => {},
+  })
+  assert.equal(cancelled.state, 'cancelled')
+})
+
+test('injected wallet discovery prefers Brave and never signs', async () => {
+  const {
+    pickInjectedProvider,
+    injectedProviderKind,
+    injectedProviderLabel,
+    requestInjectedAccounts,
+  } = load().internals
+  const brave = {
+    isBraveWallet: true,
+    isMetaMask: true,
+    request: async () => ['0xABC'],
+  }
+  const metamask = { isMetaMask: true, request: async () => ['0xdef'] }
+  const picked = pickInjectedProvider({ ethereum: { providers: [metamask, brave] } })
+  assert.equal(picked.kind, 'brave')
+  assert.equal(picked.provider, brave)
+  assert.equal(injectedProviderKind(metamask), 'metamask')
+  assert.equal(injectedProviderLabel('brave'), 'Brave Wallet')
+  assert.equal(pickInjectedProvider({}), null)
+  assert.equal(await requestInjectedAccounts(brave), '0xabc')
+  await assert.rejects(
+    () =>
+      requestInjectedAccounts({
+        request: async () => {
+          throw { code: 4001 }
+        },
+      }),
+    /rejected/,
+  )
+  await assert.rejects(() => requestInjectedAccounts({ request: async () => [] }), /no account/)
+})
+
+test('the injected wallet watcher registers and removes account listeners', () => {
+  const { watchInjectedProvider } = load().internals
+  const listeners = {}
+  const provider = {
+    on(name, fn) {
+      listeners[name] = fn
+    },
+    removeListener(name, fn) {
+      if (listeners[name] === fn) delete listeners[name]
+    },
+  }
+  const accounts = []
+  const chains = []
+  const off = watchInjectedProvider(provider, {
+    onAccountsChanged: (value) => accounts.push(value),
+    onChainChanged: (value) => chains.push(value),
+  })
+  listeners.accountsChanged(['0x1'])
+  listeners.chainChanged('0x1')
+  assert.deepEqual(accounts, [['0x1']])
+  assert.deepEqual(chains, ['0x1'])
+  off()
+  assert.equal(listeners.accountsChanged, undefined)
+  assert.equal(listeners.chainChanged, undefined)
+})
+
+test('a provider failure still renders the wallet path', () => {
+  const { ProvidersEmptyDialog } = load().internals
+  const node = expand(
+    ProvidersEmptyDialog({
+      ctx: {},
+      error: 'Provider declarations could not load: Illegal invocation',
+      wallet: { configured: false, locked: true, networks: [], tenant: {} },
+      walletMissing: true,
+      onRetry() {},
+      onSkipProvider() {},
+      onClose() {},
+      onSkipWallet() {},
+      onWalletChanged() {},
+    }),
+  )
+  const words = text(node)
+  assert.match(words, /Two independent paths/)
+  assert.match(words, /Provider declarations could not load/)
+  assert.match(words, /Connected wallet \(read-only\)/)
+  assert.match(words, /Create test wallet & get test REV/)
+  assert.match(words, /read-only/i)
+})
+
+test('the provider and wallet setup paths skip independently', () => {
+  const { setupNeeds } = load().internals
+  const wallet = { configured: false, locked: true }
+  const base = { probeReady: true, providersCount: 0, wallet }
+  const providerSkipped = setupNeeds({ ...base, dismissed: true })
+  assert.equal(providerSkipped.open, true)
+  assert.deepEqual(Array.from(providerSkipped.sections), ['wallet'])
+  const walletSkipped = setupNeeds({ ...base, walletDismissed: true })
+  assert.equal(walletSkipped.open, true)
+  assert.deepEqual(Array.from(walletSkipped.sections), ['provider'])
+  const both = setupNeeds({ ...base, dismissed: true, walletDismissed: true })
+  assert.equal(both.open, false)
+  assert.deepEqual(Array.from(both.sections), [])
+})
+
+test('the keystore save path verifies the picker and reports cancellation', async () => {
+  let written = ''
+  const { saveKeystoreDocument } = load({
+    showSaveFilePicker: async () => ({
+      createWritable: async () => ({
+        write: async (text) => {
+          written = text
+        },
+        close: async () => {},
+      }),
+    }),
+  }).internals
+  const saved = await saveKeystoreDocument('{"version":3}', 'backup.json')
+  assert.equal(saved.ok, true)
+  assert.equal(saved.saved, true)
+  assert.equal(written, '{"version":3}')
+
+  const cancelled = load({
+    showSaveFilePicker: async () => {
+      throw Object.assign(new Error('cancelled'), { name: 'AbortError' })
+    },
+  }).internals.saveKeystoreDocument
+  const cancelledResult = await cancelled('{}', 'x.json')
+  assert.equal(cancelledResult.ok, false)
+  assert.equal(cancelledResult.cancelled, true)
+
+  const fallback = await load().internals.saveKeystoreDocument('{}', 'x.json')
+  assert.equal(fallback.ok, false)
 })

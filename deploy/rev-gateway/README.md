@@ -39,8 +39,8 @@ tenant imports it.
 
 On a writable network with a `faucet` entry, the login page shows **Get test REV**.
 The browser posts only the derived REV address to `POST /api/faucet`; the gateway
-calls the network's faucet, waits for the faucet deploy to succeed, and records a
-short-lived grant tied to that address. The browser then signs the normal login
+calls the network's faucet and records a short-lived grant tied to that address. The
+page polls `GET /api/balance` while the deploy settles, then signs the normal login
 challenge and continues automatically. This avoids the usual copy-address →
 leave-the-site → faucet → wait → return loop.
 
@@ -52,6 +52,26 @@ per address (`FAUCET_COOLDOWN_MS`, default 10 minutes) and per connection
 (`FAUCET_IP_LIMIT`/`FAUCET_IP_WINDOW_MS`, default 10 per hour), and concurrent
 requests for the same address are refused. The faucet is enabled only for
 networks whose config has a `faucet` URL and `writable: true`; history has none.
+
+### Read-only browser wallets
+
+The access page can connect MetaMask or Brave Wallet without creating a local key. It
+calls `eth_requestAccounts` only and derives the REV address from the Ethereum account
+(`00000000 || keccak256(eth)` plus a BLAKE2b checksum). The address gets a balance via
+`GET /api/balance?network=<id>&address=<REV>` and can request the faucet. This connection
+is read-only: the gateway login challenge needs a raw secp256k1 signature and a rholo
+deploy needs the D-1 DER-over-BLAKE2b signature, neither of which EIP-1193 can produce. To
+sign in, generate a test key or import a funded key.
+
+### Generated test wallet
+
+**Create test wallet & get test REV** generates a fresh key in the tab, downloads a V3
+keystore under the studio wallet password **before** funding, and requests the faucet. The
+page polls `GET /api/balance` and reports `requesting → accepted → waiting → funded`, with
+Cancel and Retry on timeout or rate limit. `POST /api/faucet` accepts `wait: false`: it
+returns `status: "accepted"` with the deploy id immediately and keeps a background waiter
+for the login grant. With `wait: true` (the default), a still-pending deploy returns `202`
+with `status: "pending"` instead of a 502.
 
 ### One key for login and deploys
 
@@ -184,6 +204,11 @@ npm ci
 npm run build:wallet
 ```
 
+`public/wallet.js` is generated and gitignored. Always run `npm run build:wallet`
+after changing `src/wallet-core.mjs`; a stale bundle leaves `RBWallet`
+undefined and the access page unusable. `make gateway-test` (CI) rebuilds it
+and checks the expected exports.
+
 Create `/etc/rhobuilder/broker.env` (mode 0600):
 
 ```sh
@@ -205,6 +230,17 @@ FAUCET_COOLDOWN_MS=600000
 FAUCET_IP_LIMIT=10
 FAUCET_IP_WINDOW_MS=3600000
 FAUCET_GRANT_TTL_MS=1800000
+FAUCET_MAX_WAITERS=16
+# The user-facing balance read is rate-limited, cached and bounded so it cannot
+# drain the node's explore budget.
+BALANCE_IP_LIMIT=60
+BALANCE_IP_WINDOW_MS=60000
+BALANCE_CACHE_MS=3000
+BALANCE_MAX_INFLIGHT=8
+EXPLORE_TIMEOUT_MS=8000
+# Trust X-Real-IP/X-Forwarded-For only from the loopback nginx proxy. Use "any"
+# only behind a trusted network boundary; an untrusted peer is never forwarded.
+TRUSTED_PROXY=loopback
 ```
 
 Install `rhobuilder-broker.service` and `rhobuilder-tenant@.service` from this

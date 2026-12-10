@@ -488,6 +488,12 @@ enum WalletCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Derive the REV address of an Ethereum account (read-only; no key).
+    Address {
+        /// Ethereum address, 0x-prefixed or bare 20-byte hex.
+        #[arg(long)]
+        eth: String,
+    },
     /// Verify a wallet password. The process exits, so later commands still need
     /// --password-stdin; this does not persist an unlocked state.
     Unlock {
@@ -496,23 +502,31 @@ enum WalletCommand {
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Read the native REV balance of the deployer address.
+    /// Read the native REV balance of the deployer or any REV address.
     Balance {
         #[arg(long, default_value = "testnet")]
         network: String,
         #[arg(long)]
         out: Option<PathBuf>,
-        #[arg(long)]
+        /// Read an arbitrary REV address without unlocking a wallet.
+        #[arg(long, conflicts_with = "address")]
         password_stdin: bool,
+        #[arg(long, conflicts_with = "password_stdin")]
+        address: Option<String>,
     },
-    /// Fund the deployer address: testnet faucet, devnet validator, mainnet refused.
+    /// Request test REV: a one-click faucet by address, or devnet funding from
+    /// the local validator (deploy wallet only). Mainnet is refused.
     Fund {
         #[arg(long, default_value = "testnet")]
         network: String,
         #[arg(long)]
         out: Option<PathBuf>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "address")]
         password_stdin: bool,
+        /// Request the testnet faucet for any REV address. Devnet needs the
+        /// deploy wallet's public key, so address-only devnet funding is refused.
+        #[arg(long, conflicts_with = "password_stdin")]
+        address: Option<String>,
         #[arg(long)]
         plan: bool,
         #[arg(long)]
@@ -521,6 +535,16 @@ enum WalletCommand {
         allow_live: bool,
         #[arg(long)]
         confirm: Option<String>,
+    },
+    /// Export the deployer key as a standard Web3 v3 keystore (ciphertext only).
+    ExportKeystore {
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Write the V3 JSON to this mode-0600 file instead of returning it.
+        #[arg(long)]
+        keystore_out: Option<PathBuf>,
+        #[arg(long)]
+        password_stdin: bool,
     },
 }
 
@@ -853,6 +877,7 @@ async fn main() -> ExitCode {
                 wallet_import(cli.json, out.as_deref(), stdin, force)
             }
             WalletCommand::Status { out } => wallet_status(cli.json, out.as_deref()),
+            WalletCommand::Address { eth } => wallet_address(cli.json, &eth),
             WalletCommand::Unlock {
                 out,
                 password_stdin,
@@ -861,6 +886,7 @@ async fn main() -> ExitCode {
                 network,
                 out,
                 password_stdin,
+                address,
             } => {
                 wallet_balance(
                     cli.json,
@@ -868,6 +894,7 @@ async fn main() -> ExitCode {
                     &network,
                     out.as_deref(),
                     password_stdin,
+                    address.as_deref(),
                 )
                 .await
             }
@@ -875,6 +902,7 @@ async fn main() -> ExitCode {
                 network,
                 out,
                 password_stdin,
+                address,
                 plan,
                 execute,
                 allow_live,
@@ -886,6 +914,7 @@ async fn main() -> ExitCode {
                     &network,
                     out.as_deref(),
                     password_stdin,
+                    address.as_deref(),
                     plan,
                     execute,
                     allow_live,
@@ -893,6 +922,16 @@ async fn main() -> ExitCode {
                 )
                 .await
             }
+            WalletCommand::ExportKeystore {
+                out,
+                keystore_out,
+                password_stdin,
+            } => wallet_export_keystore(
+                cli.json,
+                out.as_deref(),
+                keystore_out.as_deref(),
+                password_stdin,
+            ),
         },
         Command::New {
             target,
@@ -938,6 +977,15 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Capabilities the launcher probes before handing this binary to the studio.
+/// Keep this list in step with the wallet subcommands the host calls.
+pub const CLI_FEATURES: [&str; 4] = [
+    "wallet-address",
+    "wallet-balance-address",
+    "wallet-fund-address",
+    "wallet-export-keystore",
+];
+
 fn version(json: bool) -> ExitCode {
     if json {
         print_json(json!({
@@ -945,6 +993,7 @@ fn version(json: bool) -> ExitCode {
             "ok": true,
             "product": rhobuilder_core::PRODUCT,
             "version": rhobuilder_core::VERSION,
+            "features": CLI_FEATURES,
         }))
     } else {
         println!("{} {}", rhobuilder_core::PRODUCT, rhobuilder_core::VERSION);
@@ -2090,7 +2139,7 @@ async fn baseline_fund(
                     ExitCode::SUCCESS
                 }
             }
-            Err(error) => fail(json, "FundingError", None, &error.to_string(), 4),
+            Err(error) => funding_error(json, error),
         };
     }
     let drip = profile
@@ -2132,7 +2181,12 @@ async fn baseline_fund(
         return code;
     }
     let node_url = profile.endpoint.clone().unwrap_or_default();
-    match funding::faucet_drip(&node_url, &deployer.address).await {
+    let faucet_path = profile
+        .faucet
+        .as_ref()
+        .and_then(|faucet| faucet.path.as_deref())
+        .unwrap_or("/api/faucet");
+    match funding::faucet_drip(&node_url, faucet_path, &deployer.address).await {
         Ok(value) => print_json(json!({
             "schema": rhobuilder_core::schema("baseline-fund"),
             "ok": true,
@@ -3194,6 +3248,20 @@ fn wallet_error(json: bool, error: wallet::WalletError) -> ExitCode {
     fail(json, kind, None, &error.to_string(), code)
 }
 
+fn funding_kind(error: &funding::FundingError) -> &'static str {
+    match error {
+        funding::FundingError::Timeout => "FundingTimeout",
+        funding::FundingError::RateLimited => "RateLimited",
+        funding::FundingError::FaucetRefused { .. } => "FaucetRefused",
+        funding::FundingError::Degraded(_) => "NodeDegraded",
+        _ => "FundingError",
+    }
+}
+
+fn funding_error(json: bool, error: funding::FundingError) -> ExitCode {
+    fail(json, funding_kind(&error), None, &error.to_string(), 4)
+}
+
 fn wallet_create(json: bool, out: Option<&Path>, password_stdin: bool, force: bool) -> ExitCode {
     if !password_stdin {
         return fail(
@@ -3396,18 +3464,19 @@ async fn wallet_balance(
     network: &str,
     out: Option<&Path>,
     password_stdin: bool,
+    address: Option<&str>,
 ) -> ExitCode {
     if network == "mainnet" {
         if let Some((kind, message)) = mainnet_refusal(registry_path) {
             return fail(json, &kind, Some("activation"), &message, 2);
         }
     }
-    if !password_stdin {
+    if address.is_none() && !password_stdin {
         return fail(
             json,
             "Usage",
             Some("password-stdin"),
-            "wallet balance needs --password-stdin",
+            "wallet balance needs --password-stdin or --address",
             2,
         );
     }
@@ -3444,25 +3513,44 @@ async fn wallet_balance(
             2,
         );
     }
-    let path = match checked_keys_path(&wallet_out(out), network) {
-        Ok(path) => path,
-        Err(error) => return fail(json, "UnsafeKeyPath", Some("wallet"), &error, 6),
-    };
-    let password = match read_password_stdin() {
-        Ok(password) => password,
-        Err(error) => return fail(json, "Usage", Some("password-stdin"), &error, 2),
-    };
-    let keys = match wallet::unlock(&path, &password) {
-        Ok(keys) => keys,
-        Err(error) => return wallet_error(json, error),
-    };
-    let deployer = match keys.key("deployer") {
-        Ok(key) => key,
-        Err(error) => return fail(json, "MissingKey", Some("wallet"), &error.to_string(), 6),
-    };
-    let address = match deployer.rev_address() {
-        Ok(address) => address,
-        Err(error) => return fail(json, "Wallet", Some("wallet"), &error.to_string(), 6),
+    let (address, source) = match address {
+        Some(address) => {
+            if !wallet::is_rev_address(address) {
+                return fail(
+                    json,
+                    "InvalidAddress",
+                    Some("address"),
+                    &format!("{address} is not a REV address"),
+                    2,
+                );
+            }
+            (address.to_string(), "address")
+        }
+        None => {
+            let path = match checked_keys_path(&wallet_out(out), network) {
+                Ok(path) => path,
+                Err(error) => return fail(json, "UnsafeKeyPath", Some("wallet"), &error, 6),
+            };
+            let password = match read_password_stdin() {
+                Ok(password) => password,
+                Err(error) => return fail(json, "Usage", Some("password-stdin"), &error, 2),
+            };
+            let keys = match wallet::unlock(&path, &password) {
+                Ok(keys) => keys,
+                Err(error) => return wallet_error(json, error),
+            };
+            let deployer = match keys.key("deployer") {
+                Ok(key) => key,
+                Err(error) => {
+                    return fail(json, "MissingKey", Some("wallet"), &error.to_string(), 6)
+                }
+            };
+            let address = match deployer.rev_address() {
+                Ok(address) => address,
+                Err(error) => return fail(json, "Wallet", Some("wallet"), &error.to_string(), 6),
+            };
+            (address, "wallet")
+        }
     };
     let client = match ChainClient::reader(endpoint.clone()) {
         Ok(client) => client,
@@ -3481,10 +3569,101 @@ async fn wallet_balance(
             "address": address,
             "balanceDrops": drops,
             "balanceRev": rev,
+            "source": source,
             "endpoint": endpoint,
         }))
     } else {
         println!("wallet balance {network}: {rev} REV ({drops} drops) at {address}");
+        ExitCode::SUCCESS
+    }
+}
+
+fn wallet_address(json: bool, eth: &str) -> ExitCode {
+    let text = eth.trim();
+    let stripped = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if stripped.len() != 40 || !stripped.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return fail(
+            json,
+            "InvalidAddress",
+            Some("eth"),
+            "expected a 20-byte hex Ethereum address",
+            2,
+        );
+    }
+    let eth_address = stripped.to_ascii_lowercase();
+    let address = match wallet::rev_address_from_eth(&eth_address) {
+        Ok(address) => address,
+        Err(error) => return fail(json, "InvalidAddress", Some("eth"), &error.to_string(), 2),
+    };
+    if json {
+        print_json(json!({
+            "schema": rhobuilder_core::schema("wallet-address"),
+            "ok": true,
+            "ethAddress": eth_address,
+            "address": address,
+        }))
+    } else {
+        println!("wallet address: {address} (eth {eth_address})");
+        ExitCode::SUCCESS
+    }
+}
+
+fn wallet_export_keystore(
+    json: bool,
+    out: Option<&Path>,
+    keystore_out: Option<&Path>,
+    password_stdin: bool,
+) -> ExitCode {
+    if !password_stdin {
+        return fail(
+            json,
+            "Usage",
+            Some("password-stdin"),
+            "wallet export-keystore needs --password-stdin",
+            2,
+        );
+    }
+    let path = wallet_out(out);
+    let password = match read_password_stdin() {
+        Ok(password) => password,
+        Err(error) => return fail(json, "Usage", Some("password-stdin"), &error, 2),
+    };
+    let exported = match wallet::export_keystore(&path, &password) {
+        Ok(exported) => exported,
+        Err(error) => return wallet_error(json, error),
+    };
+    if let Some(target) = keystore_out {
+        if let Err(error) = wallet::write_export(target, &exported.document) {
+            return wallet_error(json, error);
+        }
+    }
+    if json {
+        let mut value = json!({
+            "schema": rhobuilder_core::schema("wallet-export-keystore"),
+            "ok": true,
+            "address": exported.address,
+            "ethAddress": exported.eth_address,
+            "document": exported.document,
+        });
+        if let Some(target) = keystore_out {
+            value["keystorePath"] = Value::String(target.display().to_string());
+        }
+        print_json(value)
+    } else {
+        match keystore_out {
+            Some(target) => println!(
+                "wallet export-keystore: {} -> {}",
+                exported.address,
+                target.display()
+            ),
+            None => println!(
+                "wallet export-keystore: {} (V3 document ready)",
+                exported.address
+            ),
+        }
         ExitCode::SUCCESS
     }
 }
@@ -3496,6 +3675,7 @@ async fn wallet_fund(
     network: &str,
     out: Option<&Path>,
     password_stdin: bool,
+    address: Option<&str>,
     plan: bool,
     execute: bool,
     allow_live: bool,
@@ -3515,12 +3695,21 @@ async fn wallet_fund(
             2,
         );
     }
-    if !password_stdin {
+    if address.is_none() && !password_stdin {
         return fail(
             json,
             "Usage",
             Some("password-stdin"),
-            "wallet fund needs --password-stdin",
+            "wallet fund needs --password-stdin or --address",
+            2,
+        );
+    }
+    if address.is_some() && network == "devnet" {
+        return fail(
+            json,
+            "DevnetAddressOnly",
+            Some("address"),
+            "devnet funding needs the deploy wallet's public key; unlock the local wallet instead",
             2,
         );
     }
@@ -3548,25 +3737,45 @@ async fn wallet_fund(
             2,
         );
     };
-    let path = match checked_keys_path(&wallet_out(out), network) {
-        Ok(path) => path,
-        Err(error) => return fail(json, "UnsafeKeyPath", Some("wallet"), &error, 6),
-    };
-    let password = match read_password_stdin() {
-        Ok(password) => password,
-        Err(error) => return fail(json, "Usage", Some("password-stdin"), &error, 2),
-    };
-    let keys = match wallet::unlock(&path, &password) {
-        Ok(keys) => keys,
-        Err(error) => return wallet_error(json, error),
-    };
-    let deployer = match keys.key("deployer") {
-        Ok(key) => key,
-        Err(error) => return fail(json, "MissingKey", Some("wallet"), &error.to_string(), 6),
-    };
-    let address = match deployer.rev_address() {
-        Ok(address) => address,
-        Err(error) => return fail(json, "Wallet", Some("wallet"), &error.to_string(), 6),
+    let (address, deployer_public) = match address {
+        Some(address) => {
+            if !wallet::is_rev_address(address) {
+                return fail(
+                    json,
+                    "InvalidAddress",
+                    Some("address"),
+                    &format!("{address} is not a REV address"),
+                    2,
+                );
+            }
+            (address.to_string(), None)
+        }
+        None => {
+            let path = match checked_keys_path(&wallet_out(out), network) {
+                Ok(path) => path,
+                Err(error) => return fail(json, "UnsafeKeyPath", Some("wallet"), &error, 6),
+            };
+            let password = match read_password_stdin() {
+                Ok(password) => password,
+                Err(error) => return fail(json, "Usage", Some("password-stdin"), &error, 2),
+            };
+            let keys = match wallet::unlock(&path, &password) {
+                Ok(keys) => keys,
+                Err(error) => return wallet_error(json, error),
+            };
+            let deployer = match keys.key("deployer") {
+                Ok(key) => key,
+                Err(error) => {
+                    return fail(json, "MissingKey", Some("wallet"), &error.to_string(), 6)
+                }
+            };
+            let public = deployer.public_hex();
+            let address = match deployer.rev_address() {
+                Ok(address) => address,
+                Err(error) => return fail(json, "Wallet", Some("wallet"), &error.to_string(), 6),
+            };
+            (address, Some(public))
+        }
     };
     if network == "devnet" {
         let amount = funding::devnet_amount(10);
@@ -3589,7 +3798,15 @@ async fn wallet_fund(
             std::env::var("RHOBUILDER_CONTAINER").unwrap_or_else(|_| "devnet-bootstrap".into());
         let key_path = std::env::var("RHOBUILDER_KEY_PATH")
             .unwrap_or_else(|_| "/var/lib/rnode/validator.hex".into());
-        let public = deployer.public_hex();
+        let Some(public) = deployer_public else {
+            return fail(
+                json,
+                "DevnetAddressOnly",
+                Some("address"),
+                "devnet funding needs the deploy wallet's public key; unlock the local wallet instead",
+                2,
+            );
+        };
         let request = funding::DevnetFundRequest {
             node_url: &endpoint,
             container: &container,
@@ -3620,7 +3837,7 @@ async fn wallet_fund(
                     ExitCode::SUCCESS
                 }
             }
-            Err(error) => fail(json, "FundingError", None, &error.to_string(), 4),
+            Err(error) => funding_error(json, error),
         };
     }
     if profile.faucet.is_none() {
@@ -3680,17 +3897,25 @@ async fn wallet_fund(
             5,
         );
     }
-    if let Some(code) = campaign_or_fail(json, registry_path, network, &profile, &observed, &[]) {
-        return code;
-    }
-    match funding::faucet_drip(&endpoint, &address).await {
+    // A faucet drip is not a deploy. The public faucet enforces one drip per
+    // address and its own rate limits; the campaign gate belongs to deploys.
+    let faucet_path = profile
+        .faucet
+        .as_ref()
+        .and_then(|faucet| faucet.path.as_deref())
+        .unwrap_or("/api/faucet");
+    match funding::faucet_drip(&endpoint, faucet_path, &address).await {
         Ok(value) => {
             if json {
+                let deploy_id = value.get("deployId").cloned().unwrap_or(Value::Null);
+                let amount = value.get("amount").and_then(Value::as_i64).unwrap_or(drip);
                 print_json(json!({
                     "schema": rhobuilder_core::schema("wallet-fund"),
                     "ok": true,
                     "network": network,
                     "address": address,
+                    "amount": amount,
+                    "deployId": deploy_id,
                     "faucet": value,
                 }))
             } else {
@@ -3698,6 +3923,20 @@ async fn wallet_fund(
                 ExitCode::SUCCESS
             }
         }
+        Err(funding::FundingError::RateLimited) => fail(
+            json,
+            "RateLimited",
+            Some("faucet"),
+            "the faucet is rate-limited; retry later",
+            4,
+        ),
+        Err(funding::FundingError::FaucetRefused { address, detail }) => fail(
+            json,
+            "FaucetRefused",
+            Some("faucet"),
+            &format!("faucet refused {address}: {detail}"),
+            4,
+        ),
         Err(error) => fail(json, "FundingError", None, &error.to_string(), 4),
     }
 }
@@ -7301,5 +7540,29 @@ mod tests {
         });
         assert_eq!(envelope["schema"], "rhobuilder.version/v1");
         assert_eq!(envelope["ok"], true);
+    }
+
+    #[test]
+    fn funding_error_kinds_distinguish_timeout_and_rate_limit() {
+        assert_eq!(
+            funding_kind(&funding::FundingError::Timeout),
+            "FundingTimeout"
+        );
+        assert_eq!(
+            funding_kind(&funding::FundingError::RateLimited),
+            "RateLimited"
+        );
+    }
+
+    #[test]
+    fn version_features_cover_the_wallet_surface() {
+        for feature in [
+            "wallet-address",
+            "wallet-balance-address",
+            "wallet-fund-address",
+            "wallet-export-keystore",
+        ] {
+            assert!(CLI_FEATURES.contains(&feature), "missing {feature}");
+        }
     }
 }

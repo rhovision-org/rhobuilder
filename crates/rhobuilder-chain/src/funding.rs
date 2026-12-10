@@ -213,11 +213,29 @@ pub fn faucet_plan(address: &str, drip: i64) -> Value {
     })
 }
 
+/// The faucet endpoint for a network profile: the profile's `faucet.path` is the
+/// source of truth, with `/api/faucet` as the compatibility default.
+pub fn faucet_url(node_url: &str, faucet_path: &str) -> String {
+    let trimmed = faucet_path.trim();
+    let path = if trimmed.is_empty() {
+        "/api/faucet".to_string()
+    } else if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{trimmed}")
+    };
+    format!("{}{}", node_url.trim_end_matches('/'), path)
+}
+
 /// POST the public faucet. The CLI must gate this behind live approval.
-pub async fn faucet_drip(node_url: &str, address: &str) -> Result<Value, FundingError> {
+pub async fn faucet_drip(
+    node_url: &str,
+    faucet_path: &str,
+    address: &str,
+) -> Result<Value, FundingError> {
     let client = client()?;
     let response = client
-        .post(format!("{}/api/faucet", node_url.trim_end_matches('/')))
+        .post(faucet_url(node_url, faucet_path))
         .json(&json!({"address": address}))
         .send()
         .await
@@ -267,5 +285,18 @@ mod tests {
         let plan = faucet_plan("1111", 30_000_000);
         assert_eq!(plan["drips"], 1);
         assert_eq!(plan["amount"], 30_000_000);
+    }
+
+    #[test]
+    fn faucet_url_honors_the_profile_path() {
+        assert_eq!(
+            faucet_url("https://node/", "/api/v1/faucet"),
+            "https://node/api/v1/faucet"
+        );
+        assert_eq!(
+            faucet_url("https://node", "api/faucet"),
+            "https://node/api/faucet"
+        );
+        assert_eq!(faucet_url("https://node", ""), "https://node/api/faucet");
     }
 }

@@ -58,7 +58,7 @@ function sanitize(value) {
   if (!value || typeof value !== 'object') return value
   const out = {}
   for (const [key, item] of Object.entries(value)) {
-    if (/secret|private.?key|keystore|passphrase/i.test(key)) continue
+    if (/secret|private.?key|keystore|passphrase|password/i.test(key)) continue
     out[key] = sanitize(item)
   }
   return out
@@ -240,8 +240,69 @@ function walletFailure(res, value) {
   const kind = typeof value?.error?.type === 'string' ? value.error.type : 'Wallet'
   const hint = typeof value?.error?.hint === 'string' ? value.error.hint : ''
   const status =
-    kind === 'WrongPassword' ? 401 : kind === 'WalletExists' ? 409 : kind === 'LiveExecutionGated' ? 409 : 400
-  sendJson(res, status, { ok: false, error: message, kind, ...(hint ? { hint } : {}) })
+    kind === 'WrongPassword'
+      ? 401
+      : kind === 'WalletExists' || kind === 'LiveExecutionGated'
+        ? 409
+        : kind === 'RateLimited'
+          ? 429
+          : kind === 'FundingTimeout'
+            ? 504
+            : 400
+  const retryAfter = kind === 'RateLimited' ? 60 : undefined
+  sendJson(res, status, {
+    ok: false,
+    error: message,
+    kind,
+    ...(hint ? { hint } : {}),
+    ...(retryAfter ? { retryAfter } : {}),
+  })
+}
+
+const ETH_ADDRESS_INPUT = /^(?:0x)?[0-9a-fA-F]{40}$/
+const REV_ADDRESS_INPUT = /^1111[1-9A-HJ-NP-Za-km-z]{20,80}$/
+// One faucet request per network + address at a time. The node faucet also
+// rate-limits; this only stops a double click from spawning two requests.
+const walletFaucetInFlight = new Set()
+
+function walletConnect(config, ethAddress) {
+  return runWalletCli(config, ['wallet', 'address', '--eth', ethAddress])
+}
+
+function walletBalanceByAddress(config, network, address) {
+  return runWalletCli(config, [
+    'wallet',
+    'balance',
+    '--network',
+    network,
+    '--address',
+    address,
+  ])
+}
+
+async function walletFundByAddress(config, network, address) {
+  const base = ['wallet', 'fund', '--network', network, '--address', address]
+  const planned = await runWalletCli(config, [...base, '--plan'])
+  if (!planned.ok) return planned
+  const executeArgs = [...base, '--execute']
+  if (network !== 'devnet') {
+    executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
+  }
+  return runWalletCli(config, executeArgs)
+}
+
+function walletExportKeystore(config) {
+  return runWalletCli(
+    config,
+    [
+      'wallet',
+      'export-keystore',
+      '--out',
+      walletPath(config),
+      '--password-stdin',
+    ],
+    { input: walletSession.password },
+  )
 }
 
 function walletPublic(config) {
@@ -1417,6 +1478,9 @@ async function apiHandler(req, res, ctx, config) {
     '/wallet/unlock',
     '/wallet/lock',
     '/wallet/fund',
+    '/wallet/connect',
+    '/wallet/fund-address',
+    '/wallet/export-keystore',
     '/wallet/deploy-plan',
     '/wallet/deploy',
   ])
@@ -1518,6 +1582,138 @@ async function apiHandler(req, res, ctx, config) {
         ...(balance ? { balance } : {}),
         ...(balanceError ? { balanceError } : {}),
       })
+      return
+    }
+    if (path === '/wallet/connect') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      const ethAddress = typeof body.ethAddress === 'string' ? body.ethAddress.trim() : ''
+      if (!ETH_ADDRESS_INPUT.test(ethAddress)) {
+        sendJson(res, 400, {
+          ok: false,
+          kind: 'InvalidAddress',
+          error: 'expected a 20-byte hex Ethereum address',
+        })
+        return
+      }
+      const result = await walletConnect(config, ethAddress)
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      sendJson(res, 200, {
+        schema: 'rhobuilder.wallet-connect/v1',
+        ok: true,
+        readOnly: true,
+        ethAddress: result.ethAddress || ethAddress,
+        address: result.address,
+      })
+      return
+    }
+    if (path === '/wallet/balance') {
+      const network = target.searchParams.get('network') || 'testnet'
+      const address = (target.searchParams.get('address') || '').trim()
+      if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
+        sendJson(res, 400, { ok: false, kind: 'InvalidNetwork', error: 'unknown network' })
+        return
+      }
+      if (!REV_ADDRESS_INPUT.test(address)) {
+        sendJson(res, 400, { ok: false, kind: 'InvalidAddress', error: 'expected a REV address' })
+        return
+      }
+      const result = await walletBalanceByAddress(config, network, address)
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      sendJson(res, 200, {
+        schema: 'rhobuilder.wallet-balance/v1',
+        ok: true,
+        network,
+        address: result.address || address,
+        balanceDrops: result.balanceDrops,
+        balanceRev: result.balanceRev,
+      })
+      return
+    }
+    if (path === '/wallet/fund-address') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      if (body.confirm !== true) {
+        sendJson(res, 400, { ok: false, error: 'confirm the faucet request first' })
+        return
+      }
+      const network = typeof body.network === 'string' ? body.network : 'testnet'
+      if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
+        sendJson(res, 400, { ok: false, kind: 'InvalidNetwork', error: 'unknown network' })
+        return
+      }
+      const address = typeof body.address === 'string' ? body.address.trim() : ''
+      if (!REV_ADDRESS_INPUT.test(address)) {
+        sendJson(res, 400, { ok: false, kind: 'InvalidAddress', error: 'expected a REV address' })
+        return
+      }
+      const key = `${network}:${address}`
+      if (walletFaucetInFlight.has(key)) {
+        sendJson(res, 429, {
+          ok: false,
+          kind: 'RateLimited',
+          error: 'a faucet request for this address is already in progress',
+          retryAfter: 5,
+        })
+        return
+      }
+      walletFaucetInFlight.add(key)
+      try {
+        const result = await walletFundByAddress(config, network, address)
+        if (!result.ok) {
+          walletFailure(res, result)
+          return
+        }
+        sendJson(res, 200, {
+          schema: 'rhobuilder.wallet-fund/v1',
+          ok: true,
+          network,
+          address: result.address || address,
+          amount: result.amount,
+          deployId: result.deployId ?? null,
+          faucet: result.faucet,
+        })
+      } finally {
+        walletFaucetInFlight.delete(key)
+      }
+      return
+    }
+    if (path === '/wallet/export-keystore') {
+      const body = await readJsonBody(req, res, sendJson)
+      if (!body) return
+      if (walletSession.password === null) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Locked',
+          error: 'unlock the wallet first',
+        })
+        return
+      }
+      const result = await walletExportKeystore(config)
+      if (!result.ok) {
+        walletFailure(res, result)
+        return
+      }
+      const address = typeof result.address === 'string' ? result.address : ''
+      sendJson(
+        res,
+        200,
+        {
+          schema: 'rhobuilder.wallet-keystore/v1',
+          ok: true,
+          address,
+          ethAddress: result.ethAddress,
+          filename: `rhobuilder-${address || 'deployer'}.json`,
+          document: result.document,
+        },
+        { 'cache-control': 'no-store' },
+      )
       return
     }
     if (path === '/wallet/create') {
@@ -1738,6 +1934,17 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'unknown network' })
         return
       }
+      const key = `${network}:${walletSession.address || 'deploy'}`
+      if (walletFaucetInFlight.has(key)) {
+        sendJson(res, 429, {
+          ok: false,
+          kind: 'RateLimited',
+          error: 'a faucet request for this wallet is already in progress',
+          retryAfter: 5,
+        })
+        return
+      }
+      walletFaucetInFlight.add(key)
       const base = [
         'wallet',
         'fund',
@@ -1747,25 +1954,29 @@ async function apiHandler(req, res, ctx, config) {
         walletPath(config),
         '--password-stdin',
       ]
-      const planned = await runWalletCli(config, [...base, '--plan'], {
-        input: walletSession.password,
-      })
-      if (!planned.ok) {
-        walletFailure(res, planned)
-        return
+      try {
+        const planned = await runWalletCli(config, [...base, '--plan'], {
+          input: walletSession.password,
+        })
+        if (!planned.ok) {
+          walletFailure(res, planned)
+          return
+        }
+        const executeArgs = [...base, '--execute']
+        if (network !== 'devnet') {
+          executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
+        }
+        const funded = await runWalletCli(config, executeArgs, {
+          input: walletSession.password,
+        })
+        if (!funded.ok) {
+          walletFailure(res, funded)
+          return
+        }
+        sendJson(res, 200, sanitize(funded))
+      } finally {
+        walletFaucetInFlight.delete(key)
       }
-      const executeArgs = [...base, '--execute']
-      if (network !== 'devnet') {
-        executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
-      }
-      const funded = await runWalletCli(config, executeArgs, {
-        input: walletSession.password,
-      })
-      if (!funded.ok) {
-        walletFailure(res, funded)
-        return
-      }
-      sendJson(res, 200, sanitize(funded))
       return
     }
     if (path === '/wallet/deploy-plan') {

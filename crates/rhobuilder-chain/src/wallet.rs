@@ -17,9 +17,12 @@ use std::io::Write;
 use std::path::Path;
 
 use aes::Aes128;
+use blake2::Blake2b256;
 use ctr::cipher::{KeyIvInit, StreamCipher};
 use getrandom::fill;
-use rcash_sdk::rcash_chain::address::{eth_address_from_public_key, rev_address_from_public_key};
+use rcash_sdk::rcash_chain::address::{
+    eth_address_from_public_key, rev_address_from_eth_address, rev_address_from_public_key,
+};
 use rcash_sdk::rcash_chain::keystore::{DevnetKey, DevnetKeys};
 use rcash_sdk::rcash_chain::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -337,6 +340,85 @@ pub fn import(
     write_wallet(path, &keys_with_deployer(&secret)?, password)
 }
 
+/// The REV address the node derives from an Ethereum account address.
+///
+/// This is the read-only r-wallet derivation: `00000000 || keccak256(eth) ||
+/// blake2b256-checksum`, base58-encoded. It needs no key and signs nothing.
+pub fn rev_address_from_eth(eth_address: &str) -> Result<String, WalletError> {
+    rev_address_from_eth_address(eth_address).map_err(|error| WalletError::Chain(error.to_string()))
+}
+
+/// Validate a base58 REV address: a 36-byte payload (`00000000` followed by
+/// `keccak256(eth)`) and a 4-byte BLAKE2b-256 checksum, 40 bytes total.
+pub fn is_rev_address(address: &str) -> bool {
+    let Ok(bytes) = bs58::decode(address).into_vec() else {
+        return false;
+    };
+    if bytes.len() != 40 {
+        return false;
+    }
+    let (payload, checksum) = bytes.split_at(36);
+    // The node's address always starts with coin id 000000 and version 00.
+    if payload[..4] != [0, 0, 0, 0] {
+        return false;
+    }
+    &Blake2b256::digest(payload)[..4] == checksum
+}
+
+/// A standard single-key Web3 v3 keystore for the deployer, encrypted with the
+/// wallet password. The document is ciphertext; the plaintext never leaves the
+/// CLI process.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExportedKeystore {
+    pub address: String,
+    pub eth_address: String,
+    pub document: String,
+}
+
+#[derive(Serialize)]
+struct ExportV3<'a> {
+    version: u32,
+    id: String,
+    address: &'a str,
+    crypto: &'a Crypto,
+}
+
+/// Export the deployer key as a standard V3 keystore (r-wallet/MetaMask shape).
+///
+/// The wallet's other ops keys stay inside the encrypted bundle; only the
+/// deployer key is re-encrypted for this backup.
+pub fn export_keystore(path: &Path, password: &str) -> Result<ExportedKeystore, WalletError> {
+    let keys = unlock(path, password)?;
+    let deployer = keys
+        .key("deployer")
+        .map_err(|error| WalletError::Chain(error.to_string()))?;
+    let address = deployer
+        .rev_address()
+        .map_err(|error| WalletError::Chain(error.to_string()))?;
+    let eth_address = eth_address_from_public_key(deployer.public_bytes())
+        .map_err(|error| WalletError::Chain(error.to_string()))?;
+    let crypto = encrypt_payload(deployer.secret_bytes(), password).map_err(WalletError::Format)?;
+    let mut id = [0u8; 16];
+    fill(&mut id).map_err(|error| WalletError::Io(error.to_string()))?;
+    let document = serde_json::to_string(&ExportV3 {
+        version: 3,
+        id: hex(&id),
+        address: &eth_address,
+        crypto: &crypto,
+    })
+    .map_err(|error| WalletError::Format(error.to_string()))?;
+    Ok(ExportedKeystore {
+        address,
+        eth_address,
+        document,
+    })
+}
+
+/// Write an exported V3 document to a mode-0600 file.
+pub fn write_export(path: &Path, document: &str) -> Result<(), WalletError> {
+    write_private(path, &(document.to_string() + "\n"))
+}
+
 pub fn unlock(path: &Path, password: &str) -> Result<DevnetKeys, WalletError> {
     let text =
         fs::read_to_string(path).map_err(|_| WalletError::Missing(path.display().to_string()))?;
@@ -461,5 +543,58 @@ mod tests {
             Err(WalletError::Exists(_))
         ));
         create(&path, "correct horse", true).unwrap();
+    }
+
+    #[test]
+    fn rev_address_from_eth_matches_the_public_key_path() {
+        let key = KeyPair::from_secret_hex(
+            "a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76",
+        )
+        .unwrap();
+        let eth_address = eth_address_from_public_key(key.public_bytes()).unwrap();
+        let expected = "11112VYAt8rUGNRRZX3eJdgagaAhtWTK8Js7F7X5iqddMVqyDTtYau";
+        assert_eq!(rev_address_from_eth(&eth_address).unwrap(), expected);
+        assert_eq!(
+            rev_address_from_eth(&format!("0x{eth_address}")).unwrap(),
+            expected
+        );
+        assert!(is_rev_address(expected));
+        assert!(!is_rev_address(&format!("{expected}1")));
+        assert!(!is_rev_address("not-a-rev-address"));
+        assert!(rev_address_from_eth("0x1234").is_err());
+        // A checksum-valid address with a non-REV prefix is not a REV address.
+        let mut payload = bs58::decode(expected).into_vec().unwrap();
+        payload[0] = 1;
+        let non_rev = bs58::encode(payload).into_string();
+        assert!(!is_rev_address(&non_rev));
+    }
+
+    #[test]
+    fn export_keystore_round_trips_the_deployer_key() {
+        let (_dir, path) = temp_path();
+        let created = create(&path, "correct horse", false).unwrap();
+        let exported = export_keystore(&path, "correct horse").unwrap();
+        assert_eq!(exported.address, created.address);
+        assert!(!exported.document.contains("correct horse"));
+        assert!(!exported.document.contains("\"secret\""));
+        let value: serde_json::Value = serde_json::from_str(&exported.document).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(value["address"], exported.eth_address);
+        assert_eq!(value["crypto"]["cipher"], "aes-128-ctr");
+        assert_eq!(value["crypto"]["kdf"], "scrypt");
+
+        let (_dir2, second) = temp_path();
+        let imported = import(
+            &second,
+            "correct horse",
+            ImportSource::V3Keystore(exported.document),
+            false,
+        )
+        .unwrap();
+        assert_eq!(imported.address, created.address);
+        assert!(matches!(
+            export_keystore(&path, "wrong password"),
+            Err(WalletError::WrongPassword)
+        ));
     }
 }

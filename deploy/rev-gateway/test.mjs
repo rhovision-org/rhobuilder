@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as W from "./src/wallet-core.mjs";
+import * as L from "./src/limits.mjs";
 import { tenantLifecycleEnv } from "./src/session-env.mjs";
 
 test("public key, REV address and registry slot agree", () => {
@@ -93,4 +94,112 @@ test("canonical JSON is stable and vault terms carry no escaped payload", () => 
   const term = W.vaultDeployTerm(3, value);
   assert.match(value, /^[A-Za-z0-9+/]+=*$/);
   assert.ok(term.includes(`(3, "${value}")`));
+});
+
+test("an Ethereum account derives the same REV address as its key", () => {
+  const key = W.generateKey();
+  const eth = W.ethAddressOf(key);
+  assert.equal(W.revAddressOfEthAddress(eth), W.revAddressOf(key));
+  assert.equal(W.revAddressOfEthAddress(`0x${eth}`), W.revAddressOf(key));
+  assert.equal(W.isEthAddress(eth), true);
+  assert.equal(W.isEthAddress("0x1234"), false);
+});
+
+test("injected wallet discovery prefers Brave and only requests accounts", async () => {
+  const brave = {
+    isBraveWallet: true,
+    isMetaMask: true,
+    request: async () => ["0xABC"],
+  };
+  const metamask = { isMetaMask: true, request: async () => ["0xdef"] };
+  const picked = W.detectInjectedProvider({ ethereum: { providers: [metamask, brave] } });
+  assert.equal(picked.kind, "brave");
+  assert.equal(await W.requestInjectedAccounts(brave), "0xabc");
+  assert.equal(W.detectInjectedProvider({}), null);
+  await assert.rejects(
+    () =>
+      W.requestInjectedAccounts({
+        request: async () => {
+          throw { code: 4001 };
+        },
+      }),
+    /rejected/,
+  );
+});
+
+test("the faucet flow waits for a balance increase", async () => {
+  const states = [];
+  const result = await W.runFaucetFlow({
+    request: async () => ({ deployId: "abc", amount: 30000000 }),
+    readBalance: async () => ({ balanceDrops: 42 }),
+    pollMs: 1,
+    timeoutMs: 1000,
+    sleep: async () => {},
+    onState: (next) => states.push(next.state),
+  });
+  assert.equal(result.state, "funded");
+  assert.deepEqual(states, ["requesting", "accepted", "waiting", "funded"]);
+});
+
+test("clientIp ignores a spoofed X-Forwarded-For from an untrusted peer", () => {
+  const req = {
+    socket: { remoteAddress: "203.0.113.9" },
+    headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.7" },
+  };
+  assert.equal(L.clientIp(req, { trustedProxy: "loopback" }), "203.0.113.9");
+});
+
+test("clientIp uses the proxy-appended hop only from a trusted peer", () => {
+  const forwarded = {
+    socket: { remoteAddress: "127.0.0.1" },
+    headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.7" },
+  };
+  assert.equal(L.clientIp(forwarded, { trustedProxy: "loopback" }), "198.51.100.7");
+  const real = {
+    socket: { remoteAddress: "127.0.0.1" },
+    headers: { "x-real-ip": "198.51.100.8" },
+  };
+  assert.equal(L.clientIp(real, { trustedProxy: "loopback" }), "198.51.100.8");
+});
+
+test("sameOrigin requires a matching Origin for state-changing requests", () => {
+  assert.equal(
+    L.sameOrigin({ headers: {} }, { publicHost: "build.test", requireOrigin: false }),
+    true,
+  );
+  assert.equal(
+    L.sameOrigin({ headers: {} }, { publicHost: "build.test", requireOrigin: true }),
+    false,
+  );
+  assert.equal(
+    L.sameOrigin(
+      { headers: { origin: "https://build.test" } },
+      { publicHost: "build.test", requireOrigin: true },
+    ),
+    true,
+  );
+  assert.equal(
+    L.sameOrigin(
+      { headers: { origin: "https://evil.test" } },
+      { publicHost: "build.test", requireOrigin: true },
+    ),
+    false,
+  );
+  assert.equal(L.sameOrigin({ headers: { origin: "not a url" } }, { publicHost: "build.test" }), false);
+});
+
+test("rateLimit blocks at the limit and reports a retry", () => {
+  let hits = [];
+  let now = 1000;
+  for (let i = 0; i < 3; i += 1) {
+    const result = L.rateLimit(hits, now, { windowMs: 10_000, limit: 3 });
+    assert.equal(result.allowed, true);
+    hits = result.hits;
+    now += 100;
+  }
+  const blocked = L.rateLimit(hits, now, { windowMs: 10_000, limit: 3 });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfter >= 1);
+  const after = L.rateLimit(blocked.hits, now + 20_000, { windowMs: 10_000, limit: 3 });
+  assert.equal(after.allowed, true);
 });

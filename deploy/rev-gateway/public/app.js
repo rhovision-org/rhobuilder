@@ -4,16 +4,26 @@
   let config = null;
   let current = null;
   let walletReadyFor = null;
+  let connected = null;
+  let connectedWatch = null;
+  const faucetFlow = { id: 0, controller: null, target: "local" };
 
   const setError = (message) => {
     $("login-error").textContent = message || "";
   };
+  const setConnectError = (message) => {
+    $("connect-error").textContent = message || "";
+  };
+  const currentNetwork = () => $("network").value;
+  const networkById = (id) => config?.networks?.find((network) => network.id === id) || null;
 
   const setKeyState = () => {
     const secret = sessionStorage.getItem(sessionKey);
+    $("download-keystore").hidden = !secret;
     if (!secret) {
       $("key-address").textContent = "No key loaded.";
-      $("session-key-state").textContent = "No key in this tab; paste it below to sign a rholo save.";
+      $("session-key-state").textContent =
+        "No key in this tab; create a test wallet or import one below.";
       return null;
     }
     try {
@@ -25,6 +35,7 @@
     } catch (error) {
       sessionStorage.removeItem(sessionKey);
       $("key-address").textContent = `Invalid key: ${error.message}`;
+      $("download-keystore").hidden = true;
       return null;
     }
   };
@@ -55,7 +66,9 @@
     const secret = sessionStorage.getItem(sessionKey);
     if (!secret) throw new Error("the sign-in key is no longer in this tab");
     const password = $("wallet-password").value;
-    if (password.length < 8) throw new Error("use at least 8 characters for the studio wallet password");
+    if (password.length < 8) {
+      throw new Error("use at least 8 characters for the studio wallet password");
+    }
     const keystore = JSON.parse(await RBWallet.encryptKeystore(secret, password));
     const response = await fetch("/api/wallet", {
       method: "POST",
@@ -69,16 +82,240 @@
       `Wallet encrypted for tenant ${current.address}. Open the studio and enter the password once.`;
   };
 
-  const networkById = (id) => config?.networks?.find((network) => network.id === id) || null;
+  const downloadBlob = (blob, name) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  const downloadKeystore = async () => {
+    const loaded = setKeyState();
+    if (!loaded) throw new Error("create or load a key first");
+    const password = $("wallet-password").value;
+    if (password.length < 8) {
+      throw new Error("use at least 8 characters for the studio wallet password");
+    }
+    const documentText = await RBWallet.encryptKeystore(loaded.secret, password);
+    downloadBlob(
+      new Blob([documentText], { type: "application/json" }),
+      `rholo-test-wallet-${loaded.address}.json`,
+    );
+  };
+
+  const readBalance = async (network, address, signal) => {
+    const res = await fetch(
+      `/api/balance?network=${encodeURIComponent(network)}&address=${encodeURIComponent(address)}`,
+      { cache: "no-store", signal },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `balance HTTP ${res.status}`);
+    }
+    return data;
+  };
+
+  const requestFaucet = async (network, address, signal) => {
+    const res = await fetch("/api/faucet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ network, address, wait: false }),
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      const error = new Error(data.error || `faucet HTTP ${res.status}`);
+      if (data.retryAfter) error.retryAfter = Number(data.retryAfter);
+      throw error;
+    }
+    return data;
+  };
+
+  const faucetCopy = (state) => {
+    switch (state.state) {
+      case "requesting":
+        return "Requesting test REV…";
+      case "accepted":
+        return state.deployId
+          ? `Faucet accepted (deploy ${String(state.deployId).slice(0, 12)}…). Waiting for the balance…`
+          : "Faucet accepted. Waiting for the balance…";
+      case "waiting":
+        return "Waiting for the balance…";
+      case "funded":
+        return `Funded: ${(Number(state.drops) / 100000000).toFixed(2)} REV.`;
+      case "timeout":
+        return "The faucet accepted the request, but the balance has not appeared yet. Retry, or check the address later.";
+      case "rate_limited":
+        return `Faucet rate-limited. Retry in ${state.retryAfter || 60}s.`;
+      case "refused":
+        return `Faucet refused: ${state.error || "try again later"}`;
+      case "cancelled":
+        return "Faucet request cancelled.";
+      default:
+        return "";
+    }
+  };
+
+  const renderFaucet = (state) => {
+    $("faucet-state").textContent = faucetCopy(state);
+    const active = ["requesting", "accepted", "waiting"].includes(state.state);
+    const failed = ["timeout", "rate_limited", "refused"].includes(state.state);
+    $("faucet-cancel").hidden = !active;
+    $("faucet-retry").hidden = !failed;
+    $("faucet").disabled = active;
+    $("connected-faucet").disabled = active;
+  };
+
+  const setBalanceNote = (text, warn = false) => {
+    $("balance-note").textContent = text;
+    $("balance-note").className = warn ? "tag warn" : "tag";
+  };
+
+  const refreshConnectedBalance = async () => {
+    if (!connected) return;
+    const network = networkById(currentNetwork());
+    if (!network) return;
+    try {
+      const value = await readBalance(network.id, connected.address);
+      $("connected-balance").textContent = `${value.balanceRev} REV`;
+      $("connected-balance").hidden = false;
+    } catch (error) {
+      $("connected-balance").textContent = `Balance unavailable: ${error.message}`;
+      $("connected-balance").hidden = false;
+    }
+  };
+
+  const showConnected = () => {
+    if (!connected) return;
+    $("connect-actions").hidden = true;
+    $("disconnect-wallet").hidden = false;
+    $("connected-kind").hidden = false;
+    $("connected-kind").textContent = RBWallet.injectedProviderLabel(connected.kind);
+    $("connected-address").hidden = false;
+    $("connected-address").textContent = `REV ${connected.address} (eth ${connected.ethAddress})`;
+    updateFaucet();
+  };
+
+  const connectAccount = async (ethAddress) => {
+    try {
+      connected = {
+        ethAddress: String(ethAddress).toLowerCase(),
+        address: RBWallet.revAddressOfEthAddress(ethAddress),
+        kind: connected?.kind || "injected",
+      };
+      showConnected();
+      await refreshConnectedBalance();
+    } catch (error) {
+      setConnectError(error.message || "the wallet returned an invalid account");
+    }
+  };
+
+  const renderConnectActions = () => {
+    const container = $("connect-actions");
+    container.textContent = "";
+    const seen = new Set();
+    const candidates = RBWallet.injectedProviderCandidates()
+      .map((provider) => ({ provider, kind: RBWallet.injectedProviderKind(provider) }))
+      .filter((item) => {
+        if (seen.has(item.provider)) return false;
+        seen.add(item.provider);
+        return true;
+      });
+    if (candidates.length === 0) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button";
+      button.textContent = "Connect MetaMask or Brave Wallet";
+      button.addEventListener("click", () => connectBrowserWallet());
+      container.append(button);
+      return;
+    }
+    const counts = {};
+    const seenKinds = {};
+    for (const item of candidates) counts[item.kind] = (counts[item.kind] || 0) + 1;
+    for (const candidate of candidates) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button";
+      seenKinds[candidate.kind] = (seenKinds[candidate.kind] || 0) + 1;
+      const label = RBWallet.injectedProviderLabel(candidate.kind);
+      button.textContent =
+        counts[candidate.kind] > 1
+          ? `Connect ${label} ${seenKinds[candidate.kind]}`
+          : `Connect ${label}`;
+      button.addEventListener("click", () => connectBrowserWallet(candidate));
+      container.append(button);
+    }
+  };
+
+  const connectBrowserWallet = async (selected) => {
+    setConnectError("");
+    const detected = selected?.provider
+      ? { provider: selected.provider, kind: selected.kind }
+      : RBWallet.detectInjectedProvider();
+    if (!detected) {
+      setConnectError(
+        "No MetaMask or Brave Wallet was detected. Install one, or use the generated test wallet below.",
+      );
+      return;
+    }
+    try {
+      const ethAddress = await RBWallet.requestInjectedAccounts(detected.provider);
+      connected = {
+        ethAddress,
+        address: RBWallet.revAddressOfEthAddress(ethAddress),
+        kind: detected.kind,
+      };
+      showConnected();
+      await refreshConnectedBalance();
+      connectedWatch = RBWallet.watchInjectedProvider(detected.provider, {
+        onAccountsChanged: (accounts) => {
+          if (!accounts.length) {
+            disconnectBrowserWallet();
+            return;
+          }
+          void connectAccount(accounts[0]);
+        },
+        onChainChanged: () =>
+          setConnectError(
+            "The browser wallet changed its EVM chain. The rholo network selector is separate.",
+          ),
+      });
+    } catch (error) {
+      setConnectError(error.message);
+    }
+  };
+
+  const disconnectBrowserWallet = () => {
+    if (typeof connectedWatch === "function") connectedWatch();
+    connectedWatch = null;
+    connected = null;
+    $("connect-actions").hidden = false;
+    $("disconnect-wallet").hidden = true;
+    $("connected-kind").hidden = true;
+    $("connected-address").hidden = true;
+    $("connected-balance").hidden = true;
+    $("connected-faucet").hidden = true;
+    setConnectError("");
+  };
 
   const updateFaucet = () => {
-    const network = networkById($("network").value);
+    const network = networkById(currentNetwork());
     const available = Boolean(network?.writable && network?.faucet);
     $("faucet").hidden = !available;
-    $("faucet-note").hidden = !available;
-    $("faucet-note").textContent = available
-      ? `The ${network.label} faucet can send test REV to the loaded key.`
-      : "";
+    $("connected-faucet").hidden = !available || !connected;
+    $("faucet-state").textContent = available
+      ? ""
+      : `${network?.label || currentNetwork()} has no faucet configured; fund the address separately.`;
+    if (!available) {
+      $("faucet").disabled = false;
+      $("connected-faucet").disabled = false;
+    }
   };
 
   const loadConfig = async () => {
@@ -99,7 +336,7 @@
     setError("");
     const loaded = setKeyState();
     if (!loaded) {
-      setError("Generate or paste a secp256k1 key first.");
+      setError("Create a test wallet or import a secp256k1 key first.");
       return null;
     }
     if ($("wallet-password").value.length < 8) {
@@ -113,7 +350,7 @@
     setError("");
     const loaded = validateStart();
     if (!loaded) return false;
-    const network = $("network").value;
+    const network = currentNetwork();
     const button = $("sign-in");
     const faucetButton = $("faucet");
     button.disabled = true;
@@ -142,8 +379,7 @@
         throw new Error((login.data.error || "sign-in refused") + hint);
       }
       const source = login.data.balanceSource === "faucet" ? " (faucet; finality pending)" : "";
-      $("balance-note").textContent = `${login.data.balance} drops on ${login.data.network}${source}`;
-      $("balance-note").className = "tag";
+      setBalanceNote(`${login.data.balance} drops on ${login.data.network}${source}`);
       await loadSession();
       await uploadWallet();
       return true;
@@ -157,12 +393,74 @@
     }
   };
 
-  $("generate").addEventListener("click", () => {
+  const startFaucet = async ({ address, target = "local" }) => {
+    const network = networkById(currentNetwork());
+    if (!network?.faucet) {
+      setError(`${network?.label || currentNetwork()} has no faucet configured.`);
+      return { state: "refused" };
+    }
+    let baselineDrops = 0;
+    try {
+      baselineDrops = Number((await readBalance(network.id, address)).balanceDrops) || 0;
+    } catch (error) {
+      const message = `Could not read the starting balance before funding: ${error.message}`;
+      if (target === "connected") setConnectError(message);
+      else setError(message);
+      return { state: "refused" };
+    }
+    const id = faucetFlow.id + 1;
+    faucetFlow.id = id;
+    faucetFlow.controller?.abort();
+    const controller = new AbortController();
+    faucetFlow.controller = controller;
+    faucetFlow.target = target;
+    const result = await RBWallet.runFaucetFlow({
+      request: (signal) => requestFaucet(network.id, address, signal),
+      readBalance: (signal) => readBalance(network.id, address, signal),
+      baselineDrops,
+      signal: controller.signal,
+      onState: (state) => {
+        if (faucetFlow.id === id) renderFaucet(state);
+      },
+    });
+    if (faucetFlow.id === id && result.state === "funded") {
+      if (target === "connected") {
+        await refreshConnectedBalance();
+      } else {
+        await signIn();
+      }
+    }
+    return result;
+  };
+
+  $("create-test-wallet").addEventListener("click", async () => {
     setError("");
+    const password = $("wallet-password").value;
+    if (password.length < 8) {
+      setError("Use at least 8 characters for the studio wallet password.");
+      return;
+    }
     const secret = RBWallet.generateKey();
     sessionStorage.setItem(sessionKey, secret);
     $("secret").value = secret;
-    setKeyState();
+    const loaded = setKeyState();
+    if (!loaded) return;
+    try {
+      await downloadKeystore();
+    } catch (error) {
+      setError(`Wallet created, but the keystore download failed: ${error.message}`);
+    }
+    renderFaucet({ state: "requesting" });
+    await startFaucet({ address: loaded.address, target: "local" });
+  });
+
+  $("download-keystore").addEventListener("click", async () => {
+    setError("");
+    try {
+      await downloadKeystore();
+    } catch (error) {
+      setError(error.message);
+    }
   });
 
   $("load-key").addEventListener("click", () => {
@@ -187,40 +485,45 @@
     $("secret").value = "";
     setError("");
     setKeyState();
+    updateFaucet();
   });
 
-  $("network").addEventListener("change", updateFaucet);
+  $("disconnect-wallet").addEventListener("click", disconnectBrowserWallet);
+
+  $("connected-faucet").addEventListener("click", async () => {
+    if (!connected) return;
+    setConnectError("");
+    await startFaucet({ address: connected.address, target: "connected" });
+  });
+
+  $("network").addEventListener("change", () => {
+    faucetFlow.controller?.abort();
+    faucetFlow.id += 1;
+    renderFaucet({ state: "idle" });
+    updateFaucet();
+    void refreshConnectedBalance();
+  });
 
   $("faucet").addEventListener("click", async () => {
     setError("");
     const loaded = validateStart();
     if (!loaded) return;
-    const network = $("network").value;
-    const selected = networkById(network);
-    if (!selected?.writable || !selected?.faucet) {
-      setError(`${selected?.label || network} has no faucet configured.`);
+    await startFaucet({ address: loaded.address, target: "local" });
+  });
+
+  $("faucet-cancel").addEventListener("click", () => {
+    faucetFlow.controller?.abort();
+    faucetFlow.id += 1;
+    renderFaucet({ state: "cancelled" });
+  });
+
+  $("faucet-retry").addEventListener("click", async () => {
+    if (faucetFlow.target === "connected" && connected) {
+      await startFaucet({ address: connected.address, target: "connected" });
       return;
     }
-    const button = $("faucet");
-    button.disabled = true;
-    button.textContent = "Requesting test REV…";
-    try {
-      const response = await fetch("/api/faucet", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ network, address: loaded.address }),
-      }).then(async (r) => ({ ok: r.ok, data: await r.json() }));
-      if (!response.ok) throw new Error(response.data.error || "faucet refused");
-      const amount = Number(response.data.amount || 0).toLocaleString();
-      $("balance-note").textContent = `Faucet sent ${amount} drops; signing in…`;
-      $("balance-note").className = "tag";
-      await signIn();
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      button.disabled = false;
-      button.textContent = "Get test REV";
-    }
+    const loaded = setKeyState();
+    if (loaded) await startFaucet({ address: loaded.address, target: "local" });
   });
 
   $("sign-in").addEventListener("click", signIn);
@@ -252,15 +555,16 @@
     walletReadyFor = null;
     current = null;
     $("session-card").hidden = true;
-    $("balance-note").textContent = "No key loaded";
-    $("balance-note").className = "tag warn";
+    setBalanceNote("No key loaded", true);
     setKeyState();
+    updateFaucet();
   });
 
   Promise.all([loadConfig(), loadSession()])
     .then(() => {
       setKeyState();
       updateFaucet();
+      renderConnectActions();
     })
     .catch((error) => setError(error.message));
 })();

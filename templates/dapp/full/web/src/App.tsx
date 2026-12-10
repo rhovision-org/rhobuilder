@@ -1,3 +1,5 @@
+import WalletAccess from './components/WalletAccess'
+
 const uniqueValue = '__unique_value__'
 
 export default function App() {
@@ -8,9 +10,11 @@ export default function App() {
       <h2>Unique value</h2>
       <p>{uniqueValue}</p>
       <p>
-        Status: <strong>Scaffold</strong>. The chain client and booking flow are not wired
-        yet; the Rholang cells, harness and Lean obligations are scaffolds.
+        Status: <strong>Scaffold</strong>. Wallet access is read-only: it can connect MetaMask or
+        Brave Wallet, derive the rholo address, read the REV balance and request test REV. The
+        booking/chain write flow is not wired yet, and the extension cannot sign rholo deploys.
       </p>
+      <WalletAccess />
     </main>
   )
 }

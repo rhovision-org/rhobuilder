@@ -906,7 +906,16 @@ class ResolveTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_resolve_rhobuilder_prefers_an_executable(self) -> None:
-        script = fake_script(self.directory, "rhobuilder", "exit 0")
+        script = fake_script(
+            self.directory,
+            "rhobuilder",
+            """
+case "$*" in
+  *"--json version"*) echo '{"features":["wallet-address","wallet-balance-address","wallet-fund-address","wallet-export-keystore"]}' ;;
+  *) exit 0 ;;
+esac
+""".strip(),
+        )
         resolved = launch_dsh.resolve_rhobuilder(args_for(rhobuilder=str(script)))
         assert resolved is not None
         self.assertEqual(resolved.kind, "binary")
@@ -925,7 +934,11 @@ class ResolveTests(unittest.TestCase):
         self.assertIn("0.2.2-rc.5", check.detail)
 
     def test_probe_cli_reads_the_json_version(self) -> None:
-        payload = '{"schema":"rhobuilder.version/v1","ok":true,"product":"rhobuilder","version":"0.1.0"}'
+        payload = (
+            '{"schema":"rhobuilder.version/v1","ok":true,"product":"rhobuilder",'
+            '"version":"0.1.0","features":["wallet-address","wallet-balance-address",'
+            '"wallet-fund-address","wallet-export-keystore"]}'
+        )
         script = fake_script(self.directory, "rhobuilder", f"printf '%s' '{payload}'")
         check = launch_dsh._probe_cli(args_for(rhobuilder=str(script)))
         self.assertEqual(check.status, "ok")
@@ -1121,3 +1134,84 @@ class HostedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CliResolutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.release = self.root / "target" / "release" / "rhobuilder"
+        self.debug = self.root / "target" / "debug" / "rhobuilder"
+        for path in (self.release, self.debug):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        fake_script(
+            self.release.parent,
+            "rhobuilder",
+            """
+case "$*" in
+  *"--json version"*) echo '{"product":"rhobuilder","version":"0.1.0"}' ;;
+  *) echo "error: unrecognized subcommand" >&2; exit 2 ;;
+esac
+""".strip(),
+        )
+        fake_script(
+            self.debug.parent,
+            "rhobuilder",
+            """
+case "$*" in
+  *"--json version"*) echo '{"product":"rhobuilder","version":"0.1.0","features":["wallet-address","wallet-balance-address","wallet-fund-address","wallet-export-keystore"]}' ;;
+  *) exit 0 ;;
+esac
+""".strip(),
+        )
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_feature_probe_reads_the_advertised_features(self) -> None:
+        cli = launch_dsh.Command([str(self.debug)], "binary")
+        features = launch_dsh._cli_feature_probe(cli, args_for())
+        self.assertEqual(features, launch_dsh.REQUIRED_CLI_FEATURES)
+
+    def test_choose_cli_skips_a_stale_release_and_names_it(self) -> None:
+        def probe(path: Path):
+            if path == self.release:
+                return False, "missing wallet-export-keystore"
+            return True, ""
+
+        chosen, note = launch_dsh._choose_cli([self.release, self.debug], probe)
+        self.assertEqual(chosen, self.debug)
+        self.assertIn("stale", note)
+        self.assertIn("missing wallet-export-keystore", note)
+
+    def test_choose_cli_reports_when_nothing_is_capable(self) -> None:
+        chosen, note = launch_dsh._choose_cli(
+            [self.release, self.debug], lambda _path: (False, "stale binary")
+        )
+        self.assertIsNone(chosen)
+        self.assertIn("stale binary", note)
+
+    def test_resolve_prefers_the_capable_debug_binary(self) -> None:
+        args = args_for()
+        with mock.patch.object(launch_dsh, "ROOT", self.root), mock.patch.object(
+            launch_dsh, "which", return_value=None
+        ), mock.patch.dict(os.environ, {"RHOBUILDER_BIN": ""}):
+            cli = launch_dsh.resolve_rhobuilder(args)
+            self.assertIsNotNone(cli)
+            self.assertEqual(Path(cli.argv[0]), self.debug.resolve())
+            self.assertIn("stale", getattr(args, "rhobuilder_note", ""))
+            check = launch_dsh._probe_cli(args)
+            self.assertEqual(check.status, "warn")
+            self.assertIn("stale", check.hint or "")
+
+    def test_explicit_stale_binary_is_refused_with_a_rebuild_hint(self) -> None:
+        args = args_for(rhobuilder=str(self.release))
+        with mock.patch.object(launch_dsh, "which", return_value=None), mock.patch.dict(
+            os.environ, {"RHOBUILDER_BIN": ""}
+        ):
+            cli = launch_dsh.resolve_rhobuilder(args)
+            self.assertIsNone(cli)
+            note = getattr(args, "rhobuilder_note", "")
+            self.assertIn("not usable", note)
+            self.assertIn("cargo build --release", note)
+            check = launch_dsh._probe_cli(args)
+            self.assertEqual(check.status, "fail")

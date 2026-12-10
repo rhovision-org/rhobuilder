@@ -1577,6 +1577,8 @@ name = "rhobuilder-chain"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "blake2",
+ "bs58",
  "ctr",
  "getrandom 0.4.3",
  "rcash-sdk",

@@ -1,8 +1,11 @@
 # Public testnet
 
 The all-five baseline is code-complete and dry-run green. **No signed public-testnet
-deploy, faucet spend or consolidation has been executed.** Live execution requires a
-separate explicit campaign approval and a funded key.
+deploy or consolidation has been executed.** The one-click testnet faucet
+(`wallet fund --address`) is a non-deploy, rate-limited funding request explicitly approved
+outside the campaign process; it does not authorize a deploy. Every signed deploy path
+remains gated on a separate explicit campaign approval and a funded key. `baseline fund`
+remains a campaign operation, not the one-click faucet.
 
 ```sh
 make baseline-preflight

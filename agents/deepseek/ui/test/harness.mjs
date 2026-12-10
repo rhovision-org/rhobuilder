@@ -429,6 +429,7 @@ export function loadClient(options = {}) {
     window,
     document,
     location,
+    ethereum: options.ethereum,
     navigator: { onLine: true, ...options.navigator },
     fetch:
       options.fetch ??
