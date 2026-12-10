@@ -204,13 +204,34 @@ function zbase32(data, bitLength) {
   return out;
 }
 
-/** The REV address that controls this public key. */
-export function revAddressOfPublicKey(publicKeyHex) {
-  const pub = publicKeyBytes(publicKeyHex);
-  const eth = hex(keccak_256(pub.slice(1))).slice(-40);
+/** Normalize a 20-byte Ethereum address (with or without 0x) to lowercase hex. */
+export function normalizeEthAddress(value) {
+  const text = String(value ?? "").trim().replace(/^0x/i, "").toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(text)) throw new Error("not a 20-byte Ethereum address");
+  return text;
+}
+
+export function isEthAddress(value) {
+  try {
+    normalizeEthAddress(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The REV address that controls an Ethereum account. */
+export function revAddressOfEthAddress(ethAddress) {
+  const eth = normalizeEthAddress(ethAddress);
   const payload = new Uint8Array([0, 0, 0, 0, ...keccak_256(unhex(eth))]);
   const checksum = blake2b(payload, { dkLen: 32 }).slice(0, 4);
   return base58(new Uint8Array([...payload, ...checksum]));
+}
+
+/** The REV address that controls this public key. */
+export function revAddressOfPublicKey(publicKeyHex) {
+  const pub = publicKeyBytes(publicKeyHex);
+  return revAddressOfEthAddress(hex(keccak_256(pub.slice(1))).slice(-40));
 }
 
 export const revAddressOf = (secretHex) => revAddressOfPublicKey(publicKeyOf(secretHex));
@@ -236,6 +257,155 @@ export function registryUriOfPublicKey(publicKeyHex) {
 }
 
 export const registryUriOf = (secretHex) => registryUriOfPublicKey(publicKeyOf(secretHex));
+
+// EIP-1193 is used for identity only: an account, its derived REV address, a
+// balance and the faucet. It never signs a deploy or the login challenge.
+export function injectedProviderCandidates(root = globalThis) {
+  const injected = root?.ethereum;
+  if (!injected) return [];
+  return Array.isArray(injected.providers) && injected.providers.length > 0
+    ? injected.providers.slice()
+    : [injected];
+}
+
+export function injectedProviderKind(provider) {
+  if (!provider) return "injected";
+  if (provider.isBraveWallet === true) return "brave";
+  if (provider.isMetaMask === true) return "metamask";
+  return "injected";
+}
+
+export function injectedProviderLabel(kind) {
+  return kind === "brave" ? "Brave Wallet" : kind === "metamask" ? "MetaMask" : "Browser wallet";
+}
+
+export function detectInjectedProvider(root = globalThis) {
+  const candidates = injectedProviderCandidates(root);
+  const brave = candidates.find((provider) => provider?.isBraveWallet === true);
+  const metamask = candidates.find(
+    (provider) => provider?.isMetaMask === true && provider?.isBraveWallet !== true,
+  );
+  const provider = brave || metamask || candidates[0] || null;
+  return provider ? { provider, kind: injectedProviderKind(provider) } : null;
+}
+
+export async function requestInjectedAccounts(provider) {
+  if (!provider || typeof provider.request !== "function") {
+    throw new Error("No browser wallet was detected.");
+  }
+  let accounts;
+  try {
+    accounts = await provider.request({ method: "eth_requestAccounts" });
+  } catch (failure) {
+    if (failure?.code === 4001) throw new Error("The wallet request was rejected.");
+    throw new Error(failure?.message || "The wallet could not provide an account.");
+  }
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    throw new Error("The wallet returned no account.");
+  }
+  return String(accounts[0]).toLowerCase();
+}
+
+export function watchInjectedProvider(provider, handlers = {}) {
+  if (!provider || typeof provider.on !== "function") return () => {};
+  const onAccounts = (accounts) => {
+    if (typeof handlers.onAccountsChanged === "function") {
+      handlers.onAccountsChanged(Array.isArray(accounts) ? accounts : []);
+    }
+  };
+  const onChain = (chainId) => {
+    if (typeof handlers.onChainChanged === "function") handlers.onChainChanged(chainId);
+  };
+  provider.on("accountsChanged", onAccounts);
+  provider.on("chainChanged", onChain);
+  return () => {
+    if (typeof provider.removeListener === "function") {
+      provider.removeListener("accountsChanged", onAccounts);
+      provider.removeListener("chainChanged", onChain);
+    }
+  };
+}
+
+export function defaultFaucetSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const finish = () => {
+      if (typeof signal?.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+      resolve();
+    };
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      resolve();
+    };
+    const timer = globalThis.setTimeout(finish, ms);
+    if (typeof signal?.addEventListener === "function") {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+// One faucet click -> accepted -> wait for the balance. A deploy id is never
+// proof of funding; only a balance above the starting balance is.
+export async function runFaucetFlow({
+  request,
+  readBalance,
+  baselineDrops = 0,
+  pollMs = 3000,
+  timeoutMs = 90000,
+  signal,
+  onState,
+  now = () => Date.now(),
+  sleep = defaultFaucetSleep,
+}) {
+  const emit = (state, detail = {}) => {
+    if (typeof onState === "function") onState({ state, ...detail });
+  };
+  const started = now();
+  emit("requesting");
+  let accepted;
+  try {
+    accepted = await request();
+  } catch (failure) {
+    if (Number.isFinite(failure?.retryAfter)) {
+      emit("rate_limited", { retryAfter: failure.retryAfter });
+      return { state: "rate_limited", retryAfter: failure.retryAfter };
+    }
+    emit("refused", { error: failure?.message || "The faucet refused the request." });
+    return { state: "refused", error: failure?.message || "" };
+  }
+  emit("accepted", { deployId: accepted?.deployId, amount: accepted?.amount });
+  for (;;) {
+    if (signal?.aborted) {
+      emit("cancelled");
+      return { state: "cancelled" };
+    }
+    if (now() - started >= timeoutMs) {
+      emit("timeout");
+      return { state: "timeout" };
+    }
+    await sleep(pollMs, signal);
+    if (signal?.aborted) {
+      emit("cancelled");
+      return { state: "cancelled" };
+    }
+    let value;
+    try {
+      value = await readBalance();
+    } catch {
+      value = undefined;
+    }
+    const drops = Number(value?.balanceDrops ?? value);
+    if (Number.isFinite(drops) && drops > Number(baselineDrops)) {
+      emit("funded", { drops });
+      return { state: "funded", drops };
+    }
+  }
+}
 
 /** Sign the server's login challenge. Compact 64-byte signature, hex encoded. */
 export function signChallenge(secretHex, challenge) {

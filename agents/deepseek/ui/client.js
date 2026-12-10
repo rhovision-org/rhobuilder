@@ -2035,10 +2035,23 @@ function useProviderSetupVersion() {
 
 const SETUP_PROBE_TIMEOUT_MS = 8000
 
-function withTimeout(value, ms, label, timers = { setTimeout, clearTimeout }) {
+function withTimeout(value, ms, label, timers) {
+  // Browser timer functions are Web IDL operations: calling one with an
+  // arbitrary receiver (for example `timers.setTimeout(...)`) throws
+  // "Illegal invocation". Route the default path through closures over
+  // `globalThis` so the receiver is always the window; injected timers stay
+  // method calls so the tests can supply a fake clock.
+  const setTimer =
+    timers && typeof timers.setTimeout === 'function'
+      ? (fn, delay) => timers.setTimeout(fn, delay)
+      : (fn, delay) => globalThis.setTimeout(fn, delay)
+  const clearTimer =
+    timers && typeof timers.clearTimeout === 'function'
+      ? (id) => timers.clearTimeout(id)
+      : (id) => globalThis.clearTimeout(id)
   return new Promise((resolve, reject) => {
     let settled = false
-    const timer = timers.setTimeout(() => {
+    const timer = setTimer(() => {
       if (settled) return
       settled = true
       reject(new Error(`${label} did not answer within ${Math.round(ms / 1000)} seconds.`))
@@ -2047,13 +2060,13 @@ function withTimeout(value, ms, label, timers = { setTimeout, clearTimeout }) {
       (result) => {
         if (settled) return
         settled = true
-        timers.clearTimeout(timer)
+        clearTimer(timer)
         resolve(result)
       },
       (failure) => {
         if (settled) return
         settled = true
-        timers.clearTimeout(timer)
+        clearTimer(timer)
         reject(failure)
       },
     )
@@ -2270,16 +2283,16 @@ function setupNeeds(input = {}) {
   else if (providerNeeded) title = 'Connect a model provider'
   else if (missingWallet) title = 'Set up deploy wallet'
   let subtitle =
-    'Manage the provider key and the local deploy wallet. A configured but locked wallet never blocks chat.'
+    'Two independent paths: an AI model provider (API key) and a crypto wallet (rholo REV). A configured but locked wallet never blocks chat.'
   if (providerNeeded && missingWallet) {
     subtitle =
-      'Step 1: connect a model provider. Step 2: create a local deploy wallet. You can skip either; readiness stays honest.'
+      'Two independent paths: connect an AI model provider with an API key, and set up a crypto wallet. Either can be skipped; readiness stays honest.'
   } else if (providerNeeded) {
     subtitle =
-      'The composer stays blocked until a model is available. You can skip for now.'
+      'The composer stays blocked until a model is available. The crypto wallet path is independent and still works.'
   } else if (missingWallet) {
     subtitle =
-      'Chat works without a wallet. Create one to plan and sign testnet deploys.'
+      'Chat works without a wallet. Set one up to see balances and sign testnet deploys.'
   }
   return {
     open,
@@ -2371,6 +2384,8 @@ function defaultSelection(state) {
 function walletError(value, fallback) {
   const error = new Error(value?.error || fallback)
   if (typeof value?.hint === 'string' && value.hint) error.hint = value.hint
+  if (typeof value?.kind === 'string' && value.kind) error.kind = value.kind
+  if (Number.isFinite(value?.retryAfter)) error.retryAfter = value.retryAfter
   return error
 }
 
@@ -2380,11 +2395,12 @@ function failureText(failure, fallback) {
   return `${message}${hint}`
 }
 
-function walletPost(path, body) {
+function walletPost(path, body, options = {}) {
   return studioFetch(`/rhobuilder/api${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    ...options,
   }).then(async (response) => {
     const value = await response.json().catch(() => ({}))
     if (!response.ok || value?.ok === false) {
@@ -2407,6 +2423,225 @@ function loadWallet(network, balance = true) {
   )
 }
 
+function loadAddressBalance(network, address, signal) {
+  const query = `network=${encodeURIComponent(network)}&address=${encodeURIComponent(address)}`
+  return studioFetch(`/rhobuilder/api/wallet/balance?${query}`, { signal }).then(
+    async (response) => {
+      const value = await response.json().catch(() => ({}))
+      if (!response.ok || value?.ok === false) {
+        throw walletError(value, `balance is unavailable (${response.status})`)
+      }
+      return value
+    },
+  )
+}
+
+function connectWalletAddress(ethAddress) {
+  return walletPost('/wallet/connect', { ethAddress })
+}
+
+function fundAddress(network, address) {
+  return walletPost('/wallet/fund-address', { network, address, confirm: true })
+}
+
+function exportKeystore() {
+  return walletPost('/wallet/export-keystore', {})
+}
+
+// EIP-1193 discovery. The extension supplies only an account; rhobuilder derives
+// the REV address and never asks it to sign. EIP-6963 lets two installed wallets
+// announce themselves; `window.ethereum` is the fallback.
+function injectedProviderCandidates(root = globalThis) {
+  const injected = root?.ethereum
+  if (!injected) return []
+  return Array.isArray(injected.providers) && injected.providers.length > 0
+    ? injected.providers.slice()
+    : [injected]
+}
+
+function injectedProviderKind(provider) {
+  if (!provider) return 'injected'
+  // Brave also sets isMetaMask, so check isBraveWallet first.
+  if (provider.isBraveWallet === true) return 'brave'
+  if (provider.isMetaMask === true) return 'metamask'
+  return 'injected'
+}
+
+function injectedProviderLabel(kind) {
+  return kind === 'brave' ? 'Brave Wallet' : kind === 'metamask' ? 'MetaMask' : 'Browser wallet'
+}
+
+function pickInjectedProvider(root = globalThis) {
+  const candidates = injectedProviderCandidates(root)
+  const brave = candidates.find((provider) => provider?.isBraveWallet === true)
+  const metamask = candidates.find(
+    (provider) => provider?.isMetaMask === true && provider?.isBraveWallet !== true,
+  )
+  const provider = brave || metamask || candidates[0] || null
+  return provider ? { provider, kind: injectedProviderKind(provider) } : null
+}
+
+async function requestInjectedAccounts(provider) {
+  if (!provider || typeof provider.request !== 'function') {
+    throw new Error('No browser wallet was detected.')
+  }
+  let accounts
+  try {
+    accounts = await provider.request({ method: 'eth_requestAccounts' })
+  } catch (failure) {
+    if (failure?.code === 4001) throw new Error('The wallet request was rejected.')
+    throw new Error(failure?.message || 'The wallet could not provide an account.')
+  }
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    throw new Error('The wallet returned no account.')
+  }
+  return String(accounts[0]).toLowerCase()
+}
+
+function watchInjectedProvider(provider, handlers = {}) {
+  if (!provider || typeof provider.on !== 'function') return () => {}
+  const onAccounts = (accounts) => {
+    if (typeof handlers.onAccountsChanged === 'function') {
+      handlers.onAccountsChanged(Array.isArray(accounts) ? accounts : [])
+    }
+  }
+  const onChain = (chainId) => {
+    if (typeof handlers.onChainChanged === 'function') handlers.onChainChanged(chainId)
+  }
+  provider.on('accountsChanged', onAccounts)
+  provider.on('chainChanged', onChain)
+  return () => {
+    if (typeof provider.removeListener === 'function') {
+      provider.removeListener('accountsChanged', onAccounts)
+      provider.removeListener('chainChanged', onChain)
+    }
+  }
+}
+
+function downloadKeystoreDocument(document, filename) {
+  if (
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function' ||
+    !globalThis.document?.createElement
+  ) {
+    return false
+  }
+  const blob = new Blob([document], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = globalThis.document.createElement('a')
+  anchor.href = url
+  anchor.download = filename || 'keystore.json'
+  anchor.rel = 'noopener'
+  anchor.click()
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 0)
+  return true
+}
+
+function defaultFaucetSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    const finish = () => {
+      if (typeof signal?.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort)
+      }
+      resolve()
+    }
+    const onAbort = () => {
+      globalThis.clearTimeout(timer)
+      resolve()
+    }
+    const timer = globalThis.setTimeout(finish, ms)
+    if (typeof signal?.addEventListener === 'function') {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+  })
+}
+
+// One faucet click -> accepted -> wait for the balance. A deploy id is not
+// proof of funding; only an observed balance above the starting balance is.
+async function runFaucetFlow({
+  request,
+  readBalance,
+  baselineDrops = 0,
+  pollMs = 3000,
+  timeoutMs = 90000,
+  signal,
+  onState,
+  now = () => Date.now(),
+  sleep = defaultFaucetSleep,
+}) {
+  const emit = (state, detail = {}) => {
+    if (typeof onState === 'function') onState({ state, ...detail })
+  }
+  const started = now()
+  emit('requesting')
+  let accepted
+  try {
+    accepted = await request()
+  } catch (failure) {
+    if (Number.isFinite(failure?.retryAfter)) {
+      emit('rate_limited', { retryAfter: failure.retryAfter })
+      return { state: 'rate_limited', retryAfter: failure.retryAfter }
+    }
+    emit('refused', { error: failure?.message || 'The faucet refused the request.' })
+    return { state: 'refused', error: failure?.message || '' }
+  }
+  emit('accepted', { deployId: accepted?.deployId, amount: accepted?.amount })
+  for (;;) {
+    if (signal?.aborted) {
+      emit('cancelled')
+      return { state: 'cancelled' }
+    }
+    if (now() - started >= timeoutMs) {
+      emit('timeout')
+      return { state: 'timeout' }
+    }
+    await sleep(pollMs, signal)
+    if (signal?.aborted) {
+      emit('cancelled')
+      return { state: 'cancelled' }
+    }
+    let value
+    try {
+      value = await readBalance()
+    } catch {
+      value = undefined
+    }
+    const drops = Number(value?.balanceDrops ?? value)
+    if (Number.isFinite(drops) && drops > Number(baselineDrops)) {
+      emit('funded', { drops })
+      return { state: 'funded', drops }
+    }
+  }
+}
+
+function faucetCopy(state, detail = {}) {
+  switch (state) {
+    case 'requesting':
+      return 'Requesting test REV…'
+    case 'accepted':
+      return detail.deployId
+        ? `Faucet accepted (deploy ${String(detail.deployId).slice(0, 12)}…). Waiting for the balance…`
+        : 'Faucet accepted. Waiting for the balance…'
+    case 'funded':
+      return `Funded: ${(Number(detail.drops) / 100000000).toFixed(2)} REV.`
+    case 'timeout':
+      return 'The faucet accepted the request, but the balance has not appeared yet. Retry, or check the address later.'
+    case 'rate_limited':
+      return `Faucet rate-limited. Retry in ${detail.retryAfter || 60}s.`
+    case 'refused':
+      return `Faucet refused: ${detail.error || 'try again later'}`
+    case 'cancelled':
+      return 'Faucet request cancelled.'
+    default:
+      return ''
+  }
+}
+
 const WALLET_EMPTY = {
   configured: false,
   locked: true,
@@ -2420,7 +2655,9 @@ const WALLET_EMPTY = {
 function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provider' }) {
   const [wallet, setWallet] = React.useState({ ...WALLET_EMPTY, ...(initial || {}) })
   const [network, setNetwork] = React.useState('testnet')
-  const [mode, setMode] = React.useState(focus === 'wallet' ? 'create' : 'unlock')
+  const [mode, setMode] = React.useState(
+    focus === 'wallet' || initial?.configured !== true ? 'create' : 'unlock',
+  )
   const [password, setPassword] = React.useState('')
   const [confirmPassword, setConfirmPassword] = React.useState('')
   const [keystore, setKeystore] = React.useState('')
@@ -2431,6 +2668,13 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState(undefined)
   const [notice, setNotice] = React.useState('')
+  const [connected, setConnected] = React.useState(null)
+  const [connectError, setConnectError] = React.useState('')
+  const [connectedBalance, setConnectedBalance] = React.useState(null)
+  const [faucet, setFaucet] = React.useState({ state: 'idle' })
+  const [faucetTarget, setFaucetTarget] = React.useState('deploy')
+  const [keystoreDocument, setKeystoreDocument] = React.useState(null)
+  const faucetFlow = React.useRef({ id: 0, controller: null })
 
   const refresh = async () => {
     try {
@@ -2448,6 +2692,10 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   React.useEffect(() => {
     void refresh()
   }, [network])
+
+  React.useEffect(() => {
+    if (wallet.configured) setMode('unlock')
+  }, [wallet.configured])
 
   React.useEffect(() => {
     const tenantNetwork = wallet.tenant?.network
@@ -2472,6 +2720,186 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       setError(failureText(failure, 'The wallet action failed.'))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const refreshConnected = async () => {
+    if (!connected?.address) return
+    try {
+      setConnectedBalance(await loadAddressBalance(network, connected.address))
+    } catch (failure) {
+      setConnectedBalance({ error: failureText(failure, 'Balance unavailable.') })
+    }
+  }
+
+  React.useEffect(() => {
+    void refreshConnected()
+  }, [network, connected?.address])
+
+  const connectBrowserWallet = async (selected) => {
+    setConnectError('')
+    const detected = selected?.provider
+      ? { provider: selected.provider, kind: selected.kind }
+      : pickInjectedProvider(globalThis)
+    if (!detected) {
+      setConnectError(
+        'No MetaMask or Brave Wallet was detected. Install one, or create a test wallet below.',
+      )
+      return
+    }
+    try {
+      const ethAddress = await requestInjectedAccounts(detected.provider)
+      const value = await connectWalletAddress(ethAddress)
+      setConnected({
+        ethAddress: value.ethAddress || ethAddress,
+        address: value.address,
+        kind: detected.kind,
+      })
+      setConnectedBalance(null)
+    } catch (failure) {
+      setConnectError(failureText(failure, 'The browser wallet could not be connected.'))
+    }
+  }
+
+  const disconnectBrowserWallet = () => {
+    setConnected(null)
+    setConnectedBalance(null)
+    setConnectError('')
+  }
+
+  React.useEffect(() => {
+    const detected = pickInjectedProvider(globalThis)
+    if (!detected) return undefined
+    return watchInjectedProvider(detected.provider, {
+      onAccountsChanged: (accounts) => {
+        if (!accounts.length) {
+          disconnectBrowserWallet()
+          return
+        }
+        const ethAddress = String(accounts[0]).toLowerCase()
+        void connectWalletAddress(ethAddress)
+          .then((value) => {
+            setConnected({
+              ethAddress: value.ethAddress || ethAddress,
+              address: value.address,
+              kind: detected.kind,
+            })
+          })
+          .catch((failure) =>
+            setConnectError(failureText(failure, 'The browser wallet account changed.')),
+          )
+      },
+      onChainChanged: () =>
+        setConnectError(
+          'The browser wallet changed its EVM chain. The rholo network selector is separate.',
+        ),
+    })
+  }, [network])
+
+  const cancelFaucet = () => {
+    faucetFlow.current.controller?.abort()
+    faucetFlow.current.id += 1
+    setFaucet({ state: 'cancelled' })
+  }
+
+  const startFaucet = async ({ request, readBalance, baselineDrops }) => {
+    const id = faucetFlow.current.id + 1
+    faucetFlow.current.id = id
+    faucetFlow.current.controller?.abort()
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    faucetFlow.current.controller = controller
+    const result = await runFaucetFlow({
+      request,
+      readBalance,
+      baselineDrops: Number(baselineDrops) || 0,
+      signal: controller?.signal,
+      onState: (next) => {
+        if (faucetFlow.current.id === id) setFaucet(next)
+      },
+    })
+    if (faucetFlow.current.id === id) {
+      setFaucet((current) => (current.state === 'idle' ? { state: result.state } : current))
+      if (result.state === 'funded') {
+        void refresh()
+        void refreshConnected()
+      }
+    }
+    return result
+  }
+
+  const faucetConnected = () => {
+    if (!connected?.address) return undefined
+    setFaucetTarget('connected')
+    return startFaucet({
+      request: () => fundAddress(network, connected.address),
+      readBalance: async () =>
+        (await loadAddressBalance(network, connected.address)).balanceDrops,
+      baselineDrops: Number(connectedBalance?.balanceDrops) || 0,
+    })
+  }
+
+  const createTestWallet = async () => {
+    if (password.length < 8) {
+      setError('Use at least 8 characters for the wallet password.')
+      return
+    }
+    if (password !== confirmPassword) {
+      setError('The wallet passwords do not match.')
+      return
+    }
+    setBusy(true)
+    setError(undefined)
+    setNotice('')
+    let downloaded = false
+    try {
+      const created = await walletPost('/wallet/create', { password })
+      let backup = null
+      try {
+        const exported = await exportKeystore()
+        backup = {
+          document: exported.document,
+          filename: exported.filename || `rhobuilder-${created.address}.json`,
+        }
+        setKeystoreDocument(backup)
+        downloaded = downloadKeystoreDocument(backup.document, backup.filename)
+      } catch (failure) {
+        setNotice(
+          `Wallet created, but the keystore backup failed: ${failureText(failure, 'export failed')}`,
+        )
+      }
+      setPassword('')
+      setConfirmPassword('')
+      const next = await refresh()
+      if (onChanged) onChanged(next)
+      if (!backup) {
+        setBusy(false)
+        return
+      }
+      if (!downloaded) {
+        setNotice(
+          'Wallet created. Download the encrypted keystore backup below before requesting test REV.',
+        )
+        setBusy(false)
+        return
+      }
+      setNotice('Keystore downloaded. Requesting test REV…')
+    } catch (failure) {
+      setError(failureText(failure, 'The test wallet could not be created.'))
+      setBusy(false)
+      return
+    }
+    setBusy(false)
+    await startFaucet({
+      request: () => walletPost('/wallet/fund', { network, confirm: true }),
+      readBalance: async () => (await loadWallet(network)).balance?.balanceDrops ?? 0,
+      baselineDrops: 0,
+    })
+  }
+
+  const reDownloadKeystore = () => {
+    if (!keystoreDocument) return
+    if (!downloadKeystoreDocument(keystoreDocument.document, keystoreDocument.filename)) {
+      setError('The browser blocked the download. Allow downloads for this studio and try again.')
     }
   }
 
@@ -2535,11 +2963,15 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   }
 
   const lock = () => run(() => walletPost('/wallet/lock', {}), 'Wallet locked.')
-  const fund = () =>
-    run(
-      () => walletPost('/wallet/fund', { network, confirm: true }),
-      'Faucet request submitted. Refresh the balance in a moment.',
-    )
+  const fund = () => {
+    setFaucetTarget('deploy')
+    return startFaucet({
+      request: () => walletPost('/wallet/fund', { network, confirm: true }),
+      readBalance: async () => (await loadWallet(network)).balance?.balanceDrops ?? 0,
+      baselineDrops: Number(wallet.balance?.balanceDrops) || 0,
+    })
+  }
+  const retryFaucet = () => (faucetTarget === 'connected' ? faucetConnected() : fund())
   const planDeploy = () => {
     if (!project.trim()) {
       setError('Enter the project path inside the workspace.')
@@ -2570,6 +3002,16 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
 
   const selected = wallet.networks?.find((item) => item.name === network)
   const disabledNetwork = selected && (selected.deploy === 'refused' || selected.status === 'unavailable')
+  const injectedCandidates = (() => {
+    const seen = new Set()
+    return injectedProviderCandidates(globalThis)
+      .map((provider) => ({ provider, kind: injectedProviderKind(provider) }))
+      .filter((item) => {
+        if (seen.has(item.kind)) return false
+        seen.add(item.kind)
+        return true
+      })
+  })()
   const unlocked = wallet.configured && !wallet.locked
   const field = {
     width: '100%',
@@ -2613,6 +3055,179 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
       ),
     notice &&
       h('p', { style: { color: OK, margin: '6px 0 0', fontSize: 13 } }, notice),
+    (wallet.networks || []).length > 0 &&
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            marginTop: 8,
+          },
+        },
+        h('span', { style: { ...MUTED_TEXT, fontSize: 12 } }, 'rholo network'),
+        h(
+          'select',
+          {
+            'aria-label': 'rholo network',
+            value: network,
+            onChange: (event) => {
+              setNetwork(event.target.value)
+              setPlan(null)
+              setResult(null)
+              setFaucet({ state: 'idle' })
+            },
+            style: { ...field, flex: '0 1 160px' },
+          },
+          (wallet.networks || []).map((item) =>
+            h(
+              'option',
+              {
+                key: item.name,
+                value: item.name,
+                disabled: item.deploy === 'refused' || item.status === 'unavailable',
+                title:
+                  item.deploy === 'refused'
+                    ? item.reason || 'Deploys are refused on this network.'
+                    : item.status === 'unavailable'
+                      ? 'This network is unavailable in the current profile.'
+                      : undefined,
+              },
+              `${item.name}${item.status === 'unavailable' ? ' (unavailable)' : ''}`,
+            ),
+          ),
+        ),
+      ),
+    h(
+      'div',
+      {
+        style: {
+          display: 'grid',
+          gap: 8,
+          marginTop: 8,
+          padding: 10,
+          borderRadius: 8,
+          border: `1px solid ${BORDER}`,
+        },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+        h('strong', { style: { fontSize: 13 } }, 'Connected wallet (read-only)'),
+        connected && h(Badge, { tone: 'ok' }, injectedProviderLabel(connected.kind)),
+      ),
+      connected
+        ? h(
+            'div',
+            { style: { display: 'grid', gap: 6 } },
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: 0, fontSize: 12 } },
+              `Ethereum ${connected.ethAddress}`,
+            ),
+            h(
+              'code',
+              { style: { fontSize: 12, wordBreak: 'break-all' } },
+              connected.address,
+            ),
+            h(CopyButton, {
+              text: connected.address,
+              label: 'Copy REV address',
+              style: { ...BUTTON, padding: '4px 8px', fontSize: 12 },
+            }),
+            h(
+              'p',
+              { style: { margin: 0, fontSize: 13 } },
+              connectedBalance?.balanceDrops != null
+                ? `${connectedBalance.balanceRev} REV`
+                : connectedBalance?.error || 'Balance loading…',
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+              network === 'testnet' &&
+                action(
+                  'Request testnet faucet',
+                  faucetConnected,
+                  false,
+                  busy ||
+                    faucet.state === 'requesting' ||
+                    faucet.state === 'accepted',
+                ),
+              network === 'devnet' &&
+                h(
+                  'span',
+                  { style: { ...MUTED_TEXT, fontSize: 12, alignSelf: 'center' } },
+                  'Devnet funding needs the deploy wallet.',
+                ),
+              action('Disconnect', disconnectBrowserWallet),
+            ),
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
+              'Connected wallets can view identity, balance and request test REV. MetaMask and Brave cannot sign rholo deploys or move REV.',
+            ),
+          )
+        : h(
+            'div',
+            { style: { display: 'grid', gap: 6 } },
+            h(
+              'p',
+              { style: { ...MUTED_TEXT, margin: 0, fontSize: 12 } },
+              'Connect MetaMask or Brave Wallet to see the matching rholo address and balance. This is read-only; the extension cannot sign rholo deploys.',
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+              injectedCandidates.length > 0
+                ? injectedCandidates.map((item) =>
+                    action(
+                      `Connect ${injectedProviderLabel(item.kind)}`,
+                      () => connectBrowserWallet(item),
+                    ),
+                  )
+                : action('Connect MetaMask or Brave Wallet', () => connectBrowserWallet()),
+            ),
+          ),
+      connectError &&
+        h(
+          'p',
+          {
+            role: 'alert',
+            style: { color: ERROR, margin: 0, fontSize: 12, ...WRAP_TEXT },
+          },
+          connectError,
+        ),
+    ),
+    faucet.state !== 'idle' &&
+      h(
+        'div',
+        {
+          role: 'status',
+          'aria-live': 'polite',
+          style: {
+            display: 'flex',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            marginTop: 8,
+            padding: 8,
+            borderRadius: 8,
+            border: `1px solid ${BORDER}`,
+          },
+        },
+        h('span', { style: { fontSize: 12 } }, faucetCopy(faucet.state, faucet)),
+        (faucet.state === 'requesting' ||
+          faucet.state === 'accepted' ||
+          faucet.state === 'waiting') &&
+          h('button', { type: 'button', style: BUTTON, onClick: cancelFaucet }, 'Cancel'),
+        (faucet.state === 'timeout' ||
+          faucet.state === 'rate_limited' ||
+          faucet.state === 'refused') &&
+          h('button', { type: 'button', style: BUTTON, onClick: retryFaucet }, 'Retry'),
+      ),
     wallet.tenant?.address &&
       h(
         'p',
@@ -2715,36 +3330,6 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               h(
                 'div',
                 { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-                h(
-                  'select',
-                  {
-                    'aria-label': 'Network',
-                    value: network,
-                    onChange: (event) => {
-                      setNetwork(event.target.value)
-                      setPlan(null)
-                      setResult(null)
-                    },
-                    style: { ...field, flex: '0 1 160px' },
-                  },
-                  (wallet.networks || []).map((item) =>
-                    h(
-                      'option',
-                      {
-                        key: item.name,
-                        value: item.name,
-                        disabled: item.deploy === 'refused' || item.status === 'unavailable',
-                        title:
-                          item.deploy === 'refused'
-                            ? 'Deploys are refused on this network.'
-                            : item.status === 'unavailable'
-                              ? 'This network is unavailable in the current profile.'
-                              : undefined,
-                      },
-                      `${item.name}${item.status === 'unavailable' ? ' (unavailable)' : ''}`,
-                    ),
-                  ),
-                ),
                 h(
                   'strong',
                   { style: { fontSize: 14 } },
@@ -2866,7 +3451,12 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
                 onChange: (event) => setConfirmPassword(event.target.value),
                 style: field,
               }),
-              action('Create encrypted wallet', create, true),
+              action('Create test wallet & get test REV', createTestWallet, true),
+              h(
+                'p',
+                { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
+                'A V3 keystore backup downloads before the faucet request. The keystore uses this password; without it the backup is useless.',
+              ),
             ),
           mode === 'import' &&
             h(
@@ -2916,6 +3506,25 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
               action('Import and encrypt', importWallet, true),
             ),
         ),
+    keystoreDocument &&
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            marginTop: 8,
+          },
+        },
+        action('Download encrypted keystore', reDownloadKeystore),
+        h(
+          'span',
+          { style: { ...MUTED_TEXT, fontSize: 11 } },
+          keystoreDocument.filename,
+        ),
+      ),
     h(
       'p',
       { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
@@ -2924,14 +3533,26 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
   )
 }
 
-function ProvidersEmptyDialog({ error, onRetry, onSkip }) {
-  const focusRef = useDialogFocus({ onClose: onSkip })
+function ProvidersEmptyDialog({
+  ctx,
+  error,
+  wallet,
+  walletMissing = false,
+  focus = 'provider',
+  showProvider = true,
+  onRetry,
+  onSkipProvider,
+  onClose,
+  onSkipWallet,
+  onWalletChanged,
+}) {
+  const focusRef = useDialogFocus({ onClose })
   return h(
     'div',
     {
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': 'Connect a model provider',
+      'aria-label': 'Finish studio setup',
       ref: focusRef,
       tabIndex: -1,
       style: {
@@ -2946,20 +3567,78 @@ function ProvidersEmptyDialog({ error, onRetry, onSkip }) {
     },
     h(
       'div',
-      { style: { ...CARD, width: '100%', maxWidth: 460 } },
-      h('h2', { style: { margin: 0, fontSize: 18 } }, 'Connect a model provider'),
+      {
+        style: {
+          ...CARD,
+          width: '100%',
+          maxWidth: 560,
+          maxHeight: '90vh',
+          overflow: 'auto',
+          display: 'grid',
+          gap: 10,
+        },
+      },
+      h('h2', { style: { margin: 0, fontSize: 18 } }, 'Finish studio setup'),
       h(
         'p',
-        { style: { ...MUTED_TEXT, margin: '8px 0 12px' } },
-        error || 'Provider declarations could not load.',
+        { style: { ...MUTED_TEXT, margin: 0 } },
+        'Two independent paths: connect an AI model provider with an API key, and set up a crypto wallet. The provider declarations failed to load, but the wallet path below still works. You can skip either path.',
       ),
-      h(
+      showProvider &&
+        h(
         'div',
-        { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-        h('button', { type: 'button', style: BUTTON, onClick: onRetry }, 'Retry'),
-        h('button', { type: 'button', style: BUTTON, onClick: onSkip }, 'Skip setup'),
-        h('button', { type: 'button', style: BUTTON, onClick: onSkip }, 'Close'),
+        {
+          style: {
+            display: 'grid',
+            gap: 8,
+            padding: 10,
+            borderRadius: 8,
+            border: `1px solid ${BORDER}`,
+          },
+        },
+        h(Badge, { tone: 'warn' }, 'AI provider (API key)'),
+        h(
+          'p',
+          { role: 'alert', style: { color: ERROR, margin: 0, fontSize: 12, ...WRAP_TEXT } },
+          error || 'Provider declarations could not load.',
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+          h('button', { type: 'button', style: BUTTON, onClick: onRetry }, 'Retry provider declarations'),
+          onSkipProvider &&
+            h(
+              'button',
+              { type: 'button', style: BUTTON, onClick: onSkipProvider },
+              'Skip provider for now',
+            ),
+          onClose &&
+            h(
+              'button',
+              { type: 'button', style: BUTTON, onClick: onClose },
+              'Close',
+            ),
+        ),
       ),
+      h(WalletCard, {
+        ctx,
+        compact: true,
+        initial: wallet,
+        focus,
+        onChanged: onWalletChanged,
+      }),
+      onSkipWallet &&
+        h(
+          'button',
+          { type: 'button', style: BUTTON, onClick: onSkipWallet },
+          'Skip wallet for now',
+        ),
+      walletMissing &&
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: 0, fontSize: 11 } },
+          'Deploy is optional now; readiness keeps a wallet warning until one exists.',
+        ),
     ),
   )
 }
@@ -5744,6 +6423,16 @@ window.__ModuleLoader__.load({
         ConnectionNotice,
         ConnectionNoticeView,
         withTimeout,
+        runFaucetFlow,
+        faucetCopy,
+        loadAddressBalance,
+        pickInjectedProvider,
+        injectedProviderKind,
+        injectedProviderLabel,
+        requestInjectedAccounts,
+        watchInjectedProvider,
+        downloadKeystoreDocument,
+        ProvidersEmptyDialog,
         callWithin,
         SetupDialog,
         validEndpoint,
@@ -6017,6 +6706,12 @@ window.__ModuleLoader__.load({
             setNotice('')
             closeProviderSetup()
           }
+          const skipProvider = () => {
+            setDismissed(true)
+            setNotice(
+              'Provider skipped for now; readiness keeps a warning until one is configured.',
+            )
+          }
           const skipWallet = () => {
             setWalletDismissed(true)
             if (!needs.providerNeeded) {
@@ -6145,9 +6840,17 @@ window.__ModuleLoader__.load({
           if (!needs.open) return null
           if (providers.length === 0) {
             return h(ProvidersEmptyDialog, {
+              ctx,
               error: probe.error || error,
+              wallet: probe.wallet,
+              walletMissing: needs.walletMissing,
+              focus,
+              showProvider: dismissed !== true,
               onRetry: retry,
-              onSkip: skip,
+              onSkipProvider: skipProvider,
+              onClose: skip,
+              onSkipWallet: needs.walletMissing ? skipWallet : undefined,
+              onWalletChanged,
             })
           }
           return h(SetupDialog, {

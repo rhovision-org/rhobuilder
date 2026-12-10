@@ -26,7 +26,7 @@ The main risks are:
 | Surface | May do | Must not do |
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
-| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate, clear this browser's DSH cookie on an explicit sign-out | Hold a plaintext key, sign directly, transfer REV, apply a scaffold, bypass the deploy plan/confirmation, rotate the launch token or sign out another browser |
+| Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, connect an injected EIP-1193 wallet read-only (identity, balance, faucet), manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate, clear this browser's DSH cookie on an explicit sign-out | Hold a plaintext key, sign directly (including asking an extension to sign a deploy, challenge or transaction), transfer REV, apply a scaffold, bypass the deploy plan/confirmation, rotate the launch token or sign out another browser |
 | DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
@@ -42,6 +42,14 @@ The main risks are:
   persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. In a
   REV-gated gateway deployment the browser encrypts the sign-in key and uploads only the V3
   ciphertext; the gateway never sees the key or password. See [Wallet and deploys](wallet.md).
+- A read-only EIP-1193 connection is allowed: the studio calls `eth_requestAccounts`,
+  derives the matching REV address, reads the balance and requests the testnet faucet. It
+  never asks the extension to sign a deploy, a challenge or a transaction. Deploy signing
+  remains CLI-only, because MetaMask/Brave produce EIP-191/712 signatures rather than
+  rholo's DER-over-BLAKE2b D-1 signature.
+- An explicit, user-initiated `wallet export-keystore` may return the deployer key's
+  standard V3 ciphertext (encrypted with the wallet password) with `no-store`; it is never
+  logged, never included in general wallet state, and the host never decrypts the key.
 - Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
   `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
   path, never the key or a masked preview.

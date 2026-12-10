@@ -47,26 +47,61 @@
         <select id="network"></select>
       </label>
 
+      <div class="key-box" id="browser-wallet">
+        <div class="key-head">
+          <span>Browser wallet (read-only)</span>
+          <span class="tag" id="connected-kind" hidden></span>
+        </div>
+        <p class="hint">Connect MetaMask or Brave Wallet to see the matching rholo address and
+          balance, and to request test REV. Read-only: the extension cannot sign rholo deploys
+          or this sign-in.</p>
+        <div class="actions" id="connect-actions"></div>
+        <div class="actions">
+          <button class="button ghost" id="disconnect-wallet" type="button" hidden>
+            Disconnect
+          </button>
+        </div>
+        <p class="mono" id="connected-address" hidden></p>
+        <p class="mono" id="connected-balance" hidden></p>
+        <div class="actions">
+          <button class="button" id="connected-faucet" type="button" hidden>
+            Request test REV
+          </button>
+        </div>
+        <p class="error" id="connect-error" role="alert"></p>
+      </div>
+
       <div class="key-box">
         <div class="key-head">
-          <span>Your secp256k1 key</span>
-          <button class="button small" id="generate" type="button">Generate test key</button>
+          <span>Local key / generated test wallet</span>
         </div>
-        <p class="hint">The key stays in this browser tab. It is never sent to the gateway.
-          On testnet or playground, use <strong>Get test REV</strong> to fund this address
-          and continue automatically. Generate a key only for testing; import a funded key
-          to use REV you already hold.</p>
-        <textarea id="secret" spellcheck="false" autocomplete="off"
-          placeholder="64-hex secp256k1 secret, or press Generate"></textarea>
+        <p class="hint">Create a fresh test wallet in one click: the browser generates the key,
+          downloads an encrypted keystore backup, and requests test REV. The key stays in this
+          tab; the gateway never sees it. Import a funded key below to use REV you already hold.</p>
         <div class="actions">
-          <button class="button" id="load-key" type="button">Use this key</button>
-          <button class="button ghost" id="clear-key" type="button">Clear</button>
+          <button class="button primary" id="create-test-wallet" type="button">
+            Create test wallet &amp; get test REV
+          </button>
+          <button class="button ghost" id="download-keystore" type="button" hidden>
+            Download keystore
+          </button>
         </div>
         <p class="mono" id="key-address">No key loaded.</p>
+        <details class="key-details">
+          <summary>Show private key / import an existing key</summary>
+          <textarea id="secret" spellcheck="false" autocomplete="off"
+            placeholder="64-hex secp256k1 secret"></textarea>
+          <div class="actions">
+            <button class="button" id="load-key" type="button">Use this key</button>
+            <button class="button ghost" id="clear-key" type="button">Clear</button>
+          </div>
+        </details>
         <div class="actions">
-          <button class="button" id="faucet" type="button" hidden>Get test REV</button>
-          <span class="hint" id="faucet-note" hidden></span>
+          <button class="button" id="faucet" type="button" hidden>Request test REV</button>
+          <button class="button ghost" id="faucet-cancel" type="button" hidden>Cancel</button>
+          <button class="button ghost" id="faucet-retry" type="button" hidden>Retry</button>
         </div>
+        <p class="status" id="faucet-state" role="status" aria-live="polite"></p>
       </div>
 
       <label class="field">

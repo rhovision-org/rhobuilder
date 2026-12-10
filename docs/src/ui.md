@@ -141,17 +141,29 @@ the studio, stop it or rotate its launch token. Chats and designs stay saved. Re
 studio changes its sign-in link but does not sign out browsers that already hold a cookie. See
 [Hosting on a server](hosting.md) and [Troubleshooting](troubleshooting.md).
 
-## Deploy wallet
+## Wallets and providers: two independent paths
 
-When no deploy wallet exists, the first-run dialog also asks for one. Create it with a
-password, or import an RWallet/MetaMask v3 keystore or a private key. The wallet is stored
-encrypted at `<workspace>/.ops/wallet/wallet.json` (mode 0600); the password is held only in
-the studio host process for the session. After a restart the wallet is **Locked**; that is
-not a setup failure and does not block chat. Use **Unlock wallet** in Readiness or **Studio
-→ Deploy wallet** when a deploy is needed. The **Deploy wallet** card shows the public
-address and REV balance per network, offers the testnet faucet (one 0.3 REV drip) or the
-devnet validator, and runs a separate **Plan deploy** / **Execute deploy** pair. Locking the
-wallet clears the password. Mainnet is shown unavailable until a live profile exists. See
+First run asks for two independent things: an AI model provider (API key, stored in the DSH
+credential store) and a crypto wallet (rholo REV). Either can be skipped; the wallet never
+blocks chat, and a provider-declarations failure shows its own error and Retry without
+hiding the wallet path.
+
+The **Deploy wallet** card has three blocks:
+
+- **Connected wallet (read-only)** — connect MetaMask or Brave Wallet. The card derives the
+  matching REV address, shows its balance per network and offers the one-click testnet
+  faucet. The extension cannot sign rholo deploys; the copy says so.
+- **Deploy wallet (CLI-owned)** — create/import/unlock the encrypted local wallet at
+  `<workspace>/.ops/wallet/wallet.json` (mode 0600), see its address and balance, request
+  the faucet, and run **Plan deploy** / **Execute deploy**. The password is held only in
+  the studio host process for the session; a restart leaves the wallet **Locked**, which is
+  not a setup failure. Mainnet is shown unavailable until a live profile exists.
+- **Generated test wallet** — **Create test wallet & get test REV** creates a fresh wallet,
+  downloads an encrypted V3 keystore backup, then requests the faucet. The faucet reports
+  `requesting → accepted → waiting → funded`, with Cancel and Retry.
+
+A network selector (devnet, testnet; mainnet disabled with the profile reason) sits above
+the blocks and drives both balances. Locking the wallet clears the password. See
 [Wallet and deploys](wallet.md).
 
 ## What belongs to DSH

@@ -94,3 +94,48 @@ test("canonical JSON is stable and vault terms carry no escaped payload", () => 
   assert.match(value, /^[A-Za-z0-9+/]+=*$/);
   assert.ok(term.includes(`(3, "${value}")`));
 });
+
+test("an Ethereum account derives the same REV address as its key", () => {
+  const key = W.generateKey();
+  const eth = W.ethAddressOf(key);
+  assert.equal(W.revAddressOfEthAddress(eth), W.revAddressOf(key));
+  assert.equal(W.revAddressOfEthAddress(`0x${eth}`), W.revAddressOf(key));
+  assert.equal(W.isEthAddress(eth), true);
+  assert.equal(W.isEthAddress("0x1234"), false);
+});
+
+test("injected wallet discovery prefers Brave and only requests accounts", async () => {
+  const brave = {
+    isBraveWallet: true,
+    isMetaMask: true,
+    request: async () => ["0xABC"],
+  };
+  const metamask = { isMetaMask: true, request: async () => ["0xdef"] };
+  const picked = W.detectInjectedProvider({ ethereum: { providers: [metamask, brave] } });
+  assert.equal(picked.kind, "brave");
+  assert.equal(await W.requestInjectedAccounts(brave), "0xabc");
+  assert.equal(W.detectInjectedProvider({}), null);
+  await assert.rejects(
+    () =>
+      W.requestInjectedAccounts({
+        request: async () => {
+          throw { code: 4001 };
+        },
+      }),
+    /rejected/,
+  );
+});
+
+test("the faucet flow waits for a balance increase", async () => {
+  const states = [];
+  const result = await W.runFaucetFlow({
+    request: async () => ({ deployId: "abc", amount: 30000000 }),
+    readBalance: async () => ({ balanceDrops: 42 }),
+    pollMs: 1,
+    timeoutMs: 1000,
+    sleep: async () => {},
+    onState: (next) => states.push(next.state),
+  });
+  assert.equal(result.state, "funded");
+  assert.deepEqual(states, ["requesting", "accepted", "funded"]);
+});

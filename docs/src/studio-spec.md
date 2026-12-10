@@ -53,7 +53,10 @@ semantics. Those remain authoritative in [Design and reuse](design.md),
 The studio MUST NOT sign, hold plaintext key material, display a credential value, or move
 value without an explicit plan and confirmation. It MAY keep an encrypted local deploy
 wallet and invoke the CLI's existing live gate for a confirmed testnet deploy
-([Wallet](wallet.md)); the private key never leaves the CLI process. It MUST NOT offer
+([Wallet](wallet.md)); the private key never leaves the CLI process. It MAY connect an
+injected EIP-1193 wallet **read-only** to derive and display the REV address, read the
+balance and request the testnet faucet; it MUST NOT ask that wallet to sign a deploy, a
+challenge or any transaction. It MUST NOT offer
 mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH web front end. A
 hosted deployment is supported only as one user per process and `DSH_HOME`, behind a TLS
 reverse proxy ([Hosting](hosting.md)). It MUST NOT replace the CLI's explicit live gates or
@@ -279,9 +282,23 @@ The deploy wallet is local and encrypted; it is not a second provider credential
   and is never written, logged, returned in a response or placed in a URL. Lock (or process
   exit) clears it. The host never decrypts the private key; it passes the password to the
   fixed CLI on stdin.
+- The startup dialog presents two independent paths: the provider API key and the crypto
+  wallet. Each MAY be skipped; a provider-declarations failure MUST NOT suppress, block or
+  hide the wallet section, and a missing wallet MUST NOT block chat.
+- An injected EIP-1193 wallet MAY connect read-only (`eth_requestAccounts` only). The host
+  derives the REV address with the pinned SDK's `rev_address_from_eth_address`, reads the
+  address balance and requests the faucet. The studio MUST NOT call any signing,
+  transaction or chain-switching method on that provider.
+- **Create test wallet & get test REV** creates a fresh CLI wallet, downloads a standard
+  single-key V3 keystore for the deployer key, then requests the faucet. The download is
+  ciphertext under the wallet password; see the explicit export exception below.
 - Address and REV balance are public reads. Testnet funding is the public faucet (one drip
-  per address); devnet funding uses the local validator. Mainnet funding/deploy is refused
-  until a live mainnet profile exists.
+  per address); devnet funding uses the local validator. A faucet request is not a deploy
+  and does not require an approved campaign; a testnet deploy still does. Mainnet
+  funding/deploy is refused until a live mainnet profile exists.
+- The faucet UI reports a bounded state machine (`requesting → accepted → waiting →
+  funded`) with Cancel and Retry. A deploy id is not proof of funding; only an observed
+  balance above the starting balance is.
 - A deploy MUST first return a read-only plan and its confirmation token. Execution MUST be
   a separate explicit confirmation, use the host's stored plan token (not a client-supplied
   one), and run `deploy execute --wallet` with fixed flags. The CLI owns signing and the
@@ -366,7 +383,7 @@ The UX findings and dispositions behind these rules are recorded in
 | Surface | May write | Must not write |
 |---|---|---|
 | Launcher | `.dsh/patches/*.yml`, `.dsh/skills`, `.dsh/studio/...`, `$DSH_HOME/skills`, the workspace store | Arbitrary workspace files; keys in logs |
-| Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots and `preferences.json`; the in-memory preset registry; the wallet password in memory only; fixed `wallet`/`deploy execute` CLI calls | Plaintext keys, keystore ciphertext, credential values in responses; arbitrary paths; another session's root |
+| Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots and `preferences.json`; the in-memory preset registry; the wallet password in memory only; fixed `wallet`/`deploy execute` CLI calls; the explicit user-initiated deployer V3 export described below | Plaintext keys, ops-key material, credential values in responses, or keystore ciphertext outside the explicit export; arbitrary paths; another session's root |
 | Browser | DSH settings, credentials, prompts, commands and wallet setup through the supported APIs | Keys or passwords in logs, storage, URLs or design files |
 | Wallet CLI | The encrypted `.ops/wallet/wallet.json` and its public address | A plaintext key on disk; a key in stdout, logs or argv |
 | Plugin / MCP | Read and plan CLI calls | Signing, funding, applying a scaffold without confirmation |
@@ -381,10 +398,19 @@ return a build hint when `docs/book/index.html` is missing. The launcher SHOULD 
 book at web launch when mdBook is available and MAY be skipped with `--no-docs-build`; the
 release tarball MUST ship `docs/book`.
 
-The studio MUST NOT return keystores, keystore ciphertext, private keys, wallet passwords,
-environment values or provider credentials. It MAY return the public deployer REV address
-and balance. The existing `sanitize()` strip remains in force; the stronger control is that
-the host never decrypts the wallet and never holds a provider key.
+The studio MUST NOT return private keys, wallet passwords, environment values, provider
+credentials or ops-key material. It MAY return the public deployer REV address and balance.
+The existing `sanitize()` strip remains in force; the stronger control is that the host
+never decrypts the wallet and never holds a provider key.
+
+**The keystore export exception.** The blanket ban on returning keystore ciphertext was a
+placeholder against ad-hoc workarounds, not a permanent shape for the backup feature. The
+studio MAY answer an explicit, user-initiated `POST /wallet/export-keystore` with a standard
+single-key Web3 v3 keystore for the **deployer key only**, encrypted with the wallet
+password. The route MUST require an unlocked session, MUST use `cache-control: no-store`,
+MUST NOT log the document, MUST NOT persist it after the response, and MUST NOT include it
+in `/wallet` or any other response. The CLI decrypts in its own process and re-encrypts; the
+host never sees the plaintext key.
 
 ## Data shapes
 
@@ -473,6 +499,10 @@ Wallet routes, all under `/rhobuilder/api/wallet`, pass the same admission fence
 | POST | `/import` | `{password, keystore?|privateKey?}` → public address; the key is passed on stdin, never echoed |
 | POST | `/unlock` | `{password}` → public address; the password stays in host memory |
 | POST | `/lock` | clears the in-memory password |
+| POST | `/connect` | `{ethAddress}` → `rhobuilder.wallet-connect/v1`: the derived REV address, read-only; no key |
+| GET | `/balance` | `?network&address` → `rhobuilder.wallet-balance/v1`: public balance for any REV address |
+| POST | `/fund-address` | `{network, address, confirm:true}` → testnet faucet for a read-only address; no password |
+| POST | `/export-keystore` | `{}` → `rhobuilder.wallet-keystore/v1` with the deployer V3 ciphertext; unlocked session only; `no-store` |
 | POST | `/fund` | `{network, confirm:true}` — testnet faucet or devnet validator; fixed argv |
 | POST | `/deploy-plan` | `{project, network}` → read-only plan and confirmation token; project must be inside the workspace |
 | POST | `/deploy` | `{project, network, confirm:true}` — executes the stored plan with `deploy execute --wallet`; fixed argv |
@@ -543,7 +573,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC45 | The startup dialog requests the provider API key and, when no wallet exists, the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. A configured-but-locked wallet does not open the dialog and never blocks the composer; readiness offers **Unlock wallet**. | Client tests + manual step 1. |
 | AC46 | Creating or importing a wallet writes only an encrypted V3-style keystore (mode 0600) and a public address; no plaintext secret is written. | Rust tests + manual check. |
 | AC47 | The wallet password is never logged, returned in a response, placed in a URL or persisted; lock clears it. | Host tests + manual check. |
-| AC48 | Address and REV balance are available per network; testnet faucet and devnet funding are explicit actions; mainnet shows the profile refusal. | CLI/host tests + manual step 3. |
+| AC48 | Address and REV balance are available per network for the deploy wallet and for a read-only connected address; the testnet faucet is one click with a bounded `requesting → accepted → waiting → funded` status; devnet funding uses the validator; mainnet shows the profile refusal. | CLI/host/client tests + manual step 3. |
 | AC49 | A deploy requires a read-only plan and a separate confirmation; the host uses its stored plan token and fixed `deploy execute --wallet` argv. | Host test + manual step 3. |
 | AC50 | The host never decrypts the wallet; the CLI owns signing and the live gate. | Code review + host tests. |
 | AC51 | Imported RWallet/MetaMask v3 keystores and raw private keys are supported; unsupported KDFs/ciphers are refused. | Rust tests. |
@@ -554,6 +584,9 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC56 | Sign out clears only the requesting browser's `dsh-auth-*` cookie and shows the signed-out dialog in place; the JSON form of the route returns `rhobuilder.session/v1`, the form/no-JS form keeps the 303 page, other browsers stay signed in, and the launch token is never rotated or stopped. | Host/client tests + manual sign-out check. |
 | AC57 | Hosted idle copy says the tenant stops after about N minutes without a live studio connection, omits N when unknown, and never promises a countdown or a push warning. | Client/launcher tests + docs check. |
 | AC58 | A local **Sign in again** accepts only a same-origin http(s) link with one non-empty `token`, masks the input, preflights it so a stale token fails in place, and never stores, logs or echoes the link. A hosted studio links to its account page instead. | Client test + manual paste check. |
+| AC59 | The startup dialog treats the provider key and the crypto wallet as independent paths; a provider-declarations failure renders its own error/Retry and still renders the wallet card, and the default timeout no longer throws `Illegal invocation` in a browser. | Client/host tests + manual launch check. |
+| AC60 | MetaMask/Brave connect is read-only: it calls `eth_requestAccounts`, derives the REV address, reads the balance and requests the faucet, and never calls a signing, transaction or chain-switching method. | Client/gateway tests + code review. |
+| AC61 | A generated test wallet downloads a V3 ciphertext backup before funding, polls the balance to `funded` (a deploy id is not proof), and its export is the only keystore response (unlocked session, `no-store`, never in general wallet state). | Host/client/Rust tests + manual check. |
 
 ## Compatibility and evolution
 

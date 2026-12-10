@@ -34,17 +34,20 @@ Read-only except the explicitly gated `call`.
 
 ### `wallet`
 
-The local deploy wallet. The file is an encrypted V3-style bundle; the password is read
-from stdin, never argv. `status` is public.
+The local deploy wallet. The file is an encrypted V3-style bundle; wallet commands read the
+password from stdin, never argv. `status`, `address` and address-only `balance`/`fund` need
+no password.
 
 | Command | Key flags | Purpose |
 |---|---|---|
 | `create` | `--out`, `--password-stdin`, `--force` | Generate the full ops key set and encrypt it locally. |
 | `import` | `--out`, `--stdin`, `--force` | Import an RWallet/MetaMask v3 keystore or a private key (stdin JSON). |
 | `status` | `--out` | Public address; no password. |
+| `address` | `--eth` | Derive the REV address of a 20-byte Ethereum account; read-only, no key. |
 | `unlock` | `--out`, `--password-stdin` | Verify the password for this process (no signing, no persisted unlock). |
-| `balance` | `--network`, `--out`, `--password-stdin` | Native REV balance; read-only. |
-| `fund` | `--network`, `--out`, `--password-stdin`, `--plan`/`--execute`, `--allow-live`, `--confirm` | Testnet faucet or devnet validator. |
+| `balance` | `--network`, `--out`, `--password-stdin` or `--address`, | Native REV balance for the wallet or any REV address; read-only. |
+| `fund` | `--network`, `--address` or `--out --password-stdin`, `--plan`/`--execute`, `--allow-live`, `--confirm` | Testnet faucet by address or from the wallet; devnet validator. The faucet does not need an approved campaign. |
+| `export-keystore` | `--out`, `--keystore-out`, `--password-stdin` | Export the deployer key as a standard V3 keystore (ciphertext only; mode 0600 when written). |
 
 `deploy execute` accepts `--wallet <path> --password-stdin` instead of `--keys`; the wallet
 is decrypted in-process and the deploy gate is unchanged. See [Wallet and deploys](wallet.md).

@@ -754,8 +754,19 @@ mod tests {
         .expect("rho");
         std::fs::write(root.path().join("LICENSE"), "AGPL-3.0-only\n").expect("license");
         let full = root.path().join("full");
-        std::fs::create_dir_all(full.join("web")).expect("web");
+        std::fs::create_dir_all(full.join("web/src/lib")).expect("web lib");
+        std::fs::create_dir_all(full.join("web/src/components")).expect("web components");
         std::fs::write(full.join("web/index.html"), "<h1>__app_name__</h1>\n").expect("web file");
+        std::fs::write(
+            full.join("web/src/lib/rev.ts"),
+            "// __app_name__\nexport const revDerivation = true\n",
+        )
+        .expect("rev");
+        std::fs::write(
+            full.join("web/src/components/WalletAccess.tsx"),
+            "// __app_name__\nexport const WalletAccess = () => null\n",
+        )
+        .expect("wallet access");
         root
     }
 
@@ -777,6 +788,11 @@ mod tests {
             .iter()
             .any(|path| path == "spec/graph/vertices.yaml"));
         assert!(plan.files.iter().any(|path| path == "web/index.html"));
+        assert!(plan.files.iter().any(|path| path == "web/src/lib/rev.ts"));
+        assert!(plan
+            .files
+            .iter()
+            .any(|path| path == "web/src/components/WalletAccess.tsx"));
         assert!(!plan.files.iter().any(|path| path.contains("__")));
     }
 

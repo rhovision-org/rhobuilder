@@ -90,3 +90,21 @@ textarea { min-height: 4.2rem; resize: vertical; }
   .grid2 { grid-template-columns: 1fr; }
   .foot { display: block; }
 }
+
+.key-details {
+  margin-top: 10px;
+}
+.key-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.key-details textarea {
+  margin-top: 8px;
+}
+#faucet-state:empty {
+  display: none;
+}
+#connected-balance {
+  margin-top: 4px;
+}

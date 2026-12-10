@@ -38,6 +38,33 @@ to disk, logged, returned in a response or placed in a URL. **Lock** clears it; 
 the studio asks for it again. Back up the encrypted wallet file; a backup without the
 password is useless, and a backup with the password is a live secret.
 
+## Connect MetaMask or Brave (read-only)
+
+The wallet card can connect an injected browser wallet. It calls only
+`eth_requestAccounts`: it never signs and never receives a private key. rholo uses the
+same secp256k1 keys as Ethereum, and an Ethereum account maps directly to a REV address
+(`00000000 || keccak256(eth)` plus a BLAKE2b checksum, base58), so the card shows the
+matching REV address and balance and can request the testnet faucet for it. The network
+selector is the rholo network; it is separate from the extension's EVM chain.
+
+The connection is **read-only**. rholo's D-1 deploy signature is DER secp256k1 over
+BLAKE2b-256 of a genesis-bound preimage; MetaMask and Brave produce EIP-191/712 signatures
+instead, so they cannot sign a rholo deploy or move REV. Deploying still requires the
+encrypted local wallet. If you want the connected account to deploy, export its private
+key from the extension once and import it; the import verifies that the key derives the
+connected address before it replaces the wallet.
+
+## Generated test wallet and backup
+
+**Create test wallet & get test REV** creates a fresh local wallet, immediately downloads a
+standard single-key Web3 v3 keystore for the deployer key (encrypted with the wallet
+password), and then requests the selected network's faucet. The download contains only
+ciphertext; without the password it is useless. The card then shows
+`requesting → accepted → waiting for the balance → funded`, with Cancel and Retry when the
+wait times out or the faucet is rate-limited. A faucet drip is not a deploy: it does not
+need an approved campaign, though the public faucet still drips once per address and
+applies its own rate limits.
+
 ## Address and balance
 
 The wallet card shows the REV address and the native REV balance per network:
@@ -59,8 +86,9 @@ Balance reads use an exploratory rholang query; they never sign and never need t
 3. The result is a normal `rhobuilder.deploy-execute/v1` envelope. Manifests still land under
    `deployments/` and the project's `deployments/`.
 
-Testnet requires an approved campaign for the exact identity and window, the confirmation
-token and a funded address. The signer uses the D-1 genesis-bound preimage and refuses a
+A testnet **deploy** requires an approved campaign for the exact identity and window, the
+confirmation token and a funded address. (The testnet faucet does not; it is a free
+one-drip funding request.) The signer uses the D-1 genesis-bound preimage and refuses a
 missing or mismatched genesis before signing. Mainnet is refused before any HTTP and names
 its unmet activation prerequisites. The studio never signs itself, never transfers REV, and
 never offers staking or transaction history.
@@ -75,16 +103,29 @@ rhobuilder wallet status
 printf '%s\n' 'correct horse' | rhobuilder wallet unlock --password-stdin
 printf '%s\n' 'correct horse' | rhobuilder wallet balance --network testnet --password-stdin
 
+# read-only address derivation and balance (no key)
+rhobuilder wallet address --eth 0x041e1eec23d118f0c4ffc814d4f415ac3ef3dcff
+rhobuilder wallet balance --network testnet --address 1111...
+
 # import an RWallet/MetaMask keystore
 printf '%s' '{"password":"correct horse","keystore":{...}}' |
   rhobuilder wallet import --stdin
 
-# fund and deploy through the CLI gate
+# one-click testnet faucet for any address, and the local wallet
+rhobuilder wallet fund --network testnet --address 1111... --plan
+rhobuilder wallet fund --network testnet --address 1111... --execute --allow-live --confirm '<token>'
 printf '%s\n' 'correct horse' | rhobuilder wallet fund --network testnet --password-stdin --plan
+
+# export the deployer key as a standard V3 keystore (ciphertext only)
+printf '%s\n' 'correct horse' | rhobuilder wallet export-keystore --keystore-out backup.json --password-stdin
+
+# deploy through the CLI gate
 printf '%s\n' 'correct horse' | rhobuilder deploy execute --project designs/booking \
   --network testnet --wallet .ops/wallet/wallet.json --password-stdin --execute \
   --allow-live --confirm '<token>'
 ```
 
-`wallet status` is public and needs no password. Every other wallet command reads the
-password from stdin. Use `--json` for envelopes. See [Command reference](command-reference.md).
+`wallet status` and `wallet address` are public and need no password. Address-only
+`balance`/`fund` also need no password; commands that use the local wallet read the
+password from stdin. Use `--json` for envelopes. See
+[Command reference](command-reference.md).

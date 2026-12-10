@@ -305,7 +305,7 @@ async function faucetDeployStatus(network, deployId) {
   }
 }
 
-async function requestFaucet(network, address) {
+async function submitFaucet(network, address) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
@@ -327,19 +327,29 @@ async function requestFaucet(network, address) {
     const deployId = String(data?.deployId || "");
     if (!deployId) throw new Error("faucet returned no deploy id");
     const amount = Number(data?.amount) || network.faucet.amount || 0;
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      const status = await faucetDeployStatus(network, deployId);
-      if (status.state === "success") {
-        return { deployId, amount, status: "success", blockNumber: status.blockNumber };
-      }
-      if (status.state === "error") throw new Error(`faucet deploy failed: ${status.reason}`);
-      await sleep(500);
-    }
-    throw new Error("faucet deploy is still pending; try again shortly");
+    return { deployId, amount };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function waitFaucet(network, deployId, amount, timeoutMs = 75_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = await faucetDeployStatus(network, deployId);
+    if (status.state === "success") {
+      return { deployId, amount, status: "success", blockNumber: status.blockNumber };
+    }
+    if (status.state === "error") throw new Error(`faucet deploy failed: ${status.reason}`);
+    await sleep(1000);
+  }
+  return { deployId, amount, status: "pending" };
+}
+
+async function requestFaucet(network, address, { wait = true } = {}) {
+  const accepted = await submitFaucet(network, address);
+  if (!wait) return { ...accepted, status: "accepted" };
+  return waitFaucet(network, accepted.deployId, accepted.amount);
 }
 
 setInterval(() => {
@@ -712,6 +722,27 @@ async function handleApi(req, res, url) {
       tenantUrl: s.tenantUrl,
     });
   }
+  if (pathname === "/api/balance" && req.method === "GET") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin refused" });
+    const network = networks[String(url.searchParams.get("network") || "")];
+    if (!network) return json(res, 400, { ok: false, error: "unknown network" });
+    const address = String(url.searchParams.get("address") || "");
+    if (!W.isRevAddress(address)) {
+      return json(res, 400, { ok: false, error: "invalid REV address" });
+    }
+    try {
+      const drops = await balance(network, address);
+      return json(res, 200, {
+        ok: true,
+        network: network.id,
+        address,
+        balanceDrops: drops,
+        balanceRev: drops / 100_000_000,
+      });
+    } catch (error) {
+      return json(res, 502, { ok: false, error: `balance check failed: ${error.message}` });
+    }
+  }
   if (pathname === "/api/faucet" && req.method === "POST") {
     if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin refused" });
     let body;
@@ -751,8 +782,56 @@ async function handleApi(req, res, url) {
     hits.push(now);
     faucetIpHits.set(ip, hits);
     faucetInflight.add(key);
+    const wait = body.wait !== false;
+    let handedOff = false;
     try {
+      if (!wait) {
+        const accepted = await requestFaucet(network, address, { wait: false });
+        faucetCooldowns.set(key, Date.now());
+        faucetGrants.set(key, {
+          ...accepted,
+          address,
+          network: network.id,
+          expires: Date.now() + FAUCET_GRANT_TTL_MS,
+        });
+        console.log(
+          `faucet ${address.slice(0, 10)}… on ${network.id}: accepted ${accepted.deployId.slice(0, 12)}…`,
+        );
+        handedOff = true;
+        void waitFaucet(network, accepted.deployId, accepted.amount)
+          .then((grant) => {
+            faucetGrants.set(key, {
+              ...grant,
+              address,
+              network: network.id,
+              expires: Date.now() + FAUCET_GRANT_TTL_MS,
+            });
+          })
+          .catch((error) => {
+            faucetGrants.delete(key);
+            console.error(`faucet ${address.slice(0, 10)}… failed: ${error.message}`);
+          })
+          .finally(() => faucetInflight.delete(key));
+        return json(res, 200, {
+          ok: true,
+          network: network.id,
+          address,
+          amount: accepted.amount,
+          deployId: accepted.deployId,
+          status: accepted.status,
+        });
+      }
       const grant = await requestFaucet(network, address);
+      if (grant.status === "pending") {
+        return json(res, 202, {
+          ok: true,
+          network: network.id,
+          address,
+          amount: grant.amount,
+          deployId: grant.deployId,
+          status: "pending",
+        });
+      }
       faucetCooldowns.set(key, Date.now());
       faucetGrants.set(key, {
         ...grant,
@@ -773,7 +852,7 @@ async function handleApi(req, res, url) {
     } catch (error) {
       return json(res, 502, { ok: false, error: `faucet failed: ${error.message}` });
     } finally {
-      faucetInflight.delete(key);
+      if (wait || !handedOff) faucetInflight.delete(key);
     }
   }
   if (pathname === "/api/challenge" && req.method === "POST") {

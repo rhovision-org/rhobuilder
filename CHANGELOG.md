@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add r-wallet-style wallet access. The studio, REV gateway and generated web template can
+  connect MetaMask or Brave Wallet read-only, derive the matching rholo REV address, show
+  its balance, switch devnet/testnet and request test REV in one click with an honest
+  `requesting → accepted → waiting → funded` status. A generated test wallet downloads an
+  encrypted V3 keystore before funding. MetaMask/Brave cannot sign rholo's D-1
+  DER-over-BLAKE2b deploy signature, so deploy signing remains CLI-owned. The studio now
+  presents the AI-provider key and crypto wallet as independent setup paths, and the
+  provider-declarations failure no longer masks the wallet path. Fixes the browser-only
+  `Illegal invocation` error from calling a timer through a method receiver. The CLI gains
+  `wallet address --eth`, address-only `balance`/`fund`, and `wallet export-keystore`; the
+  testnet faucet no longer requires an approved campaign (deploys still do), and the studio
+  spec now carries a narrow, documented keystore-export exception.
 - Carry the rhogov #143–#145 signed-write lessons into the builder. The testing, deploy,
   platform, standards and design skills now require a genesis-bound signature, a receipt
   persisted before the POST, settlement at the inclusion block, lost-reply/reload and

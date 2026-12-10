@@ -20,6 +20,28 @@ fn run(arguments: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("rhobuilder {arguments:?}: {error}"))
 }
 
+fn run_with_stdin(arguments: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rhobuilder"))
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("rhobuilder {arguments:?}: {error}"));
+    child
+        .stdin
+        .as_mut()
+        .unwrap_or_else(|| panic!("stdin"))
+        .write_all(input.as_bytes())
+        .unwrap_or_else(|error| panic!("stdin {arguments:?}: {error}"));
+    child
+        .wait_with_output()
+        .unwrap_or_else(|error| panic!("rhobuilder {arguments:?}: {error}"))
+}
+
 fn scaffold(temp: &tempfile::TempDir) {
     scaffold_design(temp, "payments-ledger");
 }
@@ -345,4 +367,173 @@ fn a_project_without_provenance_is_not_a_pass() {
     let output = verify(&app, &[]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stdout).contains("ProvenanceMissing"));
+}
+
+const KNOWN_ETH_ADDRESS: &str = "041e1eec23d118f0c4ffc814d4f415ac3ef3dcff";
+const KNOWN_REV_ADDRESS: &str = "11112VYAt8rUGNRRZX3eJdgagaAhtWTK8Js7F7X5iqddMVqyDTtYau";
+
+#[test]
+fn wallet_address_derives_the_rev_address_without_a_key() {
+    let input = format!("0x{KNOWN_ETH_ADDRESS}");
+    let output = run(&["--json", "wallet", "address", "--eth", &input]);
+    assert!(
+        output.status.success(),
+        "wallet address failed: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("wallet address json"));
+    assert_eq!(value["address"], KNOWN_REV_ADDRESS);
+    assert_eq!(value["ethAddress"], KNOWN_ETH_ADDRESS);
+
+    let bad = run(&["--json", "wallet", "address", "--eth", "0x1234"]);
+    assert_eq!(bad.status.code(), Some(2));
+    let bad_value: serde_json::Value =
+        serde_json::from_slice(&bad.stdout).unwrap_or_else(|_| panic!("wallet address error json"));
+    assert_eq!(bad_value["error"]["type"], "InvalidAddress");
+}
+
+#[test]
+fn wallet_export_keystore_round_trips_without_plaintext() {
+    let temp = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+    let wallet = temp.path().join("wallet.json");
+    let wallet_arg = wallet.to_string_lossy().into_owned();
+    let created = run_with_stdin(
+        &[
+            "--json",
+            "wallet",
+            "create",
+            "--out",
+            &wallet_arg,
+            "--password-stdin",
+        ],
+        "correct horse\n",
+    );
+    assert!(
+        created.status.success(),
+        "wallet create failed: {}",
+        String::from_utf8_lossy(&created.stdout)
+    );
+    let created_value: serde_json::Value =
+        serde_json::from_slice(&created.stdout).unwrap_or_else(|_| panic!("create json"));
+
+    let exported = run_with_stdin(
+        &[
+            "--json",
+            "wallet",
+            "export-keystore",
+            "--out",
+            &wallet_arg,
+            "--password-stdin",
+        ],
+        "correct horse\n",
+    );
+    assert!(
+        exported.status.success(),
+        "wallet export-keystore failed: {}",
+        String::from_utf8_lossy(&exported.stdout)
+    );
+    let exported_text = String::from_utf8_lossy(&exported.stdout);
+    assert!(!exported_text.contains("correct horse"));
+    assert!(!exported_text.contains("\"secret\""));
+    let exported_value: serde_json::Value =
+        serde_json::from_slice(&exported.stdout).unwrap_or_else(|_| panic!("export json"));
+    let document = exported_value["document"]
+        .as_str()
+        .unwrap_or_else(|| panic!("export document"));
+    let keystore: serde_json::Value =
+        serde_json::from_str(document).unwrap_or_else(|_| panic!("v3 json"));
+    assert_eq!(keystore["version"], 3);
+    assert_eq!(keystore["crypto"]["cipher"], "aes-128-ctr");
+    assert_eq!(keystore["crypto"]["kdf"], "scrypt");
+
+    let second = temp.path().join("second.json");
+    let second_arg = second.to_string_lossy().into_owned();
+    let body = serde_json::json!({
+        "password": "correct horse",
+        "keystore": keystore,
+    })
+    .to_string();
+    let imported = run_with_stdin(
+        &[
+            "--json",
+            "wallet",
+            "import",
+            "--out",
+            &second_arg,
+            "--stdin",
+        ],
+        &body,
+    );
+    assert!(
+        imported.status.success(),
+        "wallet import failed: {}",
+        String::from_utf8_lossy(&imported.stdout)
+    );
+    let imported_value: serde_json::Value =
+        serde_json::from_slice(&imported.stdout).unwrap_or_else(|_| panic!("import json"));
+    assert_eq!(imported_value["address"], created_value["address"]);
+}
+
+#[test]
+fn wallet_balance_address_mode_needs_an_address_or_a_password() {
+    let registry = repo_root().join("registry");
+    let registry_arg = registry.to_string_lossy().into_owned();
+    let usage = run(&[
+        "--json",
+        "wallet",
+        "balance",
+        "--network",
+        "testnet",
+        "--registry",
+        &registry_arg,
+    ]);
+    assert_eq!(usage.status.code(), Some(2));
+    let usage_value: serde_json::Value =
+        serde_json::from_slice(&usage.stdout).unwrap_or_else(|_| panic!("usage json"));
+    assert_eq!(usage_value["error"]["type"], "Usage");
+
+    let invalid = run(&[
+        "--json",
+        "wallet",
+        "balance",
+        "--network",
+        "testnet",
+        "--address",
+        "not-a-rev-address",
+        "--registry",
+        &registry_arg,
+    ]);
+    assert_eq!(invalid.status.code(), Some(2));
+    let invalid_value: serde_json::Value =
+        serde_json::from_slice(&invalid.stdout).unwrap_or_else(|_| panic!("invalid json"));
+    assert_eq!(invalid_value["error"]["type"], "InvalidAddress");
+}
+
+#[test]
+fn wallet_fund_address_mode_refuses_devnet_without_touching_a_wallet() {
+    let temp = tempfile::tempdir().unwrap_or_else(|_| panic!("tempdir"));
+    let wallet = temp.path().join("wallet.json");
+    let wallet_arg = wallet.to_string_lossy().into_owned();
+    let registry = repo_root().join("registry");
+    let registry_arg = registry.to_string_lossy().into_owned();
+    let output = run(&[
+        "--json",
+        "wallet",
+        "fund",
+        "--network",
+        "devnet",
+        "--address",
+        KNOWN_REV_ADDRESS,
+        "--out",
+        &wallet_arg,
+        "--plan",
+        "--registry",
+        &registry_arg,
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("fund json"));
+    assert_eq!(value["error"]["type"], "DevnetAddressOnly");
+    assert!(!wallet.exists());
 }
