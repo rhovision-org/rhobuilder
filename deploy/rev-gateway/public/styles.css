@@ -12,6 +12,7 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: radial-gradient(1000px 500px at 20% -10%, #173328 0%, var(--bg) 55%);
@@ -107,4 +108,42 @@ textarea { min-height: 4.2rem; resize: vertical; }
 }
 #connected-balance {
   margin-top: 4px;
+}
+
+/* Header instance selector (replaces the old "REV access" badge). */
+.network-select { display: flex; align-items: center; gap: 0.5rem; }
+.network-select span { color: var(--muted); font: 600 0.7rem/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.network-select select { width: auto; min-width: 11rem; padding: 0.35rem 0.6rem; border-radius: 999px; font-size: 0.8rem; }
+input[type="password"] {
+  width: 100%; background: #0c1015; color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 9px; padding: 0.7rem;
+  font: 0.9rem/1.45 var(--mono);
+}
+input:disabled, select:disabled { opacity: 0.5; }
+
+/* Four-step onboarding. */
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.step {
+  border: 1px solid var(--rule); border-radius: 12px; padding: 0.9rem 1rem;
+  margin: 0 0 0.75rem; opacity: 0.55; transition: opacity 120ms, border-color 120ms;
+}
+.step.active { opacity: 1; border-color: #2f6b55; }
+.step.done { opacity: 0.85; }
+.step-head { display: flex; align-items: center; gap: 0.65rem; }
+.step-head h3 { font-size: 0.98rem; margin: 0; }
+.step-num {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 1.6rem; height: 1.6rem; border-radius: 999px; border: 1px solid var(--rule);
+  font: 700 0.78rem/1 var(--mono); color: var(--muted);
+}
+.step.active .step-num { border-color: var(--accent); color: var(--accent); }
+.step.done .step-num { background: var(--accent); border-color: var(--accent); color: #07110d; font-size: 0; }
+.step.done .step-num::after { content: "✓"; font-size: 0.85rem; }
+.step .field { margin-bottom: 0.2rem; }
+.step .mono:empty, .step .error:empty { display: none; }
+.advanced { margin-top: 0.6rem; }
+.advanced > summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+@media (max-width: 760px) {
+  .top { flex-wrap: wrap; gap: 0.6rem; }
+  .network-select span { display: none; }
 }

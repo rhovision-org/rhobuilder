@@ -9,7 +9,10 @@
 <body>
   <header class="top">
     <div class="brand">rhobuilder <span>/ rholo dApp studio</span></div>
-    <div class="network" id="network-badge">REV access</div>
+    <label class="network-select">
+      <span>rholo instance</span>
+      <select id="network" aria-label="rholo instance"></select>
+    </label>
   </header>
 
   <main class="wrap">
@@ -21,103 +24,114 @@
         Designs are saved to your own signed registry slot on rholo.</p>
     </section>
 
-    <section class="card" id="session-card" hidden>
-      <div class="card-head">
-        <h2>Your studio</h2>
-        <span class="tag" id="session-network"></span>
-      </div>
-      <p class="mono" id="session-address"></p>
-      <p id="session-note">Open the studio in a new tab. Keep this tab for the rholo vault.</p>
-      <div class="actions">
-        <a class="button primary" id="open-studio" href="#" target="_blank" rel="noopener">Open studio</a>
-        <a class="button" href="/vault">Rholo vault</a>
-        <button class="button ghost" id="sign-out" type="button">Sign out</button>
-      </div>
-      <div class="key-state" id="session-key-state"></div>
-    </section>
-
     <section class="card" id="login-card">
       <div class="card-head">
-        <h2>Sign in with REV</h2>
+        <h2>Get started in four steps</h2>
         <span class="tag warn" id="balance-note">No key loaded</span>
       </div>
 
-      <label class="field">
-        <span>rholo instance</span>
-        <select id="network"></select>
-      </label>
+      <ol class="steps">
+        <li class="step" id="step-key">
+          <div class="step-head"><span class="step-num">1</span><h3>Generate a test key</h3></div>
+          <p class="hint">Your browser creates a fresh key for this demo. It stays in this tab;
+            the gateway never sees it.</p>
+          <div class="actions">
+            <button class="button primary" id="generate-key" type="button">Generate test key</button>
+          </div>
+          <p class="mono" id="key-address">No key loaded.</p>
+        </li>
 
-      <div class="key-box" id="browser-wallet">
-        <div class="key-head">
-          <span>Browser wallet (read-only)</span>
-          <span class="tag" id="connected-kind" hidden></span>
-        </div>
-        <p class="hint">Connect MetaMask or Brave Wallet to see the matching rholo address and
-          balance, and to request test REV. Read-only: the extension cannot sign rholo deploys
-          or this sign-in.</p>
-        <div class="actions" id="connect-actions"></div>
-        <div class="actions">
-          <button class="button ghost" id="disconnect-wallet" type="button" hidden>
-            Disconnect
-          </button>
-        </div>
-        <p class="mono" id="connected-address" hidden></p>
-        <p class="mono" id="connected-balance" hidden></p>
-        <div class="actions">
-          <button class="button" id="connected-faucet" type="button" hidden>
-            Request test REV
-          </button>
-        </div>
-        <p class="error" id="connect-error" role="alert"></p>
-      </div>
+        <li class="step" id="step-password">
+          <div class="step-head"><span class="step-num">2</span><h3>Enter a studio wallet password</h3></div>
+          <label class="field">
+            <span>Studio wallet password</span>
+            <input id="wallet-password" type="password" autocomplete="new-password"
+              placeholder="At least 8 characters">
+          </label>
+          <p class="hint">Your key is also your studio deploy key. The browser encrypts it with
+            this password and downloads an encrypted backup; the gateway stores only the
+            encrypted copy. You will enter the password once more in the studio.</p>
+          <div class="actions">
+            <button class="button ghost" id="download-keystore" type="button" hidden>
+              Download encrypted backup
+            </button>
+          </div>
+        </li>
 
-      <div class="key-box">
-        <div class="key-head">
-          <span>Local key / generated test wallet</span>
-        </div>
-        <p class="hint">Create a fresh test wallet in one click: the browser generates the key,
-          downloads an encrypted keystore backup, and requests test REV. The key stays in this
-          tab; the gateway never sees it. Import a funded key below to use REV you already hold.</p>
-        <div class="actions">
-          <button class="button primary" id="create-test-wallet" type="button">
-            Create test wallet &amp; get test REV
-          </button>
-          <button class="button ghost" id="download-keystore" type="button" hidden>
-            Download keystore
-          </button>
-        </div>
-        <p class="mono" id="key-address">No key loaded.</p>
-        <details class="key-details">
-          <summary>Show private key / import an existing key</summary>
+        <li class="step" id="step-rev">
+          <div class="step-head"><span class="step-num">3</span><h3>Get test REV</h3></div>
+          <p class="hint">Requests test REV from the faucet and waits until it reaches your
+            address, usually under a minute. You are signed in automatically when it arrives.</p>
+          <div class="actions">
+            <button class="button primary" id="faucet" type="button">Get test REV</button>
+            <button class="button ghost" id="faucet-cancel" type="button" hidden>Cancel</button>
+            <button class="button ghost" id="faucet-retry" type="button" hidden>Retry</button>
+            <button class="button" id="sign-in" type="button" hidden>Sign in</button>
+          </div>
+          <p class="status" id="faucet-state" role="status" aria-live="polite"></p>
+          <p class="error" id="login-error" role="alert"></p>
+        </li>
+
+        <li class="step" id="step-open">
+          <div class="step-head"><span class="step-num">4</span><h3>Open the studio</h3></div>
+          <div class="actions" id="open-locked">
+            <button class="button primary" type="button" disabled>Open studio</button>
+          </div>
+          <div id="session-card" hidden>
+            <p class="mono"><span class="tag" id="session-network"></span>
+              <span id="session-address"></span></p>
+            <p class="hint" id="session-note">The studio opens in a new tab. Keep this tab for
+              the rholo vault.</p>
+            <div class="actions">
+              <a class="button primary" id="open-studio" href="#" target="_blank" rel="noopener">Open studio</a>
+              <a class="button" href="/vault">Rholo vault</a>
+              <button class="button ghost" id="sign-out" type="button">Sign out</button>
+            </div>
+            <div class="key-state" id="session-key-state"></div>
+          </div>
+        </li>
+      </ol>
+
+      <details class="advanced">
+        <summary>Already hold REV? Use your own key</summary>
+
+        <div class="key-box">
+          <div class="key-head"><span>Import a funded key</span></div>
+          <p class="hint">Paste a secp256k1 private key that already holds REV on the selected
+            rholo instance instead of generating a test key. Then do step 2 and press
+            <strong>Sign in</strong> in step 3; no faucet needed.</p>
           <textarea id="secret" spellcheck="false" autocomplete="off"
             placeholder="64-hex secp256k1 secret"></textarea>
           <div class="actions">
             <button class="button" id="load-key" type="button">Use this key</button>
             <button class="button ghost" id="clear-key" type="button">Clear</button>
           </div>
-        </details>
-        <div class="actions">
-          <button class="button" id="faucet" type="button" hidden>Request test REV</button>
-          <button class="button ghost" id="faucet-cancel" type="button" hidden>Cancel</button>
-          <button class="button ghost" id="faucet-retry" type="button" hidden>Retry</button>
         </div>
-        <p class="status" id="faucet-state" role="status" aria-live="polite"></p>
-      </div>
 
-      <label class="field">
-        <span>Studio wallet password</span>
-        <input id="wallet-password" type="password" autocomplete="new-password"
-          placeholder="At least 8 characters">
-        <span class="hint">Your sign-in REV key is also your studio deploy key. The browser
-          encrypts it with this password; the gateway stores only the encrypted copy. You
-          will enter the password once more in the studio.</span>
-      </label>
-
-      <div class="actions">
-        <button class="button primary" id="sign-in" type="button">Sign the challenge</button>
-        <a class="button ghost" href="/vault">Vault</a>
-      </div>
-      <p class="error" id="login-error" role="alert"></p>
+        <div class="key-box" id="browser-wallet">
+          <div class="key-head">
+            <span>Browser wallet (read-only)</span>
+            <span class="tag" id="connected-kind" hidden></span>
+          </div>
+          <p class="hint">Connect MetaMask or Brave Wallet to see the matching rholo address and
+            balance, and to request test REV. Read-only: the extension cannot sign rholo deploys
+            or the studio sign-in.</p>
+          <div class="actions" id="connect-actions"></div>
+          <div class="actions">
+            <button class="button ghost" id="disconnect-wallet" type="button" hidden>
+              Disconnect
+            </button>
+          </div>
+          <p class="mono" id="connected-address" hidden></p>
+          <p class="mono" id="connected-balance" hidden></p>
+          <div class="actions">
+            <button class="button" id="connected-faucet" type="button" hidden>
+              Request test REV
+            </button>
+          </div>
+          <p class="error" id="connect-error" role="alert"></p>
+        </div>
+      </details>
     </section>
 
     <section class="card muted">
