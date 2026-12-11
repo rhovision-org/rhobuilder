@@ -65,8 +65,14 @@ sign in, generate a test key or import a funded key.
 
 ### Generated test wallet
 
-**Create test wallet & get test REV** generates a fresh key in the tab, downloads a V3
-keystore under the studio wallet password **before** funding, and requests the faucet. The
+The sign-in page walks through four numbered steps; each unlocks when the previous one is
+done. **1. Generate test key** creates a fresh key in the tab. **2.** The user enters the
+studio wallet password. **3. Get test REV** downloads a V3 keystore under that password
+**before** funding, requests the faucet and, once the balance appears, signs the login
+challenge automatically. **4. Open studio** opens the tenant. A key that already holds REV
+can be imported under *Already hold REV? Use your own key*; it skips the faucet and signs
+in with **Sign in** (also shown as **Retry sign-in** if the automatic sign-in fails). The
+rholo instance selector sits in the page header. The
 page polls `GET /api/balance` and reports `requesting → accepted → waiting → funded`, with
 Cancel and Retry on timeout or rate limit. `POST /api/faucet` accepts `wait: false`: it
 returns `status: "accepted"` with the deploy id immediately and keeps a background waiter

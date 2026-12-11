@@ -7,6 +7,12 @@
   let connected = null;
   let connectedWatch = null;
   const faucetFlow = { id: 0, controller: null, target: "local" };
+  // "generated" keys get REV from the faucet and sign in automatically; "imported" keys
+  // (or a key restored after a reload) sign in directly with the Sign in button.
+  let keySource = null;
+  let faucetActive = false;
+  let signInFailed = false;
+  let backedUpFor = null;
 
   const setError = (message) => {
     $("login-error").textContent = message || "";
@@ -19,11 +25,10 @@
 
   const setKeyState = () => {
     const secret = sessionStorage.getItem(sessionKey);
-    $("download-keystore").hidden = !secret;
     if (!secret) {
       $("key-address").textContent = "No key loaded.";
       $("session-key-state").textContent =
-        "No key in this tab; create a test wallet or import one below.";
+        "No key in this tab; generate a test key or import one under Advanced.";
       return null;
     }
     try {
@@ -35,14 +40,54 @@
     } catch (error) {
       sessionStorage.removeItem(sessionKey);
       $("key-address").textContent = `Invalid key: ${error.message}`;
-      $("download-keystore").hidden = true;
       return null;
     }
+  };
+
+  const signedIn = () => Boolean(current?.signedIn);
+  const faucetAvailable = () => {
+    const network = networkById(currentNetwork());
+    return Boolean(network?.writable && network?.faucet);
+  };
+
+  // Drive the 1 → 4 onboarding: mark finished steps, highlight the next one, and only
+  // enable a step's controls once the previous steps are done.
+  const renderSteps = () => {
+    const loaded = setKeyState();
+    const done = signedIn();
+    const passwordOk = $("wallet-password").value.length >= 8;
+    const steps = [
+      ["step-key", done || Boolean(loaded)],
+      ["step-password", done || passwordOk],
+      ["step-rev", done],
+      ["step-open", false],
+    ];
+    let activeSet = false;
+    for (const [id, complete] of steps) {
+      const el = $(id);
+      el.classList.toggle("done", complete);
+      const active = !complete && !activeSet;
+      if (active) activeSet = true;
+      el.classList.toggle("active", active || (id === "step-open" && done));
+    }
+    $("generate-key").textContent = loaded ? "Generate a different key" : "Generate test key";
+    $("generate-key").className = loaded ? "button ghost" : "button primary";
+    $("generate-key").disabled = faucetActive;
+    $("wallet-password").disabled = !loaded && !done;
+    $("download-keystore").hidden = !loaded || !passwordOk;
+    $("faucet").disabled = !loaded || !passwordOk || faucetActive || done;
+    $("faucet").hidden = !faucetAvailable() || (keySource === "imported" && !done);
+    $("sign-in").hidden =
+      !loaded || !passwordOk || done || faucetActive ||
+      (keySource === "generated" && faucetAvailable() && !signInFailed);
+    $("sign-in").textContent = signInFailed ? "Retry sign-in" : "Sign in";
+    $("open-locked").hidden = done;
   };
 
   const showSession = (session) => {
     if (!session?.signedIn) {
       $("session-card").hidden = true;
+      renderSteps();
       return;
     }
     current = session;
@@ -51,7 +96,7 @@
     $("session-address").textContent = session.address;
     $("open-studio").href = session.tenantUrl;
     $("open-studio").hidden = !session.tenantUrl;
-    setKeyState();
+    renderSteps();
   };
 
   const loadSession = async () => {
@@ -167,8 +212,9 @@
     const failed = ["timeout", "rate_limited", "refused"].includes(state.state);
     $("faucet-cancel").hidden = !active;
     $("faucet-retry").hidden = !failed;
-    $("faucet").disabled = active;
+    faucetActive = active;
     $("connected-faucet").disabled = active;
+    renderSteps();
   };
 
   const setBalanceNote = (text, warn = false) => {
@@ -306,16 +352,13 @@
 
   const updateFaucet = () => {
     const network = networkById(currentNetwork());
-    const available = Boolean(network?.writable && network?.faucet);
-    $("faucet").hidden = !available;
+    const available = faucetAvailable();
     $("connected-faucet").hidden = !available || !connected;
     $("faucet-state").textContent = available
       ? ""
-      : `${network?.label || currentNetwork()} has no faucet configured; fund the address separately.`;
-    if (!available) {
-      $("faucet").disabled = false;
-      $("connected-faucet").disabled = false;
-    }
+      : `${network?.label || currentNetwork()} has no faucet configured; fund the address separately and press Sign in.`;
+    if (!available) $("connected-faucet").disabled = false;
+    if (config) renderSteps();
   };
 
   const loadConfig = async () => {
@@ -336,7 +379,7 @@
     setError("");
     const loaded = setKeyState();
     if (!loaded) {
-      setError("Create a test wallet or import a secp256k1 key first.");
+      setError("Generate a test key first (step 1), or import your own key under Advanced.");
       return null;
     }
     if ($("wallet-password").value.length < 8) {
@@ -352,10 +395,9 @@
     if (!loaded) return false;
     const network = currentNetwork();
     const button = $("sign-in");
-    const faucetButton = $("faucet");
     button.disabled = true;
-    faucetButton.disabled = true;
-    button.textContent = "Waiting for the node…";
+    button.textContent = "Signing in…";
+    $("faucet-state").textContent = "Signing in to your studio…";
     try {
       const challenge = await fetch("/api/challenge", {
         method: "POST",
@@ -380,16 +422,19 @@
       }
       const source = login.data.balanceSource === "faucet" ? " (faucet; finality pending)" : "";
       setBalanceNote(`${login.data.balance} drops on ${login.data.network}${source}`);
+      signInFailed = false;
       await loadSession();
       await uploadWallet();
+      $("faucet-state").textContent = "Signed in. Your studio is ready.";
       return true;
     } catch (error) {
+      signInFailed = true;
+      $("faucet-state").textContent = "";
       setError(error.message);
       return false;
     } finally {
       button.disabled = false;
-      faucetButton.disabled = false;
-      button.textContent = "Sign the challenge";
+      renderSteps();
     }
   };
 
@@ -433,25 +478,17 @@
     return result;
   };
 
-  $("create-test-wallet").addEventListener("click", async () => {
+  $("generate-key").addEventListener("click", () => {
     setError("");
-    const password = $("wallet-password").value;
-    if (password.length < 8) {
-      setError("Use at least 8 characters for the studio wallet password.");
-      return;
-    }
     const secret = RBWallet.generateKey();
     sessionStorage.setItem(sessionKey, secret);
-    $("secret").value = secret;
-    const loaded = setKeyState();
-    if (!loaded) return;
-    try {
-      await downloadKeystore();
-    } catch (error) {
-      setError(`Wallet created, but the keystore download failed: ${error.message}`);
-    }
-    renderFaucet({ state: "requesting" });
-    await startFaucet({ address: loaded.address, target: "local" });
+    $("secret").value = "";
+    keySource = "generated";
+    signInFailed = false;
+    backedUpFor = null;
+    renderFaucet({ state: "idle" });
+    $("wallet-password").disabled = false;
+    $("wallet-password").focus();
   });
 
   $("download-keystore").addEventListener("click", async () => {
@@ -477,15 +514,20 @@
       return;
     }
     sessionStorage.setItem(sessionKey, secret.toLowerCase());
-    setKeyState();
+    keySource = "imported";
+    signInFailed = false;
+    backedUpFor = null;
+    renderFaucet({ state: "idle" });
   });
 
   $("clear-key").addEventListener("click", () => {
     sessionStorage.removeItem(sessionKey);
     $("secret").value = "";
+    keySource = null;
+    signInFailed = false;
     setError("");
-    setKeyState();
     updateFaucet();
+    renderSteps();
   });
 
   $("disconnect-wallet").addEventListener("click", disconnectBrowserWallet);
@@ -508,6 +550,16 @@
     setError("");
     const loaded = validateStart();
     if (!loaded) return;
+    signInFailed = false;
+    if (backedUpFor !== loaded.address) {
+      try {
+        await downloadKeystore();
+        backedUpFor = loaded.address;
+      } catch (error) {
+        setError(`The encrypted backup download failed: ${error.message}`);
+      }
+    }
+    renderFaucet({ state: "requesting" });
     await startFaucet({ address: loaded.address, target: "local" });
   });
 
@@ -530,6 +582,7 @@
 
   $("wallet-password").addEventListener("input", () => {
     walletReadyFor = null;
+    renderSteps();
   });
 
   $("open-studio").addEventListener("click", async (event) => {
@@ -554,16 +607,18 @@
     $("wallet-password").value = "";
     walletReadyFor = null;
     current = null;
+    keySource = null;
+    signInFailed = false;
     $("session-card").hidden = true;
     setBalanceNote("No key loaded", true);
-    setKeyState();
+    renderFaucet({ state: "idle" });
     updateFaucet();
   });
 
   Promise.all([loadConfig(), loadSession()])
     .then(() => {
-      setKeyState();
       updateFaucet();
+      renderSteps();
       renderConnectActions();
     })
     .catch((error) => setError(error.message));
