@@ -1,0 +1,49 @@
+name: pages
+
+# Publishes the built book to GitHub Pages. The build is the same one
+# `make docs-check` runs, pinned to the same mdbook version as ci.yml, so the
+# published site and the checked one cannot quietly diverge.
+#
+# The custom domain is build.rholo.org, set in repository settings rather than
+# in a CNAME file here: Pages builds from an artifact, not from a branch, so
+# there is no working tree for a CNAME file to live in.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Pages deployments are serialised: a run in flight should finish rather than be
+# cancelled halfway through publishing.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: "0.4.40"
+      - run: mdbook build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/book
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
