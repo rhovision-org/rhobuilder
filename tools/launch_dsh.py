@@ -523,7 +523,7 @@ def wallet_path(args: argparse.Namespace) -> Path:
 
 
 def tenant_public() -> dict[str, str]:
-    """Public tenant identity supplied by the REV gateway; never a secret."""
+    """Public tenant identity supplied by the hosting layer; never a secret."""
     tenant = {
         "address": os.environ.get("RHOBUILDER_TENANT_ADDRESS", "").strip(),
         "network": os.environ.get("RHOBUILDER_TENANT_NETWORK", "").strip(),

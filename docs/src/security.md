@@ -39,9 +39,8 @@ The main risks are:
   `<workspace>/.ops/wallet/wallet.json`, mode 0600. The plaintext key is never written; the
   public deployer address is stored beside the ciphertext. The wallet password is held only
   in the studio host process memory and is never logged, returned, placed in a URL or
-  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. In a
-  REV-gated gateway deployment the browser encrypts the sign-in key and uploads only the V3
-  ciphertext; the gateway never sees the key or password. See [Wallet and deploys](wallet.md).
+  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. See
+  [Wallet and deploys](wallet.md).
 - A read-only EIP-1193 connection is allowed: the studio calls `eth_requestAccounts`,
   derives the matching REV address, reads the balance and requests the testnet faucet. It
   never asks the extension to sign a deploy, a challenge or a transaction. Deploy signing

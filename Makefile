@@ -6,7 +6,7 @@ SOURCE_ROOT ?= $(HOME)
 DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
-	gateway-test wallet-integration studio-smoke access-intent-check access-render \
+	wallet-integration studio-smoke access-intent-check access-render \
 	agent-rules-check network-access-check network-live template-test access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
@@ -20,7 +20,6 @@ help:
 	@echo "  make plugin-test    node --test agents/deepseek/plugin/test"
 	@echo "  make ui-test        check and test the rhobuilder DSH UI package"
 	@echo "  make launcher-test  python unittest for tools/"
-	@echo "  make gateway-test   build/check the REV gateway bundle and run its tests"
 	@echo "  make wallet-integration  run the studio wallet routes against the real CLI"
 	@echo "  make studio-smoke   opt-in: launch the studio and hit the wallet API"
 	@echo "  make access-intent-check  bind access/intent.json to its tests and docs"
@@ -49,7 +48,7 @@ help:
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test gateway-test wallet-integration access-test sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -75,12 +74,6 @@ mcp-test:
 
 launcher-test:
 	$(PY) -m unittest discover -s tools/tests -v
-
-gateway-test:
-	npm --prefix deploy/rev-gateway ci --no-audit --no-fund
-	npm --prefix deploy/rev-gateway run build:wallet
-	npm --prefix deploy/rev-gateway run check:bundle
-	npm --prefix deploy/rev-gateway test
 
 wallet-integration:
 	$(CARGO) build -p rhobuilder-cli

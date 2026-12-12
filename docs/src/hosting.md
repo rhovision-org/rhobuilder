@@ -97,29 +97,11 @@ shared journal. See `deploy/hosting/README.md` for provisioning steps.
   link the launcher printed. It does not stop the unit or revoke the launch token. A browser
   that already holds a valid cookie stays signed in across a restart until the cookie
   expires (DSH default 30 days) or that browser signs out. Restart the unit to rotate the
-  sign-in link, and sign out of the REV portal separately if you used it.
-- **Idle stop.** The REV gateway stops a tenant after `IDLE_MINUTES` (default 30) without a
-  live studio connection. Chats and designs survive; the studio shows a **Studio asleep**
-  dialog and signs you in again to restart it. A local launch has no idle timeout.
+  sign-in link.
 - **Restart.** Sessions and the stored key survive in `~/.dsh`; the old token URL does not.
 - **Upgrade.** Upgrade the shared checkout, then restart every per-user unit.
 - **Isolation.** Do not run two people's instances under one Unix account or one
   `DSH_HOME`.
-
-## REV-gated tenancy
-
-`deploy/rev-gateway` is an optional front door for a public REV community. A browser
-secp256k1 challenge proves control of an address; the gateway checks the live
-`revVault.getBalance` on the selected rholo network and starts the matching
-`rhobuilder-tenant@<id>` DynamicUser unit. Each tenant still has one DSH process, one
-`DSH_HOME` and one workspace. The vault page saves workspace files to the user's own
-signed registry slot: the browser signs the deploy and the user pays phlo. Provider keys
-and live DSH sessions stay in the tenant's local credential store and are never written
-on chain. The same REV key becomes the tenant deploy wallet: the browser uploads only an
-encrypted V3 keystore, and the tenant imports it with the wallet password. The tenant env
-carries the public address, network and explore URL so wallet balance reads use the same
-node as the login gate. See `deploy/rev-gateway/README.md` for topology, wildcard
-DNS/certificate, network failover, limits and operations.
 
 ## What this deployment does not do
 
