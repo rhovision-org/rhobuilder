@@ -30,7 +30,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 
 ## Counts
 
-- The access intent binds `66` transitions, `9` invariants, `21` actions and `85` tests.
+- The access intent binds `56` transitions, `9` invariants, `17` actions and `75` tests.
 
 ## Actions
 
@@ -46,10 +46,6 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | A-STUDIO-CLIENT-WALLET-LIFECYCLE | studio.client | /wallet/create, /wallet/import, /wallet/import-incoming, /wallet/unlock, /wallet/lock, /wallet/export-keystore | cap.wallet.deploy | AC46 |
 | A-STUDIO-CLIENT-FUND | studio.client | /wallet/fund | cap.wallet.deploy:unlocked, network:faucet | AC48 |
 | A-STUDIO-CLIENT-DEPLOY | studio.client | /wallet/deploy-plan, /wallet/deploy | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
-| A-GATEWAY-PUBLIC | gateway | /api/config, /api/session, /api/balance, /api/faucet | network:read | AC48 |
-| A-GATEWAY-AUTH | gateway | /api/challenge, /api/login, /api/logout, /api/wallet | cap.wallet.injected:connected | AC60 |
-| A-GATEWAY-FILES | gateway | /api/files, /api/files/content | cap.provider:routable | AC41 |
-| A-GATEWAY-VAULT | gateway | /api/vault, /api/vault/prepare, /api/vault/submit, /api/vault/restore | cap.wallet.injected:connected | AC60 |
 | A-PLUGIN-READ-ONLY | plugin | rhobuilder_registry, rhobuilder_design, rhobuilder_scaffold, rhobuilder_check, rhobuilder_status, rhobuilder_review, rhobuilder_plan, rhobuilder_chain | cap.provider:routable | AC64 |
 | A-MCP-READ-ONLY | mcp | rhobuilder_registry_list, rhobuilder_registry_get, rhobuilder_registry_graph, rhobuilder_registry_drift, rhobuilder_design_check, rhobuilder_scaffold_plan, rhobuilder_chain_probe, rhobuilder_deploy_plan, rhobuilder_baseline_plan, rhobuilder_baseline_verify, rhobuilder_check, rhobuilder_formal_check, rhobuilder_review_show, rhobuilder_review_verify | cap.provider:routable | AC64 |
 | A-CLI-WALLET | cli | wallet create, wallet import, wallet status, wallet unlock, wallet balance, wallet fund, wallet address, wallet export-keystore | cap.wallet.deploy | AC50 |
@@ -79,7 +75,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | T-WAL-8 | studio.client | wallet:waiting → wallet:cancelled | Cancel aborts the faucet and a late completion cannot overwrite the cancelled state. | `agents/deepseek/ui/test/access-wallet.test.mjs` — cancel aborts the faucet and a late state cannot overwrite it |
 | T-WAL-9 | studio.client | wallet:idle → wallet:requesting | A double click sends exactly one fund request. | `agents/deepseek/ui/test/access-wallet.test.mjs` — a double click sends exactly one fund request |
 | T-WAL-10 | studio.client | wallet:absent → wallet:imported | Import accepts raw keys and keystores and refuses malformed JSON. | `agents/deepseek/ui/test/access-wallet.test.mjs` — import accepts raw keys and keystores and refuses invalid JSON |
-| T-WAL-11 | studio.client | wallet:incoming → wallet:imported | An incoming gateway handoff requires the wallet password and clears the incoming marker. | `agents/deepseek/ui/test/access-wallet.test.mjs` — import incoming requires a password and clears the handoff |
+| T-WAL-11 | studio.client | wallet:incoming → wallet:imported | An incoming wallet handoff requires the wallet password and clears the incoming marker. | `agents/deepseek/ui/test/access-wallet.test.mjs` — import incoming requires a password and clears the handoff |
 | T-WAL-12 | studio.client | wallet:unlocked → wallet:locked | Lock clears the password and blocks export and fund. | `agents/deepseek/ui/test/access-wallet.test.mjs` — lock clears the password and blocks export and fund |
 | T-WAL-13 | studio.client | wallet:locked → wallet:unlocked | Unlock verifies the password and only then exposes the address. | `agents/deepseek/ui/test/access-wallet.test.mjs` — unlock verifies the password and exposes the address |
 | T-WAL-14 | studio.client | wallet:unlocked → wallet:unlocked | Re-download uses the cached ciphertext when present and otherwise re-exports. | `agents/deepseek/ui/test/access-wallet.test.mjs` — redownload uses the cached ciphertext and falls back to export |
@@ -97,16 +93,6 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | H-NETWORK-1 | studio.host | — | The network route returns the devnet, testnet and mainnet profiles and rejects unknown networks. | `agents/deepseek/ui/test/host-wallet-transitions.test.mjs` — network route returns profiles and rejects unknown networks |
 | H-SECRET-1 | studio.host | — | No wallet route returns a password, private key or keystore except the export route. | `agents/deepseek/ui/test/host-wallet-transitions.test.mjs` — no wallet route returns a password, key or ciphertext except export |
 | H-SANITIZE-1 | studio.host | — | Wallet responses omit secret fields from CLI output. | `agents/deepseek/ui/test/host-wallet-transitions.test.mjs` — wallet responses omit secret fields from CLI output |
-| G-BAL-CACHE | gateway | — | A cached balance read avoids a second node call inside the cache window. | `deploy/rev-gateway/test/server.test.mjs` — balance serves a cached value within the window |
-| G-BAL-RATE | gateway | — | The balance route is per-IP rate limited. | `deploy/rev-gateway/test/server.test.mjs` — balance rate limit returns 429 with retryAfter |
-| G-BAL-BUSY | gateway | — | The balance route caps concurrency and reports node failure. | `deploy/rev-gateway/test/server.test.mjs` — balance returns 503 while busy and 502 on node failure |
-| G-FAUCET-FLOW | gateway | — | The faucet reports accepted and funds only after an observed balance increase. | `deploy/rev-gateway/test/server.test.mjs` — faucet reports accepted then funded after a balance increase |
-| G-FAUCET-PENDING | gateway | — | A pending faucet returns 202 and the next request hits the cooldown. | `deploy/rev-gateway/test/server.test.mjs` — a pending faucet returns 202 and the next request returns 429 |
-| G-FAUCET-CLEAR | gateway | — | A failed faucet clears its in-flight and cooldown state so Retry works. | `deploy/rev-gateway/test/server.test.mjs` — a failed faucet clears its inflight and cooldown state |
-| G-FAUCET-WAITERS | gateway | — | The faucet rejects at the waiter cap without submitting upstream. | `deploy/rev-gateway/test/server.test.mjs` — faucet returns 503 at the waiter cap |
-| G-ORIGIN | gateway | — | State-changing routes require a matching Origin and ignore untrusted forwarded IPs. | `deploy/rev-gateway/test/server.test.mjs` — state-changing routes require Origin and ignore untrusted forwarded IPs |
-| G-AUTH | gateway | — | Challenge login verifies the signature and refuses an unfunded address. | `deploy/rev-gateway/test/server.test.mjs` — challenge login verifies the signature and refuses an unfunded address |
-| G-TENANT | gateway | — | Tenant hosts refuse unknown and inactive tenants. | `deploy/rev-gateway/test/server.test.mjs` — tenant hosts refuse unknown and inactive tenants |
 | C-FAUCET-OK | cli | — | faucet_drip parses an accepted drip. | `crates/rhobuilder-chain/tests/faucet_mock.rs` — faucet_drip_parses_an_accepted_drip |
 | C-FAUCET-429 | cli | — | faucet_drip maps HTTP 429 to RateLimited. | `crates/rhobuilder-chain/tests/faucet_mock.rs` — faucet_drip_maps_429_to_RateLimited |
 | C-FAUCET-500 | cli | — | faucet_drip maps a server refusal to FaucetRefused. | `crates/rhobuilder-chain/tests/faucet_mock.rs` — faucet_drip_maps_a_refusal_to_FaucetRefused |

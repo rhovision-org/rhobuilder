@@ -3392,7 +3392,7 @@ function WalletCard({ ctx, compact = false, onChanged, initial, focus = 'provide
         h(
           'p',
           { style: { margin: 0, fontSize: 13 } },
-          'Use the REV key you signed in with. The gateway stored only an encrypted copy; enter the studio wallet password you chose at sign-in.',
+          'Use the REV key you signed in with. The sign-in host stored only an encrypted copy; enter the studio wallet password you chose at sign-in.',
         ),
         h(
           'div',

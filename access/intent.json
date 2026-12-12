@@ -178,22 +178,6 @@
       "disconnectBrowserWallet",
       "reDownloadKeystore"
     ],
-    "gateway_routes": [
-      "/api/config",
-      "/api/session",
-      "/api/balance",
-      "/api/faucet",
-      "/api/challenge",
-      "/api/login",
-      "/api/wallet",
-      "/api/logout",
-      "/api/files",
-      "/api/files/content",
-      "/api/vault",
-      "/api/vault/prepare",
-      "/api/vault/submit",
-      "/api/vault/restore"
-    ],
     "plugin_tools": [
       "rhobuilder_registry",
       "rhobuilder_design",
@@ -393,60 +377,6 @@
         "network:deploy-gate"
       ],
       "acceptance": "AC49"
-    },
-    {
-      "id": "A-GATEWAY-PUBLIC",
-      "surface": "gateway",
-      "items": [
-        "/api/config",
-        "/api/session",
-        "/api/balance",
-        "/api/faucet"
-      ],
-      "requires": [
-        "network:read"
-      ],
-      "acceptance": "AC48"
-    },
-    {
-      "id": "A-GATEWAY-AUTH",
-      "surface": "gateway",
-      "items": [
-        "/api/challenge",
-        "/api/login",
-        "/api/logout",
-        "/api/wallet"
-      ],
-      "requires": [
-        "cap.wallet.injected:connected"
-      ],
-      "acceptance": "AC60"
-    },
-    {
-      "id": "A-GATEWAY-FILES",
-      "surface": "gateway",
-      "items": [
-        "/api/files",
-        "/api/files/content"
-      ],
-      "requires": [
-        "cap.provider:routable"
-      ],
-      "acceptance": "AC41"
-    },
-    {
-      "id": "A-GATEWAY-VAULT",
-      "surface": "gateway",
-      "items": [
-        "/api/vault",
-        "/api/vault/prepare",
-        "/api/vault/submit",
-        "/api/vault/restore"
-      ],
-      "requires": [
-        "cap.wallet.injected:connected"
-      ],
-      "acceptance": "AC60"
     },
     {
       "id": "A-PLUGIN-READ-ONLY",
@@ -809,7 +739,7 @@
       "surface": "studio.client",
       "from": "wallet:incoming",
       "to": "wallet:imported",
-      "claim": "An incoming gateway handoff requires the wallet password and clears the incoming marker.",
+      "claim": "An incoming wallet handoff requires the wallet password and clears the incoming marker.",
       "fails_if": "No password is required or the handoff remains pending.",
       "test": {
         "file": "agents/deepseek/ui/test/access-wallet.test.mjs",
@@ -1017,116 +947,6 @@
         "name": "wallet responses omit secret fields from CLI output"
       },
       "acceptance": "AC47"
-    },
-    {
-      "id": "G-BAL-CACHE",
-      "surface": "gateway",
-      "claim": "A cached balance read avoids a second node call inside the cache window.",
-      "fails_if": "Two node reads occur inside the window.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "balance serves a cached value within the window"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-BAL-RATE",
-      "surface": "gateway",
-      "claim": "The balance route is per-IP rate limited.",
-      "fails_if": "A request above the limit returns 200.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "balance rate limit returns 429 with retryAfter"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-BAL-BUSY",
-      "surface": "gateway",
-      "claim": "The balance route caps concurrency and reports node failure.",
-      "fails_if": "A busy or failed read returns the wrong status.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "balance returns 503 while busy and 502 on node failure"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-FAUCET-FLOW",
-      "surface": "gateway",
-      "claim": "The faucet reports accepted and funds only after an observed balance increase.",
-      "fails_if": "It reports funded before the balance increases.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "faucet reports accepted then funded after a balance increase"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-FAUCET-PENDING",
-      "surface": "gateway",
-      "claim": "A pending faucet returns 202 and the next request hits the cooldown.",
-      "fails_if": "The next request is accepted.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "a pending faucet returns 202 and the next request returns 429"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-FAUCET-CLEAR",
-      "surface": "gateway",
-      "claim": "A failed faucet clears its in-flight and cooldown state so Retry works.",
-      "fails_if": "The address is permanently rate limited.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "a failed faucet clears its inflight and cooldown state"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-FAUCET-WAITERS",
-      "surface": "gateway",
-      "claim": "The faucet rejects at the waiter cap without submitting upstream.",
-      "fails_if": "An over-cap request is accepted.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "faucet returns 503 at the waiter cap"
-      },
-      "acceptance": "AC48"
-    },
-    {
-      "id": "G-ORIGIN",
-      "surface": "gateway",
-      "claim": "State-changing routes require a matching Origin and ignore untrusted forwarded IPs.",
-      "fails_if": "A forged Origin is accepted or an untrusted X-Forwarded-For is trusted.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "state-changing routes require Origin and ignore untrusted forwarded IPs"
-      },
-      "acceptance": "AC60"
-    },
-    {
-      "id": "G-AUTH",
-      "surface": "gateway",
-      "claim": "Challenge login verifies the signature and refuses an unfunded address.",
-      "fails_if": "A wrong signature is accepted, or the balance gate is skipped before tenant provisioning.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "challenge login verifies the signature and refuses an unfunded address"
-      },
-      "acceptance": "AC60"
-    },
-    {
-      "id": "G-TENANT",
-      "surface": "gateway",
-      "claim": "Tenant hosts refuse unknown and inactive tenants.",
-      "fails_if": "An unknown host is proxied or an inactive tenant is served.",
-      "test": {
-        "file": "deploy/rev-gateway/test/server.test.mjs",
-        "name": "tenant hosts refuse unknown and inactive tenants"
-      },
-      "acceptance": "AC41"
     },
     {
       "id": "C-FAUCET-OK",

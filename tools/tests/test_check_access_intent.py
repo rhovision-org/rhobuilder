@@ -57,7 +57,6 @@ def fixture_intent() -> dict:
             "studio_host_routes": ["/wallet"],
             "client_wallet_endpoints": ["/wallet"],
             "client_wallet_actions": ["loadWallet"],
-            "gateway_routes": ["/api/balance"],
             "plugin_tools": ["rhobuilder_check"],
             "mcp_tools": ["rhobuilder_check"],
             "template_exports": ["readBalance"],
@@ -67,7 +66,6 @@ def fixture_intent() -> dict:
         "actions": [
             {"id": "A-HOST", "surface": "studio.host", "items": ["/wallet"], "requires": [], "acceptance": "AC1"},
             {"id": "A-CLIENT", "surface": "studio.client", "items": ["/wallet"], "requires": [], "acceptance": "AC1"},
-            {"id": "A-GW", "surface": "gateway", "items": ["/api/balance"], "requires": [], "acceptance": "AC1"},
             {"id": "A-PLUGIN", "surface": "plugin", "items": ["rhobuilder_check"], "requires": [], "acceptance": "AC1"},
             {"id": "A-MCP", "surface": "mcp", "items": ["rhobuilder_check"], "requires": [], "acceptance": "AC1"},
             {"id": "A-TPL", "surface": "template", "items": ["readBalance"], "requires": [], "acceptance": "AC1"},
@@ -100,7 +98,6 @@ class AccessIntentTests(unittest.TestCase):
         (base / "docs/src").mkdir(parents=True)
         (base / "agents/deepseek/ui/test").mkdir(parents=True)
         (base / "agents/deepseek/plugin").mkdir(parents=True)
-        (base / "deploy/rev-gateway/src").mkdir(parents=True)
         (base / "mcp").mkdir()
         (base / "templates/dapp/full/web/src/lib").mkdir(parents=True)
         (base / "crates/rhobuilder-cli/src").mkdir(parents=True)
@@ -116,9 +113,6 @@ class AccessIntentTests(unittest.TestCase):
         )
         (base / "agents/deepseek/ui/client.js").write_text(
             "function loadWallet(network) { return walletPost('/wallet', {}); }\n", encoding="utf-8"
-        )
-        (base / "deploy/rev-gateway/src/server.mjs").write_text(
-            'if (pathname === "/api/balance") {}\n', encoding="utf-8"
         )
         (base / "agents/deepseek/plugin/index.js").write_text(
             "name: 'rhobuilder_check'\n", encoding="utf-8"
@@ -234,17 +228,6 @@ class AccessIntentTests(unittest.TestCase):
             code, errors, _ = check_access_intent.check(base)
         self.assertEqual(code, 1)
         self.assertTrue(any("AC999" in error for error in errors))
-
-    def test_an_undeclared_gateway_route_fails(self) -> None:
-        with self.tree() as root:
-            base = Path(root)
-            (base / "deploy/rev-gateway/src/server.mjs").write_text(
-                'if (pathname === "/api/balance") {}\nif (pathname === "/api/evil") {}\n',
-                encoding="utf-8",
-            )
-            code, errors, _ = check_access_intent.check(base)
-        self.assertEqual(code, 1)
-        self.assertTrue(any("/api/evil" in error and "undeclared" in error for error in errors))
 
 
 if __name__ == "__main__":

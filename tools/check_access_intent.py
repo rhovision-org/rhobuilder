@@ -37,7 +37,6 @@ AC_RE = re.compile(r"\|\s*(AC\d+)\s*\|")
 SURFACE_FILES = {
     "studio.host": Path("agents/deepseek/ui/index.js"),
     "studio.client": Path("agents/deepseek/ui/client.js"),
-    "gateway": Path("deploy/rev-gateway/src/server.mjs"),
     "plugin": Path("agents/deepseek/plugin/index.js"),
     "mcp": Path("mcp/server.mjs"),
 }
@@ -45,7 +44,6 @@ SURFACE_FILES = {
 SURFACE_KEYS = {
     "studio.host": "studio_host_routes",
     "studio.client": "client_wallet_endpoints",
-    "gateway": "gateway_routes",
     "plugin": "plugin_tools",
     "mcp": "mcp_tools",
     "template": "template_exports",
@@ -98,11 +96,6 @@ def extract_surfaces(root: Path) -> dict[str, set[str]]:
     for path in re.findall(r"/rhobuilder/api(/wallet[^'\"`$\s?]*)", client):
         found["client_wallet_endpoints"].add(path)
 
-    gateway = (root / SURFACE_FILES["gateway"]).read_text(encoding="utf-8", errors="replace")
-    for path in re.findall(r'pathname === "([^"]+)"', gateway):
-        if path.startswith("/api/"):
-            found["gateway_routes"].add(path)
-
     plugin = (root / SURFACE_FILES["plugin"]).read_text(encoding="utf-8", errors="replace")
     for name in re.findall(r"name:\s*['\"]rhobuilder_[a-z0-9_]+['\"]", plugin):
         found["plugin_tools"].add(re.search(r"rhobuilder_[a-z0-9_]+", name).group(0))
@@ -129,7 +122,6 @@ def scan_tags(root: Path) -> tuple[dict[str, list[tuple[str, str]]], list[str]]:
     errors: list[str] = []
     paths: list[Path] = []
     paths += sorted((root / "agents/deepseek/ui/test").glob("*.test.mjs"))
-    paths += sorted((root / "deploy/rev-gateway/test").glob("*.test.mjs"))
     paths += sorted((root / "tools/tests").glob("test_*.py"))
     # The access-intent checker's own fixtures embed @access tags in temporary trees; they
     # are not claims and must not be scanned as if they were.
