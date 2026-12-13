@@ -41,6 +41,19 @@ designs from their own machine, without a server-side tenant or a REV login.
    run it separately (for example on `login.build.rholo.org` or `*.build.rholo.org`) and
    document it; do not put it at the apex.
 
+## Design-only option
+
+Offer a design-only profile in the application:
+
+- show the design composer, templates, validation, saved designs, export/import and docs;
+- hide the wallet, faucet, deploy and network-readiness panels;
+- use the CLI only for design validation and scaffolding, not wallet or deploy;
+- make provider/chat optional: AI design help when configured, a manual editor otherwise.
+
+This is a UI profile, not a separate application. It is separate from the existing
+Vibe/SysDev/End-to-end modes, which describe build depth. It must be explicit and
+persistent, and it is the common core for the native wrappers below.
+
 ## Why this shape
 
 - It matches DSH's one-owner-per-process model. A shared process would share the provider
@@ -49,6 +62,20 @@ designs from their own machine, without a server-side tenant or a REV login.
   records trapped in a server workspace.
 - It removes the REV login from the path without pretending the builder is browser-only.
 - It lets the apex serve the application while the book stays available at `/docs`.
+
+## Native apps
+
+The design-only profile is the right first native target. The full builder remains
+server-side: it needs Node 24, the Rust CLI, and for some modes Lean, Docker and a devnet.
+
+| Target | First shape | Feasibility | Main limits |
+|---|---|---|---|
+| Windows | Tauri or Electron wrapper around the local DSH/CLI, design-only profile | Good | Bundle size, code signing, updater, keychain |
+| macOS | Tauri or Electron wrapper, notarized, design-only profile | Good | Notarization, sandboxing, keychain |
+| Android | PWA or Capacitor thin client to a hosted studio; local design editor | Thin client good; local full builder not realistic | Node/Rust/Lean/Docker, background limits, file access, key security, store policy |
+
+A desktop wrapper can bundle the CLI and DSH and keep the design-only workspace. Android
+should start as a thin client. Do not promise the full builder on mobile.
 
 ## Limitations
 
@@ -72,17 +99,25 @@ designs from their own machine, without a server-side tenant or a REV login.
    internet”.
 7. **This proposal does not change DNS, nginx, systemd, the broker, the UI or the Pages
    workflow.** Those are follow-up changes after review.
+8. **Native wrappers are not a port of the builder.** A desktop wrapper can bundle the CLI
+   and DSH; Android cannot run the full Node/Rust/Lean/Docker stack. Full modes still need
+   a server.
+9. **Android's full builder is not a first-release target.** The first Android shape is a
+   thin client or a local design editor, not the full builder.
+10. **Design-only still needs validation.** The CLI validates `design.json` unless
+    validation is ported to JavaScript. The profile is not a fully standalone builder.
 
 ## Staged plan
 
 1. Stage one hosted studio on rhobot-2 (dedicated user and workspace, spare port); verify
    the launch URL and cookie, the UI, design save and load, the existing CLI-backed
    wallet/deploy panels and `/docs`.
-2. Add design download and upload to the UI, with tests.
+2. Add the design-only profile and design download/upload, with tests.
 3. Choose the proxy gate (Basic Auth, OIDC, or VPN/IP allowlist) and the docs location.
 4. Cut the apex from Pages to rhobot-2; remove the Pages custom domain; keep the book at
    `/docs` or a separate docs host.
-5. If public no-login is required, scope the stateless backend separately.
+5. Add native wrappers: desktop (Tauri or Electron) first, then an Android thin client.
+6. If public no-login is required, scope the stateless backend separately.
 
 ## Non-goals
 
@@ -92,6 +127,8 @@ designs from their own machine, without a server-side tenant or a REV login.
 - A fully offline or PWA builder.
 - Replacing the CLI-owned wallet or deploy signing.
 - Adding a wallet or deploy UI to the browser-local workspace.
+- A full native builder on Android in the first release.
+- A design-only profile that removes CLI validation.
 
 ## Open questions
 
@@ -99,3 +136,6 @@ designs from their own machine, without a server-side tenant or a REV login.
 - Public gate: Basic Auth, OIDC, or VPN/IP allowlist?
 - Book at `/docs`, `docs.build.rholo.org`, or keep Pages as a mirror?
 - Export format: `design.json` only, or a whole-workspace archive?
+- Desktop wrapper: Tauri or Electron?
+- Android: PWA/Capacitor thin client or a local design editor?
+- Should design-only be the default on native apps?
