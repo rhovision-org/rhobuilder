@@ -111,3 +111,8 @@ owns signing, and a deploy needs a plan plus a separate confirmation. It does no
 wildcard bind, a public `/docs` file server or a multi-tenant process. See
 [Wallet and deploys](wallet.md), [Security model](security.md) and
 [Studio contract](studio-spec.md).
+
+## See also
+
+- [Hosting and the browser-local workspace](browser-workspace.md) — the target shape for
+  `build.rholo.org`, the browser-local design workspace and its limitations.
