@@ -7,6 +7,8 @@
 - [ ] `python3 tools/vendor_install.py --check`
 - [ ] `python3 tools/gate_sync.py --check`
 - [ ] `python3 tools/check_doc_claims.py`
+- [ ] `make public-host-test`; `make public-host-artifacts-check` and
+      `make public-host-smoke` for public-hosting/launcher/template/hosting changes
 - [ ] Stage/evidence: `trace`, `check --record`, `review record` or `stage check` where
       the change claims them
 - [ ] No live testnet deploy, or an approved campaign is linked, or the action is a

@@ -1,13 +1,27 @@
 # Hosting on a server
 
-rhobuilder can run on a shared server for a small team. The supported shape is **one user,
-one process, one key**: each person gets a Unix account, a dedicated rhobuilder/DSH process,
-a dedicated `DSH_HOME` and a dedicated workspace. Their provider key is stored only in
-their own `~/.dsh/.credentials.yaml` (mode 0600), exactly as it is on a laptop.
+rhobuilder has three environments. They differ in who signs in, where keys live and how
+many DSH processes run. Choose by who will use the server:
 
-There is no shared credential store, no server-wide provider key and no multi-tenant DSH
-process. DSH has one owner identity and one credential store per process, so anything
-smaller than one process per user would share a key.
+| Environment | Entry point | Sign-in | Keys and isolation | Suits |
+|---|---|---|---|---|
+| `local` | `./launch-rhobuilder.sh` or `tools/launch_dsh.py` | launcher URL on loopback | one process, one `DSH_HOME`, one key | a workstation, demos |
+| `private-hosted` | `tools/launch_dsh.py --hosted` (or the systemd template in `deploy/hosting`) | launch-token URL (optionally behind basic auth/OIDC) | one Unix user, one process, one `DSH_HOME` per person | one remote user or a small trusted group |
+| `public` | `./launch-rhobuilder-public.sh` | OAuth (GitHub/Google) at one control-plane origin | one isolated DSH instance per user, private `DSH_HOME` and workspace, no server-wide key | a public or shared server with multiple simultaneous users |
+
+The launcher exports `RHOBUILDER_ENVIRONMENT` (`local`, `private-hosted` or `public`), and
+the studio API reports it with the sign-in mode (`launch-link` or `oauth`). Public mode is
+the only environment that accepts many simultaneous users with different provider keys;
+see [Public multi-user hosting](public-hosting.md). DSH has one owner identity and one
+credential store per process, so all environments still isolate users by process; there is
+never a shared multi-tenant DSH process.
+
+## Private single-user hosting
+
+The rest of this page describes `private-hosted` mode: **one user, one process, one key**.
+Each person gets a Unix account, a dedicated rhobuilder/DSH process, a dedicated `DSH_HOME`
+and a dedicated workspace. Their provider key is stored only in their own
+`~/.dsh/.credentials.yaml` (mode 0600), exactly as it is on a laptop.
 
 ## Topology
 
@@ -67,6 +81,17 @@ it, and their instances never use it.
 The Studio panel marks hosted instances and names the per-instance credential-store path.
 A backup of a user's `~/.dsh` includes the 0600 key file; either back it up with per-user
 encryption or omit `.credentials.yaml` and have the user re-enter the key after restore.
+
+## Public multi-user hosting
+
+For a public server where several people use the studio at the same time with different
+keys, run `./launch-rhobuilder-public.sh` instead of exposing individual per-user units.
+A small OAuth control plane at one origin signs users in, starts/stops one isolated
+`rhobuilder-public-instance@<user>.service` per authenticated user, and reverse-proxies the
+same SPA to that instance. Each user still has a private `DSH_HOME`, workspace and key
+store, and no server-wide provider key is used. See
+[Public multi-user hosting](public-hosting.md) for OAuth setup, provisioning, systemd, TLS
+and operations.
 
 ## Reverse proxy
 

@@ -1,0 +1,29 @@
+[Unit]
+Description=rhobuilder public multi-user control plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rhobuilder-public
+Group=rhobuilder-public
+WorkingDirectory=/opt/rhobuilder
+EnvironmentFile=-/etc/rhobuilder/public.env
+ExecStart=/opt/rhobuilder/launch-rhobuilder-public.sh --config /etc/rhobuilder/public.json
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/rhobuilder-public
+ReadOnlyPaths=/etc/rhobuilder
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# sudo is used only for the fixed rhobuilder-instancectl allowlist in sudoers.
+# A syscall filter is intentionally not set here because that helper is setuid.
+
+[Install]
+WantedBy=multi-user.target

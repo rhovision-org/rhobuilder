@@ -39,6 +39,7 @@ SURFACE_FILES = {
     "studio.client": Path("agents/deepseek/ui/client.js"),
     "plugin": Path("agents/deepseek/plugin/index.js"),
     "mcp": Path("mcp/server.mjs"),
+    "public.host": Path("deploy/public-hosting/src/server.mjs"),
 }
 
 SURFACE_KEYS = {
@@ -48,6 +49,7 @@ SURFACE_KEYS = {
     "mcp": "mcp_tools",
     "template": "template_exports",
     "cli": "cli_commands",
+    "public.host": "public_host_routes",
 }
 
 TOP_KEYS = (
@@ -104,6 +106,13 @@ def extract_surfaces(root: Path) -> dict[str, set[str]]:
     for name in re.findall(r"name:\s*['\"]rhobuilder_[a-z0-9_]+['\"]", mcp):
         found["mcp_tools"].add(re.search(r"rhobuilder_[a-z0-9_]+", name).group(0))
 
+    public_server = (root / SURFACE_FILES["public.host"]).read_text(encoding="utf-8", errors="replace")
+    for path in re.findall(r'pathname === "([^"]+)"', public_server):
+        found["public_host_routes"].add(path)
+    if "pathname.match(/^\\/oauth\\/" in public_server:
+        found["public_host_routes"].add("/oauth/<provider>/start")
+        found["public_host_routes"].add("/oauth/<provider>/callback")
+
     template_sources: list[str] = []
     template_root = root / "templates/dapp/full/web/src"
     for path in sorted(template_root.rglob("*.ts")) + sorted(template_root.rglob("*.tsx")):
@@ -122,6 +131,7 @@ def scan_tags(root: Path) -> tuple[dict[str, list[tuple[str, str]]], list[str]]:
     errors: list[str] = []
     paths: list[Path] = []
     paths += sorted((root / "agents/deepseek/ui/test").glob("*.test.mjs"))
+    paths += sorted((root / "deploy/public-hosting/test").glob("*.test.mjs"))
     paths += sorted((root / "tools/tests").glob("test_*.py"))
     # The access-intent checker's own fixtures embed @access tags in temporary trees; they
     # are not claims and must not be scanned as if they were.

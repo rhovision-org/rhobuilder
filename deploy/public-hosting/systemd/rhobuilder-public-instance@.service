@@ -1,0 +1,39 @@
+[Unit]
+Description=rhobuilder public studio instance for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+WorkingDirectory=/opt/rhobuilder
+# Written by the public admin tool. It contains only the port, paths, public URL and
+# non-secret display label; never a provider API key.
+EnvironmentFile=/etc/rhobuilder/public-users/%i.env
+Environment=RHOBUILDER_ENVIRONMENT=public
+Environment=RHOBUILDER_HOSTED=1
+Environment=RHOBUILDER_PUBLIC_INSTANCE=1
+Environment=RHOBUILDER_URL_FILE=%h/.rhobuilder/url
+Environment=DSH_PERMISSION_MODE=workspace-write
+ExecStart=/opt/rhobuilder/deploy/hosting/run.sh /opt/rhobuilder/tools/launch-rhobuilder.sh web --hosted --environment public --dsh-home ${RHOBUILDER_DSH_HOME} --workspace ${RHOBUILDER_WORKSPACE} --host 127.0.0.1 --port ${RHOBUILDER_PORT} --no-open --public-url ${RHOBUILDER_PUBLIC_URL} --trusted-host ${RHOBUILDER_TRUSTED_HOST} --no-docs-build
+Restart=on-failure
+RestartSec=5
+MemoryMax=1500M
+TasksMax=256
+CPUQuota=100%
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.dsh %h/rhobuilder-workspace %h/.rhobuilder -%h/.npm -%h/.cache /opt/rhobuilder/docs/book
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

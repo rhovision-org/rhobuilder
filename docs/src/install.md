@@ -80,8 +80,10 @@ python3 tools/package_release.py --check --build --self-test --json
 ```
 
 The artifact is `dist/rhobuilder-<version>-linux-<arch>.tar.gz` plus a `.sha256` file. It
-contains the binary, `launch-rhobuilder.sh`, registry, templates, formal library,
-DSH plugin/UI, skills, tools, MCP server, gates, fixtures and docs.
+contains the binary, `launch-rhobuilder.sh`, `launch-rhobuilder-public.sh`, the
+`deploy/public-hosting` control plane/helper/units/examples, registry, templates, formal
+library, DSH plugin/UI, skills, tools, MCP server, gates, fixtures and docs. The package
+self-test checks the public launcher and runs the offline public-hosting suite.
 
 ```sh
 cd dist
@@ -90,6 +92,7 @@ tar xzf rhobuilder-0.1.0-linux-x86_64.tar.gz
 cd rhobuilder-0.1.0-linux-x86_64
 ./bin/rhobuilder version --json
 ./launch-rhobuilder.sh --check --json
+./launch-rhobuilder-public.sh --help
 ```
 
 The packaged launcher is the top-level `launch-rhobuilder.sh`, not the source

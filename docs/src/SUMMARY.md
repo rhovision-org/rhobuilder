@@ -34,6 +34,7 @@
 
 - [DeepSeek Harness](dsh.md)
 - [Hosting on a server](hosting.md)
+- [Public multi-user hosting](public-hosting.md)
 - [Local devnet](devnet.md)
 - [Public testnet](baseline.md)
 - [Mainnet](mainnet.md)

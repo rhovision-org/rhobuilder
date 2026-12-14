@@ -30,7 +30,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 
 ## Counts
 
-- The access intent binds `56` transitions, `9` invariants, `17` actions and `75` tests.
+- The access intent binds `68` transitions, `11` invariants, `18` actions and `88` tests.
 
 ## Actions
 
@@ -53,6 +53,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | A-TEMPLATE-READ | template | readBalance, revAddressOfEthAddress, isRevAddress, balanceTerm, requestAccounts, watchInjectedProvider | network:read | AC60 |
 | A-TEMPLATE-FAUCET | template | requestFaucet, runFaucetFlow, faucetCopy | network:faucet | AC61 |
 | A-TEMPLATE-SUPPORT | template | pickInjectedProvider, providerCandidates, providerKind, providerLabel, base58, unbase58, unhex, normalizeEthAddress, isEthAddress, NETWORKS, DEFAULT_NETWORK, MAINNET_DISABLED_REASON |  | AC60 |
+| A-PUBLIC-HOST-AUTH | public.host | /login, /oauth/<provider>/start, /oauth/<provider>/callback, /logout, /rhobuilder/api/session/sign-out, /healthz | cap.provider:routable | AC66 |
 
 ## Transitions
 
@@ -114,6 +115,18 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | TP-COMP-SWITCH | template | — | A network switch aborts the faucet and clears the balance. | `templates/dapp/full/web/src/components/WalletAccess.test.tsx` — a network switch aborts the faucet and clears the balance |
 | TP-COMP-FAUCET | template | — | Cancel and Retry drive the faucet state machine. | `templates/dapp/full/web/src/components/WalletAccess.test.tsx` — cancel and retry drive the faucet state machine |
 | TP-SCAN | template | — | Template source contains no signing or transaction RPC outside the read-only allowlist. | `templates/dapp/full/web/src/lib/eip1193.test.ts` — template source contains no signing or transaction RPC outside the read-only allowlist |
+| T-HOST-1 | public.host | — | OAuth login binds a provisioned identity, issues a session and proxies only that user instance. | `deploy/public-hosting/test/server.test.mjs` — OAuth login binds the subject, issues a session and proxies only that user's instance |
+| T-HOST-2 | public.host | — | Host, Origin, OAuth state and the invite boundary are enforced at the control plane. | `deploy/public-hosting/test/server.test.mjs` — Host, Origin, OAuth state and the invite boundary are enforced |
+| T-HOST-3 | public.host | — | Studio sign-out clears the control-plane session and an upstream 401 re-auths once. | `deploy/public-hosting/test/server.test.mjs` — the studio sign-out route clears the control-plane session; upstream 401 re-auths once |
+| T-HOST-4 | public.host | — | WebSocket upgrades require Origin and the session and are proxied to the user instance. | `deploy/public-hosting/test/server.test.mjs` — WebSocket upgrades require Origin and the session and are proxied to the user instance |
+| T-HOST-5 | public.host | — | An idle instance is stopped while an open WebSocket keeps it warm. | `deploy/public-hosting/test/instances.test.mjs` — an idle instance is stopped; an open WebSocket keeps it alive |
+| T-HOST-6 | public.host | — | An instance that never publishes a launch URL fails closed and is stopped. | `deploy/public-hosting/test/instances.test.mjs` — an instance that never publishes a launch URL fails closed and is stopped |
+| T-HOST-7 | public.host | — | World-readable OAuth or session secrets are refused at launch. | `deploy/public-hosting/test/launch-check.test.mjs` — world-readable secret files are refused |
+| T-HOST-8 | public.host | — | Admin provisioning writes a private registry and a non-secret instance env file. | `deploy/public-hosting/test/admin.test.mjs` — provisioning writes a private registry and a non-secret instance env file |
+| T-HOST-9 | public.host | — | The public launch script starts the real control-plane process from config and routes OAuth sessions to per-user upstreams. | `deploy/public-hosting/test/process.test.mjs` — the public launch script starts the control plane and routes real OAuth sessions |
+| T-HOST-10 | public.host | — | Public-hosting systemd, nginx, sudoers, config example and launcher stay aligned with launch_dsh flags and helper/config defaults. | `deploy/public-hosting/test/artifacts.test.mjs` — public hosting artifacts match the launcher, config and helper contract |
+| T-HOST-11 | public.host | — | The root instance helper accepts only fixed actions and valid ids and reads only a validated per-user launch URL. | `tools/tests/test_instancectl.py` — test_start_status_stop_use_the_fixed_unit_only |
+| T-HOST-12 | public.host | — | The release package includes the public launcher, control plane, helper, units and config examples with executable modes. | `tools/tests/test_public_host_package.py` — test_release_includes_public_hosting_artifacts |
 
 ## Invariants
 
@@ -128,6 +141,8 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | I-EXT-1 | The injected wallet is read-only: only eth_requestAccounts is called, never a signing, transaction or chain-switching method. | Any forbidden provider method is invoked. | `agents/deepseek/ui/test/access-wallet.test.mjs` — connect calls only eth_requestAccounts and disconnect removes the watcher |
 | I-SECRET-1 | No wallet route returns a password, private key or keystore except the export route. | A secret appears in general wallet state or a non-export response. | `agents/deepseek/ui/test/host-wallet-transitions.test.mjs` — no wallet route returns a password, key or ciphertext except export |
 | I-NOTRUN-1 | A check that cannot reach a healthy node is not_run exit 2, never pass. | An unreachable node yields exit 0 or a pass record. | `tools/tests/test_access_network.py` — test_an_unreachable_node_reports_not_run_and_exits_2 |
+| I-HOST-1 | A per-user instance env file carries no provider API key or secret. | A provider key, client secret or session secret appears in the instance env. | `deploy/public-hosting/test/admin.test.mjs` — instance env text carries only non-secret public facts |
+| I-HOST-2 | One user session cannot reach another user instance or see another browser session cookie. | A session reaches a different upstream, or the public session cookie is forwarded to DSH. | `deploy/public-hosting/test/server.test.mjs` — OAuth login binds the subject, issues a session and proxies only that user's instance |
 
 ## Network claims
 

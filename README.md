@@ -94,7 +94,7 @@ README intentionally does not duplicate it.
 |---|---|
 | A non-technical author | [Quickstart](docs/src/start.md) → [Studio tour](docs/src/ui.md) → [Core concepts](docs/src/concepts.md) |
 | A developer | [Workflow](docs/src/workflow.md) → [Design and reuse](docs/src/design.md) → [Command reference](docs/src/command-reference.md) |
-| An operator | [Install](docs/src/install.md) → [Hosting on a server](docs/src/hosting.md) → [Local devnet](docs/src/devnet.md) → [Public testnet](docs/src/baseline.md) |
+| An operator | [Install](docs/src/install.md) → [Hosting on a server](docs/src/hosting.md) → [Public multi-user hosting](docs/src/public-hosting.md) → [Local devnet](docs/src/devnet.md) → [Public testnet](docs/src/baseline.md) |
 | An evaluator or maintainer | [Architecture](docs/src/architecture.md) → [Security model](docs/src/security.md) → [Testing and gates](docs/src/testing.md) |
 
 ## Prerequisites

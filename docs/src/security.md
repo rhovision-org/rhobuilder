@@ -54,8 +54,17 @@ The main risks are:
   path, never the key or a masked preview.
 - A hosted deployment is one user per process and `DSH_HOME`, with the key only in that
   user's own `0600` store. Hosted mode removes every declared provider key ref from the
-  child environment, so a server-wide key cannot serve every user; see
-  [Hosting on a server](hosting.md).
+  child environment, so a server-wide key cannot serve every user. Private single-user
+  hosting uses one launch-token process per person; public hosting layers an OAuth control
+  plane over one isolated instance per user (see [Hosting on a server](hosting.md) and
+  [Public multi-user hosting](public-hosting.md)). There is never a shared multi-tenant
+  DSH process.
+- In public mode the OAuth control plane holds the signed `rb_public_session` cookie and
+  injects the per-user DSH auth cookie server-side; the browser never receives the DSH
+  launch token or cookie. The control plane validates Host/Origin, checks the
+  provisioned-identity allowlist and OAuth state/PKCE, and keeps provider keys, wallet
+  passwords and per-user homes out of its own state. OAuth client secrets and the session
+  secret are 0600 server files and never sent to the browser.
 - No command prints, logs or serialises a secret; `baseline keygen` prints only public
   addresses.
 - Live key loads are contained under the working directory. Devnet-named keys are refused
@@ -72,14 +81,16 @@ the cookie value, never rotates the launch token, and never stops the studio. Ot
 and a browser holding another valid cookie are unaffected; a DSH cookie can last up to 30
 days. Restarting the studio rotates the launch-token URL but does not expire cookies already
 held. The cached conversation remains rendered until the tab is reloaded, closed, or **Stay
-signed out** is chosen.
+signed out** is chosen. In public mode the sign-out route clears the control-plane session
+instead of only a DSH cookie, so the next request returns to the OAuth login page.
 
 **Sign in again** on a local studio accepts the launcher's token link. The input is masked
 and the link is a bearer credential: it must be an http(s) URL for the same origin with one
 non-empty `token` parameter. It is preflighted so a stale token fails in place, is never
 stored, logged or echoed, and is sent only to this studio (the fetch uses
-`credentials: same-origin`, `referrerPolicy: no-referrer`). A hosted studio links to its
-account page instead. The sign-out route is same-origin and the DSH cookie is
+`credentials: same-origin`, `referrerPolicy: no-referrer`). A private-hosted studio links
+to its account page when configured; a public studio links to the control plane's `/login`
+page. The sign-out route is same-origin and the DSH cookie is
 `SameSite=Strict`; the host still enforces its Host/Origin fence and rejects a foreign
 origin. The health route returns only public lifecycle facts (hosted flag, public/account
 URLs, idle window); no key, token, home path or wallet value is included.

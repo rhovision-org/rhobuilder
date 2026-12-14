@@ -78,6 +78,18 @@ check did not execute.
 | Still signed in after restarting the studio | DSH browser cookies are signed with a stored secret and last up to 30 days; a restart rotates the sign-in link, not the browsers. | Use **Sign out of this browser**, or clear the browser cookie. Other browsers are unaffected. |
 | Sign out left another browser signed in | Sign out clears the requesting browser only. | Sign out in that browser too, or clear its cookie. |
 
+## Public hosting (OAuth)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Redirect loop between `/` and `/login` | The control plane cannot set a Secure cookie (plain HTTP behind the proxy) or the public URL/Host does not match the browser. | Serve HTTPS at the configured `publicUrl`; preserve `Host` in the proxy and pass the same authority as `--trusted-host`. |
+| "This account is not invited" | The OAuth email is not in the provisioned registry, or the provider subject already bound to the email differs. | Provision the user with `admin.mjs user add ...`; do not reuse an email for another provider subject. |
+| `400 unexpected Host header` | The proxy rewrote `Host` or the public URL has a different authority. | Send the browser-visible Host; do not add `X-Forwarded-Host`; match `publicUrl`. |
+| Studio returns 502/503 after login | The user's instance did not start or all active instances have live connections. | Check `systemctl status 'rhobuilder-public-instance@<user>'` and its journal; `maxActive` busy is a retry-later condition. |
+| Every user is signed out after a control-plane restart | Sessions and cached DSH cookies are in memory by design. | Sign in again; instances and per-user files are untouched. |
+| User's provider key works only for them | Provider keys live only in each user's private `DSH_HOME`; there is no server-wide key. | That is the isolation boundary; each user enters their own key in Studio → Providers. |
+| `--environment public` refuses to start | Public mode only runs inside the control plane, which sets `RHOBUILDER_PUBLIC_INSTANCE=1`. | Launch through `./launch-rhobuilder-public.sh`; use `local` or `private-hosted` elsewhere. |
+
 ## Keys and live gates
 
 | Symptom | Cause | Fix |

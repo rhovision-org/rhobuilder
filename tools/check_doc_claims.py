@@ -91,6 +91,17 @@ def count_access(root: Path, key: str) -> int:
     return len(document.get(key, []))
 
 
+def count_public_hosting_tests(root: Path) -> int:
+    total = 0
+    for path in sorted((root / "deploy" / "public-hosting" / "test").glob("*.test.mjs")):
+        total += len(re.findall(r'\btest\(["\']', path.read_text(encoding="utf-8")))
+    for name in ("test_instancectl.py", "test_public_host_package.py"):
+        path = root / "tools" / "tests" / name
+        if path.is_file():
+            total += len(re.findall(r'^\s*def test_', path.read_text(encoding="utf-8"), re.MULTILINE))
+    return total
+
+
 PROBES = {
     "crates.workspace": count_crates,
     "gates.files": count_gate_files,
@@ -102,6 +113,7 @@ PROBES = {
     "access.invariants": lambda root: count_access(root, "invariants"),
     "access.actions": lambda root: count_access(root, "actions"),
     "access.tests": lambda root: count_access(root, "tests"),
+    "public_hosting.tests": count_public_hosting_tests,
 }
 
 

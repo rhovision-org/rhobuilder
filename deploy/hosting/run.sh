@@ -7,8 +7,8 @@
 set -uo pipefail
 umask 077
 
-url_dir="$HOME/.rhobuilder"
-url_file="$url_dir/url"
+url_file="${RHOBUILDER_URL_FILE:-$HOME/.rhobuilder/url}"
+url_dir="$(dirname "$url_file")"
 mkdir -p "$url_dir"
 
 "$@" 2>&1 | while IFS= read -r line; do

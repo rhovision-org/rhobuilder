@@ -50,6 +50,7 @@ def args_for(**overrides):
         "tls_cert": None,
         "tls_key": None,
         "hosted": False,
+        "environment": None,
         "no_open": False,
         "permission_mode": "workspace-write",
         "dsh_home": "/tmp/rhobuilder-dsh-home",
@@ -308,6 +309,76 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn("publicUrl", config)
         self.assertNotIn("accountUrl", config)
         self.assertNotIn("idleMinutes", config)
+
+    def test_ui_row_exposes_the_public_environment(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"RHOBUILDER_PUBLIC_USER": "alice@example.com"},
+            clear=False,
+        ):
+            row = launch_dsh._ui_row(
+                args_for(
+                    mode="web",
+                    hosted=True,
+                    environment="public",
+                    public_url="https://studio.example.com/",
+                ),
+                self.cli,
+                self.config,
+            )
+        config = row["config"]
+        self.assertEqual(config["environment"], "public")
+        self.assertEqual(config["signIn"], "oauth")
+        self.assertEqual(config["publicAccount"], "alice@example.com")
+        self.assertEqual(config["publicUrl"], "https://studio.example.com/")
+
+    def test_ui_row_marks_local_and_private_environments(self) -> None:
+        local = launch_dsh._ui_row(args_for(mode="web"), self.cli, self.config)["config"]
+        self.assertEqual(local["environment"], "local")
+        self.assertEqual(local["signIn"], "launch-link")
+        self.assertNotIn("publicAccount", local)
+        private = launch_dsh._ui_row(
+            args_for(
+                mode="web",
+                hosted=True,
+                environment="private-hosted",
+                public_url="https://alice.studio.example.com/",
+            ),
+            self.cli,
+            self.config,
+        )["config"]
+        self.assertEqual(private["environment"], "private-hosted")
+        self.assertEqual(private["signIn"], "launch-link")
+
+    def test_public_environment_requires_hosted_and_the_control_plane(self) -> None:
+        err = io.StringIO()
+        with mock.patch.object(launch_dsh, "load_config", return_value=self.config), contextlib.redirect_stderr(err):
+            code = launch_dsh.main(["--environment", "public", "--check"])
+        self.assertEqual(code, 2)
+        self.assertIn("requires --hosted", err.getvalue())
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            launch_dsh, "load_config", return_value=self.config
+        ), contextlib.redirect_stderr(err):
+            code = launch_dsh.main(
+                [
+                    "--hosted",
+                    "--environment",
+                    "public",
+                    "--dsh-home",
+                    "/tmp/public-home",
+                    "--workspace",
+                    "/tmp/public-workspace",
+                    "--check",
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("rhobuilder-public control plane", err.getvalue())
+
+    def test_child_env_sets_the_environment(self) -> None:
+        args = args_for(environment="public", hosted=True, workspace="/tmp/ws")
+        env = launch_dsh.child_env(args, "web")
+        self.assertEqual(env["RHOBUILDER_ENVIRONMENT"], "public")
+        self.assertNotIn("DEEPSEEK_API_KEY", env)
 
     def test_ui_row_drops_invalid_hosted_lifecycle_values(self) -> None:
         with mock.patch.dict(

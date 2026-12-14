@@ -7,7 +7,7 @@ DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
 	wallet-integration studio-smoke access-intent-check access-render \
-	agent-rules-check network-access-check network-live template-test access-test \
+	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
@@ -28,7 +28,11 @@ help:
 	@echo "  make network-access-check  deterministic fake network matrix"
 	@echo "  make network-live   opt-in read-only devnet/testnet probes (not in check)"
 	@echo "  make template-test  install and run the generated dApp template tests"
-	@echo "  make access-test    intent + agent rules + fake network + template tests"
+	@echo "  make public-host-test  test the public OAuth control plane and hosting artifacts"
+	@echo "  make public-host-artifacts-check  validate units, nginx, sudoers and the launcher"
+	@echo "  make public-host-smoke  opt-in real DSH two-user public smoke"
+	@echo "  make public-host-ci  public-host unit, artifact, intent and doc-claim checks"
+	@echo "  make access-test    intent + agent rules + fake network + template + public-host tests"
 	@echo "  make sdk-signing-check list the pinned rcash-sdk signing tests"
 	@echo "  make sdk-signing-test  run the pinned rcash-sdk signing tests"
 	@echo "  make docs-check     mdBook build plus docs/README link/status check"
@@ -101,7 +105,22 @@ template-test:
 	npm --prefix templates/dapp/full/web ci --no-audit --no-fund
 	npm --prefix templates/dapp/full/web test
 
-access-test: access-intent-check agent-rules-check network-access-check template-test
+public-host-test:
+	npm --prefix deploy/public-hosting test
+	for f in deploy/public-hosting/src/*.mjs deploy/public-hosting/admin.mjs; do node --check "$$f"; done
+	$(PY) -m unittest tools.tests.test_instancectl tools.tests.test_public_host_package -v
+	$(PY) -m py_compile deploy/public-hosting/instancectl.py
+	bash -n launch-rhobuilder-public.sh deploy/public-hosting/install.sh deploy/public-hosting/scripts/check-artifacts.sh deploy/hosting/run.sh
+
+public-host-artifacts-check:
+	bash deploy/public-hosting/scripts/check-artifacts.sh
+
+public-host-smoke:
+	$(PY) tools/public_host_smoke.py
+
+public-host-ci: public-host-test public-host-artifacts-check access-intent-check doc-claims-check
+
+access-test: access-intent-check agent-rules-check network-access-check template-test public-host-test
 
 sdk-signing-check:
 	$(PY) tools/sdk_signing_test.py --check

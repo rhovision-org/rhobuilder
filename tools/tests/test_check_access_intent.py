@@ -99,6 +99,10 @@ class AccessIntentTests(unittest.TestCase):
         (base / "agents/deepseek/ui/test").mkdir(parents=True)
         (base / "agents/deepseek/plugin").mkdir(parents=True)
         (base / "mcp").mkdir()
+        (base / "deploy/public-hosting/src").mkdir(parents=True)
+        (base / "deploy/public-hosting/src/server.mjs").write_text(
+            "export {};\n", encoding="utf-8"
+        )
         (base / "templates/dapp/full/web/src/lib").mkdir(parents=True)
         (base / "crates/rhobuilder-cli/src").mkdir(parents=True)
 

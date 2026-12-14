@@ -312,6 +312,13 @@ def _probe_mcp_binary(args: argparse.Namespace, config: dict[str, Any]) -> Check
     return Check("mcp", "ok", "server and rhobuilder binary are present")
 
 
+def environment_of(args: argparse.Namespace) -> str:
+    value = getattr(args, "environment", None)
+    if value:
+        return str(value)
+    return "private-hosted" if getattr(args, "hosted", False) else "local"
+
+
 def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("DSH_PERMISSION_MODE", args.permission_mode)
@@ -328,6 +335,7 @@ def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
         for ref in getattr(args, "hosted_env_refs", HOSTED_ENV_REFS):
             env.pop(ref, None)
         env["RHOBUILDER_HOSTED"] = "1"
+    env["RHOBUILDER_ENVIRONMENT"] = environment_of(args)
     return env
 
 
@@ -1450,6 +1458,16 @@ def _ui_row(
             "families": _family_rows(args, config),
             "modes": _mode_rows(config),
             "hosted": bool(getattr(args, "hosted", False)),
+            "environment": environment_of(args),
+            "signIn": "oauth"
+            if environment_of(args) == "public"
+            else "launch-link",
+            **(
+                {"publicAccount": os.environ.get("RHOBUILDER_PUBLIC_USER")}
+                if environment_of(args) == "public"
+                and os.environ.get("RHOBUILDER_PUBLIC_USER")
+                else {}
+            ),
             **_hosted_lifecycle(args),
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
             "dshHome": display_path(home),
@@ -2717,6 +2735,15 @@ def parser() -> argparse.ArgumentParser:
             "provider keys are read only from that home"
         ),
     )
+    p.add_argument(
+        "--environment",
+        choices=["local", "private-hosted", "public"],
+        default=None,
+        help=(
+            "environment this instance runs in (default: local, or private-hosted with "
+            "--hosted; public is only valid inside the rhobuilder-public control plane)"
+        ),
+    )
     p.add_argument("--no-open", action="store_true", help="do not open the web UI in a browser")
     p.add_argument("--check", action="store_true", help="run read-only checks")
     p.add_argument("--print-config", action="store_true", help="print the overlay only")
@@ -2793,6 +2820,37 @@ def main(argv: list[str] | None = None) -> int:
         args.dsh_home_source = "legacy"
     else:
         args.dsh_home_source = "default"
+    hosted = bool(getattr(args, "hosted", False))
+    environment = getattr(args, "environment", None) or (
+        "private-hosted" if hosted else "local"
+    )
+    if environment == "public":
+        if not hosted:
+            print(
+                "launch_dsh: --environment public requires --hosted",
+                file=sys.stderr,
+            )
+            return 2
+        if os.environ.get("RHOBUILDER_PUBLIC_INSTANCE") != "1":
+            print(
+                "launch_dsh: --environment public is only valid inside the "
+                "rhobuilder-public control plane",
+                file=sys.stderr,
+            )
+            return 2
+    elif environment == "private-hosted" and not hosted:
+        print(
+            "launch_dsh: --environment private-hosted requires --hosted",
+            file=sys.stderr,
+        )
+        return 2
+    elif environment == "local" and hosted:
+        print(
+            "launch_dsh: --hosted cannot run with --environment local",
+            file=sys.stderr,
+        )
+        return 2
+    args.environment = environment
     if getattr(args, "hosted", False):
         if args.mode == "headless":
             print(
@@ -2876,6 +2934,7 @@ def main(argv: list[str] | None = None) -> int:
                         "modes": states,
                         "setupRequired": [check.name for check in blocking],
                         "hosted": bool(getattr(args, "hosted", False)),
+                        "environment": environment_of(args),
                         **(
                             {
                                 "hostedScrubbedRefs": list(

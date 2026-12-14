@@ -1,0 +1,7 @@
+# Install with visudo -f /etc/sudoers.d/rhobuilder-public (mode 0440).
+# The control plane runs as rhobuilder-public and may only call the validated helper for
+# the four fixed actions. The helper refuses unknown ids and unknown actions.
+rhobuilder-public ALL=(root) NOPASSWD: /usr/local/libexec/rhobuilder-instancectl start *
+rhobuilder-public ALL=(root) NOPASSWD: /usr/local/libexec/rhobuilder-instancectl stop *
+rhobuilder-public ALL=(root) NOPASSWD: /usr/local/libexec/rhobuilder-instancectl status *
+rhobuilder-public ALL=(root) NOPASSWD: /usr/local/libexec/rhobuilder-instancectl url *

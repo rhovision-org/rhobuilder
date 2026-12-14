@@ -13,7 +13,9 @@ the generated project also runs.
 | Plugin | `node --test agents/deepseek/plugin/test/*.test.mjs` | argv mapping, JSON envelopes, renderers and prose errors |
 | Studio UI | `make ui-test` | host routes, save containment, slots and vm-rendered components |
 | Access intent | `make access-intent-check` | schema, surface snapshots, `@access` bindings, rendered page and nonzero counts |
-| Access suites | `make access-test` | intent + agent rules + fake network matrix + generated template tests |
+| Public hosting | `make public-host-ci` | OAuth control-plane unit/process/artifact contracts, helper and launcher checks, access intent and doc claims |
+| Public hosting (real DSH) | `make public-host-smoke` (`--require` in CI) | two real hosted instances + control plane: launch, cookie exchange, env fields, isolation, scrubbed keys |
+| Access suites | `make access-test` | intent + agent rules + fake network matrix + generated template + public-host tests |
 | Network (live) | `make network-live` | manual opt-in read-only devnet/testnet probes; `not_run` exit 2 |
 | Launcher/tools | `make launcher-test` | overlay, readiness, devnet tool and docs checker |
 | Docs | `make docs-check` | mdBook build, SUMMARY coverage, links, anchors and canonical status |
@@ -65,7 +67,7 @@ from `access/intent.json`.
 
 Every transition, invariant, network claim and agent rule has a stable id and exactly one
 bound test, marked by an adjacent `@access:<ID>` tag. `make access-intent-check` compares the
-intent with the real host routes, client endpoints, gateway routes, plugin/MCP tools and
+intent with the real host routes, client endpoints, public control-plane routes, plugin/MCP tools and
 template exports; an undeclared route or a dangling tag fails. The same checker renders the
 docs page, so the page cannot drift by hand, and a zero count fails.
 
@@ -95,8 +97,10 @@ for flags and exit codes.
 ## CI
 
 `.github/workflows/ci.yml` has jobs for Rust, plugin/UI, launcher (including the access
-intent, agent-rule and fake-network checks), wallet/gateway, Lean, scaffold, package and
-docs. A release package is built and self-tested on every run. The docs job runs
+intent, agent-rule and fake-network checks), public-hosting (offline contracts and artifact
+validation), public-hosting-real (real two-user DSH smoke), wallet, Lean, scaffold, package
+and docs. The packaged public launcher and public-hosting tests run in the package job and
+release workflow. A release package is built and self-tested on every run. The docs job runs
 `mdbook build`, `tools/check_docs.py --book` and the doc-claim checker; the checker rejects
 unlisted pages, broken links, bad anchors, a second status table, a missing mode guide, a
 stale access page and a missing built `docs/book`.

@@ -1051,10 +1051,26 @@ function publicHttpUrl(value) {
 }
 
 function sessionInfo(config) {
-  const info = { hosted: Boolean(config?.hosted) }
+  const environment = ["local", "private-hosted", "public"].includes(
+    config?.environment,
+  )
+    ? config.environment
+    : config?.hosted
+      ? "private-hosted"
+      : "local"
+  const info = {
+    hosted: Boolean(config?.hosted),
+    environment,
+    signIn:
+      config?.signIn || (environment === "public" ? "oauth" : "launch-link"),
+  }
+  if (config?.publicAccount) info.publicAccount = String(config.publicAccount)
   const publicUrl = publicHttpUrl(config?.publicUrl)
   if (publicUrl) info.publicUrl = publicUrl
-  const accountUrl = publicHttpUrl(config?.accountUrl)
+  let accountUrl = publicHttpUrl(config?.accountUrl)
+  if (!accountUrl && environment === "public" && publicUrl) {
+    accountUrl = `${publicUrl.replace(/\/+$/, "")}/login`
+  }
   if (accountUrl) info.accountUrl = accountUrl
   const idleMinutes = Number(config?.idleMinutes)
   if (Number.isInteger(idleMinutes) && idleMinutes > 0) info.idleMinutes = idleMinutes

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Put public multi-user hosting under blocking CI and release coverage. Added
+  `public-hosting` (offline process/artifact contracts; systemd-analyze, nginx -t,
+  shellcheck, visudo, launcher `--check` and error paths) and `public-hosting-real` (pinned
+  DSH two-user smoke through the real control plane and real hosted instances, no model key)
+  CI jobs; process-level control-plane, artifact-contract, instance-helper, admin-CLI and
+  package-inclusion tests; public-hosting artifacts plus `launch-rhobuilder-public.sh` in
+  the release tarball and package self-test; and public-vs-private CI documentation, claims
+  and access-intent bindings.
+- Add a distinct public multi-user hosting mode. `./launch-rhobuilder-public.sh` runs an
+  OAuth (GitHub/Google) control plane at one origin; each authenticated, provisioned user
+  gets an isolated `rhobuilder-public-instance@<user>.service` with a private `DSH_HOME`,
+  workspace, encrypted wallet and provider-key store, while the browser sees the existing
+  SPA. The control plane holds DSH auth cookies server-side, checks Host/Origin and OAuth
+  state/PKCE, proxies HTTP/WebSocket, re-auths once on upstream 401, stops idle instances,
+  evicts at `maxActive`, and never sees provider keys or wallet passwords. Added
+  `--environment local|private-hosted|public`, URL-file capture for hosted units,
+  environment-aware studio copy, `deploy/public-hosting/` (config, admin provisioner,
+  root instance helper, systemd units, TLS example, tests), AC65–AC67, and public-vs-
+  private environment documentation.
 - Remove the REV-gated gateway. Its initial REV access page, per-tenant gateway,
   Makefile/CI target, access-intent bindings and docs are gone. The rhobuilder UI wallet,
   faucet and generated template wallet remain.

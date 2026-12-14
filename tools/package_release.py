@@ -48,6 +48,7 @@ FILES = [
     "Cargo.toml",
     "Cargo.lock",
     "Makefile",
+    "launch-rhobuilder-public.sh",
 ]
 EXCLUDE_DIRS = {
     ".git",
@@ -120,6 +121,32 @@ def check_layout() -> list[str]:
     wrapper = ROOT / "tools" / "launch-rhobuilder.sh"
     if not wrapper.is_file():
         errors.append("missing tools/launch-rhobuilder.sh")
+    for name in [
+        "launch-rhobuilder-public.sh",
+        "deploy/hosting/run.sh",
+        "deploy/public-hosting/src/server.mjs",
+        "deploy/public-hosting/src/launch-check.mjs",
+        "deploy/public-hosting/admin.mjs",
+        "deploy/public-hosting/instancectl.py",
+        "deploy/public-hosting/install.sh",
+        "deploy/public-hosting/public.json.example",
+        "deploy/public-hosting/nginx.conf.example",
+        "deploy/public-hosting/sudoers.example",
+        "deploy/public-hosting/systemd/rhobuilder-public.service",
+        "deploy/public-hosting/systemd/rhobuilder-public-instance@.service",
+    ]:
+        if not (ROOT / name).is_file():
+            errors.append(f"missing {name}")
+    for name in [
+        "launch-rhobuilder-public.sh",
+        "deploy/public-hosting/install.sh",
+        "deploy/public-hosting/instancectl.py",
+        "deploy/public-hosting/admin.mjs",
+        "deploy/hosting/run.sh",
+    ]:
+        path = ROOT / name
+        if path.is_file() and (path.stat().st_mode & 0o111) == 0:
+            errors.append(f"{name} is not executable")
     for path in included_files():
         if path.suffix not in TEXT_SUFFIXES:
             continue
@@ -153,6 +180,9 @@ def build(binary: Path, out: Path) -> Path:
         (package / "bin" / "rhobuilder").chmod(0o755)
         shutil.copy2(ROOT / "tools" / "launch-rhobuilder.sh", package / "launch-rhobuilder.sh")
         (package / "launch-rhobuilder.sh").chmod(0o755)
+        public_launcher = package / "launch-rhobuilder-public.sh"
+        if public_launcher.is_file():
+            public_launcher.chmod(0o755)
         with tarfile.open(tar_path, "w:gz") as archive:
             archive.add(package, arcname=name)
         digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
@@ -270,6 +300,84 @@ def self_test(tar_path: Path) -> list[str]:
                 errors.append("devnet onboard: offered a testnet command")
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
             errors.append(f"devnet onboard: {exc}")
+        if shutil.which("node") is None:
+            errors.append("public hosting self-test needs node 24+ on PATH")
+        else:
+            try:
+                proc = run(
+                    [str(root / "launch-rhobuilder-public.sh"), "--help"],
+                    root,
+                    timeout=30,
+                )
+                if proc.returncode != 0 or "Usage:" not in proc.stdout:
+                    errors.append("packaged public launcher did not print usage")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                errors.append(f"packaged public launcher help: {exc}")
+            secrets = temp / "public-secrets"
+            secrets.mkdir()
+            session_secret = secrets / "session"
+            client_secret = secrets / "client"
+            session_secret.write_text("s" * 48, encoding="utf-8")
+            client_secret.write_text("c" * 32, encoding="utf-8")
+            session_secret.chmod(0o600)
+            client_secret.chmod(0o600)
+            config = temp / "public.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        "publicUrl": "https://studio.example.com",
+                        "listen": "127.0.0.1:3090",
+                        "stateDir": str(temp / "public-state"),
+                        "usersFile": str(temp / "public-users.json"),
+                        "sessionSecretFile": str(session_secret),
+                        "oauth": {
+                            "github": {
+                                "clientId": "packaged-test",
+                                "clientSecretFile": str(client_secret),
+                            }
+                        },
+                        "instance": {"helper": ["/bin/true"]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            try:
+                proc = run(
+                    [
+                        str(root / "launch-rhobuilder-public.sh"),
+                        "--check",
+                        "--config",
+                        str(config),
+                    ],
+                    root,
+                    timeout=60,
+                )
+                document = (
+                    json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
+                )
+                if proc.returncode != 0 or document.get("ok") is not True:
+                    errors.append(
+                        "packaged public launcher --check failed: "
+                        + (proc.stderr or proc.stdout)[-300:]
+                    )
+            except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+                errors.append(f"packaged public launcher --check: {exc}")
+            tests = sorted(
+                str(path.relative_to(root))
+                for path in (root / "deploy/public-hosting/test").glob("*.test.mjs")
+            )
+            if not tests:
+                errors.append("packaged public-hosting tests are missing")
+            else:
+                try:
+                    proc = run(["node", "--test", *tests], root, timeout=180)
+                    if proc.returncode != 0:
+                        errors.append(
+                            "packaged public-hosting tests failed: "
+                            + (proc.stderr or proc.stdout)[-500:]
+                        )
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    errors.append(f"packaged public-hosting tests: {exc}")
         return errors
 
 

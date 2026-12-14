@@ -26,7 +26,13 @@ python3 -m unittest discover -s tools/tests -v
 python3 tools/vendor_install.py --check
 python3 tools/check_doc_claims.py
 make check
+make public-host-test
 ```
+
+When changing `deploy/public-hosting`, the public launcher, the studio environment/hosted
+paths or release packaging, also run `make public-host-artifacts-check` (with
+`shellcheck`, `nginx`, `systemd-analyze` and `visudo`) and, with a built CLI and DSH,
+`make public-host-smoke`.
 
 ## Invariants
 
