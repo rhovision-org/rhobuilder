@@ -8,7 +8,7 @@ DeepSeek Harness or Lean.
 ```sh
 git clone https://github.com/rhovision-org/rhobuilder
 cd rhobuilder
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 ```
 
 `--check` is read-only. It reports the runtime, the rhobuilder CLI and the work-mode
@@ -18,7 +18,7 @@ a pass. See [Install](install.md) for versions and packaged installs.
 ## 2. Start the studio
 
 ```sh
-python3 tools/launch_dsh.py
+./launch-local.sh
 ```
 
 Open the printed token URL. The first start asks for a model provider API key and a local

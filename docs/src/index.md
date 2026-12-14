@@ -58,9 +58,9 @@ per session and the last one is remembered per workspace. See [Modes](modes.md) 
 ## First five minutes
 
 ```sh
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 cargo build -p rhobuilder-cli
-python3 tools/launch_dsh.py
+./launch-local.sh
 ```
 
 Open the printed token URL. On first start the studio asks for a provider and API key with

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Separate local studio launch from public server deployment. `./launch-local.sh` is the
+  one local entry point for a source checkout or package and refuses server-only options;
+  `sudo ./deploy-public.sh` deploys a prepared public server from `/opt/rhobuilder`,
+  installs/updates units, validates config, restarts and health-checks the control plane.
+  The public control-plane daemon moved to the internal
+  `deploy/public-hosting/run-control-plane.sh`; `launch-rhobuilder-public.sh` is only a
+  compatibility shim for previously installed units, and packaged `launch-rhobuilder.sh`
+  delegates to `launch-local.sh`. Docs, package self-tests and artifact checks enforce the
+  split.
 - Add an auth process model and red-team audit, and normalize authentication at every
   owner boundary. DSH entry routes (`/` and `/index.html`) now share the branded sign-in
   projection with canonical launch-token redirects; the public proxy and WebSocket path

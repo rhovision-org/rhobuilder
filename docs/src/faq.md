@@ -11,7 +11,7 @@ a per-session choice; see [Modes](modes.md).
 ## What does Rholo SysDev need?
 
 Lean 4.12 + lake, Docker and a healthy devnet are recommended, not a mode lock. Install
-them and Re-check; `python3 tools/launch_dsh.py --check --work-mode sysdev --json` names
+them and Re-check; `./launch-local.sh --check --work-mode sysdev --json` names
 every missing tool. The studio shows SysDev as selectable with warnings and the same hints,
 and the dependent checks report `not_run` until the tools are ready. End-to-end without the
 stack stays End-to-end with warnings; it is never silently switched to Vibe.

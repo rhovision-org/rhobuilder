@@ -261,7 +261,9 @@ instead of the error envelope.
 
 | Command | Purpose |
 |---|---|
-| `python3 tools/launch_dsh.py` | Studio launch; `--check`/`--print-config`/`--dry-run` are read-only; `--headless` is an automation lane. `--dsh-home` selects the DSH home; the default is `$DSH_HOME`, else `~/.dsh`. `--hosted` requires explicit `--dsh-home`/`--workspace`, strips server-wide provider keys and forwards `--host`, `--public-url`, `--trusted-host` and TLS flags to DSH; see [Hosting](hosting.md). |
+| `./launch-local.sh` | Local studio launch from a source checkout or package. Forwards `--check`/`--print-config`/`--dry-run`/`--headless` to `tools/launch_dsh.py`; refuses server-only options. `--dsh-home` selects the DSH home; the default is `$DSH_HOME`, else `~/.dsh`. |
+| `sudo ./deploy-public.sh` | Deploy or upgrade the public multi-user server from `/opt/rhobuilder`: installs units/helper, validates the prepared config, restarts `rhobuilder-public` and checks `/healthz`. `--check` and `--dry-run` are read-only. It does not launch a studio. See [Public multi-user hosting](public-hosting.md). |
+| `python3 tools/launch_dsh.py --hosted` | Private single-user server launch and the implementation engine under `launch-local.sh`. `--hosted` requires explicit `--dsh-home`/`--workspace`, strips server-wide provider keys and forwards `--host`, `--public-url`, `--trusted-host` and TLS flags to DSH; see [Hosting](hosting.md). |
 | `python3 tools/devnet.py status|start|wait|onboard` | Safe local devnet lifecycle. |
 | `python3 tools/package_release.py --check --build --self-test` | Complete release tarball. |
 | `python3 tools/check_registry.py` | Registry shape/identity. |
@@ -273,7 +275,7 @@ instead of the error envelope.
 
 ## Launcher readiness
 
-`python3 tools/launch_dsh.py --check --json` reports `dshHome` and its source (`flag`, `env`,
+`./launch-local.sh --check --json` reports `dshHome` and its source (`flag`, `env`,
 `legacy` or `default`), a home-relative `credentialStore`, `storedKeyRefs` (names only, never
 values), `hosted` and, under `--hosted`, `hostedScrubbedRefs` (the provider ref names removed
 from the environment, never values), `wallet` (path, configured, address only), and

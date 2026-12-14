@@ -1,4 +1,4 @@
-// Process-level public control-plane test: spawn the real launch script from a config,
+// Process-level public control-plane test: spawn the real internal runtime from a config,
 // with real HTTP OAuth/mock IdP, fake DSH upstreams and a fake instance helper executable.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -74,7 +74,7 @@ async function waitHealthy(port, child, output) {
 }
 
 // @access:T-HOST-9
-test("the public launch script starts the control plane and routes real OAuth sessions", async () => {
+test("the public control-plane runtime starts the service and routes real OAuth sessions", async () => {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-process-"));
   const idp = await startMockIdp();
   const dshAlice = await startFakeDsh("alice");
@@ -151,7 +151,7 @@ test("the public launch script starts the control plane and routes real OAuth se
   const output = { text: "" };
   const child = spawn(
     "/bin/bash",
-    [join(ROOT, "launch-rhobuilder-public.sh"), "--config", configPath],
+    [join(ROOT, "deploy/public-hosting/run-control-plane.sh"), "--config", configPath],
     {
       cwd: ROOT,
       env: {

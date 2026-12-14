@@ -49,6 +49,8 @@ FILES = [
     "Cargo.toml",
     "Cargo.lock",
     "Makefile",
+    "launch-local.sh",
+    "deploy-public.sh",
     "launch-rhobuilder-public.sh",
 ]
 EXCLUDE_DIRS = {
@@ -127,6 +129,8 @@ def check_layout() -> list[str]:
     if not wrapper.is_file():
         errors.append("missing tools/launch-rhobuilder.sh")
     for name in [
+        "launch-local.sh",
+        "deploy-public.sh",
         "launch-rhobuilder-public.sh",
         "deploy/hosting/run.sh",
         "deploy/public-hosting/src/server.mjs",
@@ -143,7 +147,10 @@ def check_layout() -> list[str]:
         if not (ROOT / name).is_file():
             errors.append(f"missing {name}")
     for name in [
+        "launch-local.sh",
+        "deploy-public.sh",
         "launch-rhobuilder-public.sh",
+        "deploy/public-hosting/run-control-plane.sh",
         "deploy/public-hosting/install.sh",
         "deploy/public-hosting/instancectl.py",
         "deploy/public-hosting/admin.mjs",
@@ -183,7 +190,14 @@ def build(binary: Path, out: Path) -> Path:
         (package / "bin").mkdir()
         shutil.copy2(binary, package / "bin" / "rhobuilder")
         (package / "bin" / "rhobuilder").chmod(0o755)
-        shutil.copy2(ROOT / "tools" / "launch-rhobuilder.sh", package / "launch-rhobuilder.sh")
+        # The old packaged local name is an alias for the differentiated local entry point.
+        # tools/launch-rhobuilder.sh remains the internal wrapper used by hosted instances.
+        (package / "launch-rhobuilder.sh").write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/launch-local.sh" "$@"\n',
+            encoding="utf-8",
+        )
         (package / "launch-rhobuilder.sh").chmod(0o755)
         public_launcher = package / "launch-rhobuilder-public.sh"
         if public_launcher.is_file():
@@ -310,14 +324,14 @@ def self_test(tar_path: Path) -> list[str]:
         else:
             try:
                 proc = run(
-                    [str(root / "launch-rhobuilder-public.sh"), "--help"],
+                    [str(root / "deploy-public.sh"), "--help"],
                     root,
                     timeout=30,
                 )
                 if proc.returncode != 0 or "Usage:" not in proc.stdout:
-                    errors.append("packaged public launcher did not print usage")
+                    errors.append("packaged public deployment entry point did not print usage")
             except (OSError, subprocess.TimeoutExpired) as exc:
-                errors.append(f"packaged public launcher help: {exc}")
+                errors.append(f"packaged public deployment entry point help: {exc}")
             secrets = temp / "public-secrets"
             secrets.mkdir()
             session_secret = secrets / "session"
@@ -349,7 +363,7 @@ def self_test(tar_path: Path) -> list[str]:
             try:
                 proc = run(
                     [
-                        str(root / "launch-rhobuilder-public.sh"),
+                        str(root / "deploy/public-hosting/run-control-plane.sh"),
                         "--check",
                         "--config",
                         str(config),
@@ -362,11 +376,11 @@ def self_test(tar_path: Path) -> list[str]:
                 )
                 if proc.returncode != 0 or document.get("ok") is not True:
                     errors.append(
-                        "packaged public launcher --check failed: "
+                        "packaged public deployment entry point --check failed: "
                         + (proc.stderr or proc.stdout)[-300:]
                     )
             except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-                errors.append(f"packaged public launcher --check: {exc}")
+                errors.append(f"packaged public deployment entry point --check: {exc}")
             tests = sorted(
                 str(path.relative_to(root))
                 for path in (root / "deploy/public-hosting/test").glob("*.test.mjs")

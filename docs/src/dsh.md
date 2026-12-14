@@ -2,7 +2,7 @@
 
 DSH is MIT, a 0.2 developer preview, Node/Cordis based. `rhobuilder` targets the 0.2 line
 and keeps every DSH-specific value in `agents/deepseek/harness.toml` and
-`tools/launch_dsh.py`. The normative studio contract is
+`tools/launch_dsh.py`, which `./launch-local.sh` invokes. The normative studio contract is
 [Studio contract](studio-spec.md).
 
 ## What the launcher does
@@ -14,19 +14,19 @@ and keeps every DSH-specific value in `agents/deepseek/harness.toml` and
 5. starts the shipped `web` profile with `--patch`.
 
 ```sh
-python3 tools/launch_dsh.py                    # the studio
-python3 tools/launch_dsh.py --check --json     # read-only checks
-python3 tools/launch_dsh.py --print-config     # overlay only
-python3 tools/launch_dsh.py --dry-run          # overlay and argv; writes nothing
-python3 tools/launch_dsh.py --no-docs-build    # skip the mdBook build
-python3 tools/launch_dsh.py --work-mode vibe   # default mode for this launch
+./launch-local.sh                    # the studio
+./launch-local.sh --check --json     # read-only checks
+./launch-local.sh --print-config     # overlay only
+./launch-local.sh --dry-run          # overlay and argv; writes nothing
+./launch-local.sh --no-docs-build    # skip the mdBook build
+./launch-local.sh --work-mode vibe   # default mode for this launch
 ```
 
 `--check`, `--print-config` and `--dry-run` are read-only. The web launch mounts the
 studio, the native plugin and the read-only MCP server. Headless is an automation lane:
 
 ```sh
-python3 tools/launch_dsh.py --headless --provider deepseek --model deepseek-flash \
+./launch-local.sh --headless --provider deepseek --model deepseek-flash \
   "Design a bookable service"
 ```
 
