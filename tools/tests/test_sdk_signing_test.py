@@ -14,6 +14,18 @@ import sdk_signing_test  # noqa: E402
 
 REV = "a" * 40
 OTHER = "b" * 40
+COMPLETE_LISTING = "\n".join(
+    f"{name}: test"
+    for names in (
+        (
+            "a_wrong_pinned_genesis_is_refused_before_posting",
+            "a_legacy_cache_entry_is_refused_under_d1",
+            "a_d1_cached_replay_rechecks_the_node_genesis",
+        ),
+        ("a_cached_retry_stays_on_its_pinned_node",),
+    )
+    for name in names
+) + "\n"
 
 
 class FakeRunner:
@@ -70,26 +82,32 @@ class SdkSigningTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("zero tests", report["error"])
 
+    def test_missing_required_safety_test_fails(self) -> None:
+        runner = FakeRunner(listed="alpha: test\n")
+        code, report = sdk_signing_test.evaluate(self.root, check_only=True, runner=runner)
+        self.assertEqual(code, 1)
+        self.assertIn("missing required tests", report["error"])
+
     def test_check_only_lists_without_running(self) -> None:
-        runner = FakeRunner(listed="alpha: test\nbeta: test\n")
+        runner = FakeRunner(listed=COMPLETE_LISTING)
         code, report = sdk_signing_test.evaluate(self.root, check_only=True, runner=runner)
         self.assertEqual(code, 0)
-        self.assertEqual(report["tests"], 2)
+        self.assertEqual(report["tests"], 8)
         self.assertEqual(report["status"], "pass")
-        self.assertEqual(len(runner.calls), 2)
+        self.assertEqual(len(runner.calls), 3)
 
     def test_failed_tests_are_a_failure(self) -> None:
-        runner = FakeRunner(listed="alpha: test\n", run_code=1)
+        runner = FakeRunner(listed=COMPLETE_LISTING, run_code=1)
         code, report = sdk_signing_test.evaluate(self.root, runner=runner)
         self.assertEqual(code, 1)
         self.assertIn("tests failed", report["error"])
 
     def test_a_clean_run_passes(self) -> None:
-        runner = FakeRunner(listed="alpha: test\n", run_code=0)
+        runner = FakeRunner(listed=COMPLETE_LISTING, run_code=0)
         code, report = sdk_signing_test.evaluate(self.root, runner=runner)
         self.assertEqual(code, 0)
         self.assertTrue(report["ok"])
-        self.assertEqual(len(runner.calls), 3)
+        self.assertEqual(len(runner.calls), 5)
 
 
 if __name__ == "__main__":

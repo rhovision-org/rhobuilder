@@ -181,7 +181,7 @@ class OverlayTests(unittest.TestCase):
         }
         with mock.patch.object(launch_dsh.devnet, "status", return_value=down):
             check = launch_dsh._probe_devnet(args_for())
-        self.assertEqual(check.status, "setup")
+        self.assertEqual(check.status, "not_run")
         self.assertIn("devnet.py --container devnet-bootstrap start", check.hint or "")
 
     def test_api_key_is_setup_required_when_unset(self) -> None:
@@ -881,7 +881,7 @@ class ModeTests(unittest.TestCase):
             docker = fake_script(Path(temporary), "docker", "exit 1")
             with mock.patch.object(launch_dsh, "which", return_value=docker):
                 check = launch_dsh._probe_docker(args_for())
-        self.assertEqual(check.status, "setup")
+        self.assertEqual(check.status, "not_run")
         self.assertIn("Docker", check.hint or "")
 
 

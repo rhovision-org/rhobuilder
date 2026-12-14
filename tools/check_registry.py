@@ -26,6 +26,53 @@ def load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+TYPES = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "integer": int,
+    "number": (int, float),
+    "null": type(None),
+}
+
+
+def _type_ok(value: object, expected: str) -> bool:
+    if expected in {"integer", "number"} and isinstance(value, bool):
+        return False
+    return isinstance(value, TYPES[expected])
+
+
+def validate_schema(value: object, schema: dict, path: str = "$") -> list[str]:
+    """Validate the JSON-Schema subset used by registry/schema.json."""
+    errors: list[str] = []
+    if "const" in schema and value != schema["const"]:
+        errors.append(f"{path}: expected {schema['const']!r}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{path}: {value!r} is not one of {schema['enum']!r}")
+    expected = schema.get("type")
+    if expected is not None:
+        choices = expected if isinstance(expected, list) else [expected]
+        if not any(_type_ok(value, item) for item in choices):
+            errors.append(f"{path}: expected {'/'.join(choices)}, got {type(value).__name__}")
+            return errors
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                errors.append(f"{path}: missing required {key!r}")
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            for key in sorted(set(value) - set(properties)):
+                errors.append(f"{path}: unexpected property {key!r}")
+        for key, item in value.items():
+            if key in properties:
+                errors.extend(validate_schema(item, properties[key], f"{path}.{key}"))
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for index, item in enumerate(value):
+            errors.extend(validate_schema(item, schema["items"], f"{path}[{index}]"))
+    return errors
+
+
 def check() -> dict[str, object]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -158,6 +205,9 @@ def check() -> dict[str, object]:
     registry = load(REGISTRY / "primitives.json")
     if registry.get("schema") != "rhobuilder.registry/v1":
         errors.append("primitives.json: wrong schema")
+    schema = load(REGISTRY / "schema.json")
+    for problem in validate_schema(registry, schema):
+        errors.append(f"primitives.json schema: {problem}")
     primitives = registry.get("primitives", [])
     ids: set[str] = set()
     for primitive in primitives:
@@ -177,6 +227,8 @@ def check() -> dict[str, object]:
         pin = primitive.get("pinnedCommit", "")
         if pin != "TBD-review-required" and not HEX40.match(str(pin)):
             errors.append(f"primitives.json: {pid} pin is neither 40-hex nor TBD-review-required")
+        if pin == "TBD-review-required" and primitive.get("status") != "unverified":
+            errors.append(f"primitives.json: {pid} has a placeholder pin and must stay unverified")
         for network, entry in primitive.get("networks", {}).items():
             if entry.get("verified") not in {"lookup", "manifest", "unverified", "candidate", "missing", "mismatch"}:
                 errors.append(f"primitives.json: {pid}/{network} has unknown verified value")

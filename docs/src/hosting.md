@@ -9,6 +9,7 @@ many DSH processes run. Choose by who will use the server:
 | `private-hosted` | `tools/launch_dsh.py --hosted` (or the systemd template in `deploy/hosting`) | launch-token URL (optionally behind basic auth/OIDC) | one Unix user, one process, one `DSH_HOME` per person | one remote user or a small trusted group |
 | `public` | `sudo ./deploy-public.sh` (from `/opt/rhobuilder`) | OAuth (GitHub/Google) at one control-plane origin | one isolated DSH instance per user, private `DSH_HOME` and workspace, no server-wide key | a public or shared server with multiple simultaneous users |
 
+<!-- spec:IF-LAUNCH-ENTRY -->
 `./launch-local.sh` is the local studio command for a source checkout or package; it
 refuses server-only options. `./deploy-public.sh` is the public-server deployment command;
 it never launches a studio in the foreground. The launcher exports

@@ -54,6 +54,8 @@ jobs:
       - run: python3 tools/gate_sync.py --check
       - run: python3 tools/check_doc_claims.py
       - run: python3 tools/check_access_intent.py --check --json
+      - run: python3 tools/check_stages.py
+      - run: python3 tools/check_evidence_records.py
       - run: python3 tools/check_agent_rules.py --check --json
       - run: python3 tools/access_network.py --fake --json
       - run: make public-host-test
@@ -129,6 +131,8 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formal/lean/RhoApp
+      - run: make rhoapp-axioms
+      - run: make formal-example-check
 
   scaffold:
     runs-on: ubuntu-latest

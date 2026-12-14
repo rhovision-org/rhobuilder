@@ -1,0 +1,12 @@
+{
+  "schema": "rhobuilder.flows/v1",
+  "components": [
+    {
+      "id": "dispute",
+      "arms": ["recordVerdict"],
+      "lean_status": "proved-model",
+      "lean": "voteOnce",
+      "lean_predicates": ["CanVote"]
+    }
+  ]
+}

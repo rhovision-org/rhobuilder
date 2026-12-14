@@ -2054,7 +2054,7 @@ def _probe_lean(args: argparse.Namespace, config: dict[str, Any]) -> Check:
     if lean is None:
         return Check(
             "lean",
-            "setup",
+            "not_run",
             "lean not found",
             LEAN_HINT,
             ("sysdev", "end-to-end"),
@@ -2063,7 +2063,7 @@ def _probe_lean(args: argparse.Namespace, config: dict[str, Any]) -> Check:
         proc = _run([str(lean), "--version"], timeout=args.timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check(
-            "lean", "setup", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
+            "lean", "not_run", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
         )
     text = (proc.stdout or proc.stderr).strip()
     found = _version_tuple(text)
@@ -2089,7 +2089,7 @@ def _probe_lake(args: argparse.Namespace) -> Check:
     if lake is None:
         return Check(
             "lake",
-            "setup",
+            "not_run",
             "lake not found",
             f"{LEAN_HINT} (lake ships with the Lean toolchain)",
             ("sysdev", "end-to-end"),
@@ -2098,12 +2098,12 @@ def _probe_lake(args: argparse.Namespace) -> Check:
         proc = _run([str(lake), "--version"], timeout=args.timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check(
-            "lake", "setup", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
+            "lake", "not_run", str(exc), LEAN_HINT, ("sysdev", "end-to-end")
         )
     if proc.returncode != 0:
         return Check(
             "lake",
-            "setup",
+            "not_run",
             (proc.stderr or proc.stdout).strip()[-200:] or "lake --version failed",
             f"{LEAN_HINT} (lake ships with the Lean toolchain)",
             ("sysdev", "end-to-end"),
@@ -2115,7 +2115,7 @@ def _probe_docker(args: argparse.Namespace) -> Check:
     docker = which("docker")
     if docker is None:
         return Check(
-            "docker", "setup", "docker not found", DOCKER_HINT, ("sysdev", "end-to-end")
+            "docker", "not_run", "docker not found", DOCKER_HINT, ("sysdev", "end-to-end")
         )
     try:
         proc = _run(
@@ -2124,12 +2124,12 @@ def _probe_docker(args: argparse.Namespace) -> Check:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check(
-            "docker", "setup", str(exc), DOCKER_HINT, ("sysdev", "end-to-end")
+            "docker", "not_run", str(exc), DOCKER_HINT, ("sysdev", "end-to-end")
         )
     version = proc.stdout.strip()
     if proc.returncode != 0 or not version:
         detail = (proc.stderr or proc.stdout).strip()[-200:] or "Docker daemon is not running"
-        return Check("docker", "setup", detail, DOCKER_HINT, ("sysdev", "end-to-end"))
+        return Check("docker", "not_run", detail, DOCKER_HINT, ("sysdev", "end-to-end"))
     return Check("docker", "ok", version, None, ("sysdev", "end-to-end"))
 
 
@@ -2173,7 +2173,7 @@ def _probe_devnet(args: argparse.Namespace) -> Check:
     if not node_status.get("reachable"):
         return Check(
             "devnet",
-            "setup",
+            "not_run",
             f"{node} is unreachable: {node_status.get('error', 'unknown error')}",
             value.get("nextCommand")
             or "Start or recover the local devnet; the dashboard will show not_run until it is healthy",
@@ -2182,7 +2182,7 @@ def _probe_devnet(args: argparse.Namespace) -> Check:
     if not node_status.get("healthy"):
         return Check(
             "devnet",
-            "setup",
+            "not_run",
             f"{node} is {node_status.get('degraded', 'unknown')}; deploys are not healthy",
             value.get("nextCommand")
             or "Restart the devnet or wait for the resource latch to clear",
@@ -2423,7 +2423,7 @@ def _mode_states(
         missing = [
             name
             for name in meta["requires"]
-            if name not in by_name or by_name[name].status in ("fail", "setup")
+            if name not in by_name or by_name[name].status in ("fail", "setup", "not_run")
         ]
         hints: list[str] = []
         warnings: list[dict[str, Any]] = []

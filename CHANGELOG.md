@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add a repository-wide specification audit and assurance ledger. `spec/sources.json`
+  classifies every tracked file as a governing specification, code surface or explicit
+  exclusion; interface and protocol ledgers bind claims to owners, tests and owned gaps;
+  `tools/check_spec_coverage.py` (`make spec-check`) validates coverage, check mappings and
+  generates `docs/src/spec-coverage.md`. The audit closes symlink escape in token-scoped
+  skill roots, makes the auth model assert all seven named predicates with new revoke/
+  expiry/stale-completion traces, extracts every studio host route and CLI command surface,
+  records formal/gate/stage/registry gaps explicitly, and corrects stale docs and optional
+  prerequisite `not_run` statuses. The follow-up closes the recorded gaps: shared
+  Python/Rust obligation vectors, stage-copy and strict registry-schema checks, RhoApp
+  axiom and bookable-service formal gates, chain fault-injection tests for
+  finality/cache/retry, placeholder pins forced to `unverified`, historical evidence
+  authority checks, and fixture suites for the checkers.
 - Separate local studio launch from public server deployment. `./launch-local.sh` is the
   one local entry point for a source checkout or package and refuses server-only options;
   `sudo ./deploy-public.sh` deploys a prepared public server from `/opt/rhobuilder`,

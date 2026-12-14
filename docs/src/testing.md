@@ -3,6 +3,7 @@
 There is one gate implementation per check. The builder does not reimplement a gate that
 the generated project also runs.
 
+<!-- spec:IF-CHECKER-FIXTURES -->
 ## Test layers
 
 | Layer | Command | What it proves |
@@ -12,7 +13,8 @@ the generated project also runs.
 | D-1 node | `make d1-node-test` | manual disposable-node qualification; `not_run` without `RHOLO_D1_NODE` |
 | Plugin | `node --test agents/deepseek/plugin/test/*.test.mjs` | argv mapping, JSON envelopes, renderers and prose errors |
 | Studio UI | `make ui-test` | host routes, save containment, slots and vm-rendered components |
-| Access intent | `make access-intent-check` | schema, surface snapshots, `@access` bindings, rendered page and nonzero counts |
+| Access intent | `make access-intent-check` | schema, every studio route and CLI command surface, `@access` bindings, rendered page and nonzero counts |
+| Specification coverage | `make spec-check` | file classification, claim-to-owner/test/gap bindings, check catalog and generated coverage page |
 | Public hosting | `make public-host-ci` | OAuth control-plane unit/process/artifact contracts, helper and launcher checks, access intent and doc claims |
 | Public hosting (real DSH) | `make public-host-smoke` (`--require` in CI) | two real hosted instances + control plane: launch, cookie exchange, env fields, isolation, scrubbed keys |
 | Access suites | `make access-test` | intent + agent rules + fake network matrix + generated template + public-host tests |
@@ -21,6 +23,10 @@ the generated project also runs.
 | Docs | `make docs-check` | mdBook build, SUMMARY coverage, links, anchors and canonical status |
 | Scaffold | `make scaffold-e2e` | generated project static gates, cargo check and formal check |
 | Formal | `make formal-check` | shared RhoApp builds; exit 2 when `lake` is absent |
+| RhoApp axioms | `make rhoapp-axioms` | every declared `#print axioms` theorem is printed with no `sorryAx` or disallowed axiom |
+| Formal example | `make formal-example-check` | bookable-service Lean model builds, passes strict obligations and its axiom audit |
+| Stage copies | `make stages-check` | both readable `stages.toml` copies match the compiled Rust table |
+| Evidence records | `make evidence-check` | committed evidence is marked historical and the docs deny live authority |
 | Registry | `make registry-check` | catalog shape and measured network identity |
 | Vendoring | `make vendor-install-check` | pinned vendored terms and hashes |
 | Gates | `make gates-check` | canonical checkers and vendored copies match |

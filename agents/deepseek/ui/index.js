@@ -9,6 +9,7 @@
 import { execFile, spawn } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -326,10 +327,6 @@ function studioSessionsRoot(config) {
   return join(studioBase(config), '.dsh', 'studio', 'sessions')
 }
 
-function studioSkillsRoot(config) {
-  return join(studioBase(config), '.dsh', 'skills')
-}
-
 function studioPreferencesPath(config) {
   return join(studioBase(config), '.dsh', 'studio', 'preferences.json')
 }
@@ -521,17 +518,44 @@ function validateSkills(config, names) {
   return selected
 }
 
+function studioDirectory(config, segments, label) {
+  let current
+  try {
+    current = realpathSync(studioBase(config))
+  } catch {
+    throw Object.assign(new Error(`${label} base directory does not exist`), { status: 400 })
+  }
+  for (const segment of segments) {
+    const next = join(current, segment)
+    let stat
+    try {
+      stat = lstatSync(next)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      mkdirSync(next, { mode: 0o700 })
+      stat = lstatSync(next)
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw Object.assign(new Error(`${label} escapes the studio directory`), { status: 400 })
+    }
+    const real = realpathSync(next)
+    if (!within(current, real) || real === current) {
+      throw Object.assign(new Error(`${label} escapes the studio directory`), { status: 400 })
+    }
+    current = real
+  }
+  return current
+}
+
 function containedSkillRoot(token, config) {
   if (!STUDIO_TOKEN.test(token)) {
     throw Object.assign(new Error('invalid studio token'), { status: 400 })
   }
-  const sessions = studioSessionsRoot(config)
-  const root = join(sessions, token, 'skills')
-  const rel = relative(sessions, root)
-  if (rel.startsWith('..') || isAbsolute(rel)) {
-    throw Object.assign(new Error('skill root escapes the studio directory'), { status: 400 })
-  }
-  return root
+  return studioDirectory(config, ['.dsh', 'studio', 'sessions', token, 'skills'], 'skill root')
+}
+
+function containedSharedSkillRoot(config) {
+  return studioDirectory(config, ['.dsh', 'skills'], 'shared skill root')
 }
 
 async function exportSkillsInto(root, names, config) {
@@ -2591,7 +2615,7 @@ async function apiHandler(req, res, ctx, config) {
         // No runtime registry: share the launcher-mounted family catalog. The console
         // warns that concurrent sessions in this family share their skill set.
         try {
-          const shared = await exportSkillsInto(studioSkillsRoot(config), names, config)
+          const shared = await exportSkillsInto(containedSharedSkillRoot(config), names, config)
           rmSync(materialized.root, { recursive: true, force: true })
           materialized = shared
         } catch (error) {
@@ -2660,14 +2684,19 @@ async function apiHandler(req, res, ctx, config) {
           ...(Array.isArray(body.skills) ? body.skills : []),
         ]),
       ]
+      let root
       let materialized
       try {
-        materialized = await exportSkillsInto(entry.skillRoot, names, config)
+        root = entry.fallback
+          ? containedSharedSkillRoot(config)
+          : containedSkillRoot(token, config)
+        materialized = await exportSkillsInto(root, names, config)
       } catch (error) {
         sendJson(res, error?.status || 500, { ok: false, error: String(error?.message ?? error) })
         return
       }
-      writeModeSkill(entry.skillRoot, entry.mode, entry.modeText)
+      writeModeSkill(root, entry.mode, entry.modeText)
+      entry.skillRoot = relative(studioBase(config), root).split(sep).join('/')
       entry.skills = materialized.skills
       sendJson(res, 200, {
         schema: 'rhobuilder.studio-skills/v1',

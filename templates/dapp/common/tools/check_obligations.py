@@ -104,12 +104,14 @@ def mentions(text: str, identifier: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--strict", action="store_true", help="fail on owed and warnings")
+    parser.add_argument("--project", help="generated project root (default: repository root)")
     args = parser.parse_args(argv)
+    project = Path(args.project).resolve() if args.project else ROOT
     violations: list[str] = []
     warnings: list[str] = []
     obligations: list[dict] = []
     named: list[tuple[str, str, list[str]]] = []
-    flows_path = ROOT / "spec" / "flows" / "core.yaml"
+    flows_path = project / "spec" / "flows" / "core.yaml"
     if not flows_path.is_file():
         print(f"obligations: missing {flows_path}")
         return 1
@@ -148,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     lean_files = 0
     lean_text = ""
-    lean_root = ROOT / "spec" / "lean"
+    lean_root = project / "spec" / "lean"
     if lean_root.is_dir():
         for path in sorted(lean_root.rglob("*.lean")):
             lean_files += 1
@@ -166,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
             for token in FORBIDDEN:
                 if token in found:
                     violations.append(
-                        f"{path.relative_to(ROOT)}: forbidden Lean token {token}"
+                        f"{path.relative_to(project)}: forbidden Lean token {token}"
                     )
     for component_id, theorem, predicates in named:
         found = declaration(lean_text, theorem)

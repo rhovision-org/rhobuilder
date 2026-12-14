@@ -41,6 +41,7 @@ boundary and an approved campaign for the exact identity and window.
 Public live remains blocked until:
 
 1. **rholo#729 completes.** The patched node must be deployed to public testnet, a smoke
+   <!-- spec:PR-FINALITY -->
    deploy must reach finality, and the client manifest must be republished. Until then
    `testnet.release.json.httpAdmission.status` is `pending` and preflight reports a
    blocker.

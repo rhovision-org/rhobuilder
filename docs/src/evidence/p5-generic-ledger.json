@@ -28,5 +28,6 @@
     "make_unit_all": "not_run (devnet throttled after restart)",
     "root_resolve": "pass (4 keys)"
   },
-  "note": "Generic root/resource/new-cell/adapter path. The design arms remain owed; no behavioural suite is generated."
+  "note": "Generic root/resource/new-cell/adapter path. The design arms remain owed; no behavioural suite is generated.",
+  "authority": "historical-record"
 }

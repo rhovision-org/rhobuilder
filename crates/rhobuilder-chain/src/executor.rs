@@ -16,7 +16,7 @@ use rcash_sdk::rcash_chain::identity::{ChainIdentity, GenesisHash};
 use rcash_sdk::rcash_chain::keystore::{DevnetKey, DevnetKeys};
 use rcash_sdk::rcash_chain::rho_expr::RhoValue;
 use rcash_sdk::rcash_chain::ChainError;
-use rcash_sdk::Client;
+use rcash_sdk::{Client, DeployOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -100,6 +100,22 @@ pub struct InstallPlan {
 
 fn default_arity() -> usize {
     3
+}
+
+/// A deploy is accepted only after the node reports success at a finalized block.
+pub fn gate_outcome(step: &str, outcome: &DeployOutcome) -> Result<(), ExecutorError> {
+    if !outcome.is_success() {
+        return Err(ExecutorError::DeployFailed {
+            step: step.to_string(),
+            status: outcome.status.status_text(),
+        });
+    }
+    if !outcome.finalized {
+        return Err(ExecutorError::NotFinalized {
+            step: step.to_string(),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -441,21 +457,10 @@ impl<'a> Executor<'a> {
                     });
                 }
             };
-            if !outcome.is_success() {
-                let status = outcome.status.status_text();
+            if let Err(error) = gate_outcome(&step.name, &outcome) {
                 state.status = "partial".to_string();
                 self.save_state(plan, &state)?;
-                return Err(ExecutorError::DeployFailed {
-                    step: step.name.clone(),
-                    status,
-                });
-            }
-            if !outcome.finalized {
-                state.status = "partial".to_string();
-                self.save_state(plan, &state)?;
-                return Err(ExecutorError::NotFinalized {
-                    step: step.name.clone(),
-                });
+                return Err(error);
             }
             let (uris, uri_map) = decode_result(outcome.status.deploy_result());
             let mut record = StepResult {
@@ -1077,5 +1082,47 @@ mod tests {
             map.get("identity-directory"),
             Some(&"rho:id:abc".to_string())
         );
+    }
+
+    use rcash_sdk::rcash_chain::node::{BlockInfo, DeployStatus};
+
+    fn outcome(success: bool, finalized: bool) -> DeployOutcome {
+        let status = if success {
+            DeployStatus::ProcessedWithSuccess {
+                deploy_result: vec![],
+                block: BlockInfo {
+                    block_hash: "bb".into(),
+                    block_number: 1,
+                    shard_id: "/root".into(),
+                    timestamp: 0,
+                },
+            }
+        } else {
+            DeployStatus::NotProcessed {
+                status: "pooled".into(),
+            }
+        };
+        DeployOutcome {
+            deploy_id: "d".into(),
+            status,
+            finalized,
+        }
+    }
+
+    #[test]
+    fn a_provisional_success_is_not_accepted() {
+        let error = gate_outcome("step", &outcome(true, false)).expect_err("finality required");
+        assert!(matches!(error, ExecutorError::NotFinalized { .. }));
+    }
+
+    #[test]
+    fn a_finalized_success_is_accepted() {
+        assert!(gate_outcome("step", &outcome(true, true)).is_ok());
+    }
+
+    #[test]
+    fn a_non_success_is_refused_even_if_finalized() {
+        let error = gate_outcome("step", &outcome(false, true)).expect_err("status required");
+        assert!(matches!(error, ExecutorError::DeployFailed { .. }));
     }
 }

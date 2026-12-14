@@ -1,0 +1,294 @@
+{
+  "schema": "rhobuilder.spec-ledger/v1",
+  "domain": "interfaces",
+  "claims": [
+    {
+      "id": "IF-SKILL-ROOT",
+      "norm": {
+        "file": "docs/src/studio-spec.md",
+        "marker": "IF-SKILL-ROOT"
+      },
+      "owners": [
+        {
+          "file": "agents/deepseek/ui/index.js",
+          "symbol": "containedSkillRoot"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/ui/test/host.test.mjs",
+          "name": "studio skill roots refuse symlink escapes before writing"
+        }
+      ],
+      "checks": [
+        "ui-test"
+      ]
+    },
+    {
+      "id": "IF-LAUNCH-ENTRY",
+      "norm": {
+        "file": "docs/src/hosting.md",
+        "marker": "IF-LAUNCH-ENTRY"
+      },
+      "owners": [
+        {
+          "file": "launch-local.sh",
+          "symbol": "launch-local"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/entrypoints.test.mjs",
+          "name": "launch-local refuses server deployment options"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-PUBLIC-DEPLOY",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-PUBLIC-DEPLOY"
+      },
+      "owners": [
+        {
+          "file": "deploy-public.sh",
+          "symbol": "systemctl restart rhobuilder-public"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/entrypoints.test.mjs",
+          "name": "deploy-public is an operator command with its own help and no studio path"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-PUBLIC-INSTALL",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-PUBLIC-INSTALL"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/install.sh",
+          "symbol": "rhobuilder-instancectl"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/artifacts.test.mjs",
+          "name": "public hosting artifacts match the launcher, config and helper contract"
+        }
+      ],
+      "checks": [
+        "public-host-artifacts"
+      ]
+    },
+    {
+      "id": "IF-PUBLIC-CONFIG",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-PUBLIC-CONFIG"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/launch-check.mjs",
+          "symbol": "checkLaunchConfig"
+        },
+        {
+          "file": "deploy/public-hosting/src/config.mjs",
+          "symbol": "normalizeConfig"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/launch-check.test.mjs",
+          "name": "world-readable secret files are refused"
+        },
+        {
+          "file": "deploy/public-hosting/test/launch-check.test.mjs",
+          "name": "a valid https config with 0600 secrets passes the launch check"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-HEALTH-WAIT",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-HEALTH-WAIT"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/health-wait.mjs",
+          "symbol": "waitForHealth"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/entrypoints.test.mjs",
+          "name": "health wait checks the loopback listener with the configured public Host"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-ROUTE-SURFACE",
+      "norm": {
+        "file": "docs/src/studio-spec.md",
+        "marker": "IF-ROUTE-SURFACE"
+      },
+      "owners": [
+        {
+          "file": "tools/check_access_intent.py",
+          "symbol": "extract_surfaces"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_access_intent.py",
+          "name": "test_an_undeclared_non_wallet_route_fails"
+        },
+        {
+          "file": "tools/tests/test_check_access_intent.py",
+          "name": "test_an_undeclared_cli_command_fails"
+        }
+      ],
+      "checks": [
+        "access-intent"
+      ]
+    },
+    {
+      "id": "IF-OAUTH-IDENTITY",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-OAUTH-IDENTITY"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/oauth.mjs",
+          "symbol": "fetchIdentity"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/oauth.test.mjs",
+          "name": "GitHub exchange verifies the code and requires a verified email"
+        },
+        {
+          "file": "deploy/public-hosting/test/oauth.test.mjs",
+          "name": "Google identity preserves the verified flag"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-ADMIN-PROVISION",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-ADMIN-PROVISION"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/admin.mjs",
+          "symbol": "provisionUser"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/admin.test.mjs",
+          "name": "provisioning writes a private registry and a non-secret instance env file"
+        },
+        {
+          "file": "deploy/public-hosting/test/admin.test.mjs",
+          "name": "instance env text carries only non-secret public facts"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-INSTANCECTL",
+      "norm": {
+        "file": "docs/src/public-hosting.md",
+        "marker": "IF-INSTANCECTL"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/instancectl.py",
+          "symbol": "ACTIONS"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/artifacts.test.mjs",
+          "name": "public hosting artifacts match the launcher, config and helper contract"
+        }
+      ],
+      "checks": [
+        "public-host-artifacts",
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "IF-CHECKER-FIXTURES",
+      "norm": {
+        "file": "docs/src/testing.md",
+        "marker": "IF-CHECKER-FIXTURES"
+      },
+      "owners": [
+        {
+          "file": "tools/check_state_model.py",
+          "symbol": "check"
+        },
+        {
+          "file": "tools/auth_model.py",
+          "symbol": "check"
+        },
+        {
+          "file": "tools/check_registry.py",
+          "symbol": "check"
+        },
+        {
+          "file": "tools/package_release.py",
+          "symbol": "check_layout"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_state_model.py",
+          "name": "test_missing_counterexample_fails"
+        },
+        {
+          "file": "tools/tests/test_auth_model.py",
+          "name": "test_stale_completion_must_not_change_authority_state"
+        },
+        {
+          "file": "tools/tests/test_check_registry.py",
+          "name": "test_unknown_primitive_property_fails"
+        },
+        {
+          "file": "tools/tests/test_package_release.py",
+          "name": "test_missing_launcher_fails"
+        }
+      ],
+      "checks": [
+        "state-model",
+        "launcher-test"
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ rcash-sdk.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+async-trait = "0.1"
 tempfile = "3"
 
 [lints]

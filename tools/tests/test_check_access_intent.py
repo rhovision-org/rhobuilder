@@ -125,7 +125,18 @@ class AccessIntentTests(unittest.TestCase):
         (base / "templates/dapp/full/web/src/lib/rholo.ts").write_text(
             "export function readBalance() {}\n", encoding="utf-8"
         )
-        (base / "crates/rhobuilder-cli/src/main.rs").write_text('"status"\n', encoding="utf-8")
+        (base / "crates/rhobuilder-cli/src/main.rs").write_text(
+            "enum Command {\n"
+            "    Wallet {\n"
+            "        #[command(subcommand)]\n"
+            "        command: WalletCommand,\n"
+            "    },\n"
+            "}\n"
+            "enum WalletCommand {\n"
+            "    Status,\n"
+            "}\n",
+            encoding="utf-8",
+        )
         (base / "agents/deepseek/ui/test/x.test.mjs").write_text(TEST_FILE, encoding="utf-8")
         return root
 
@@ -156,6 +167,42 @@ class AccessIntentTests(unittest.TestCase):
             code, errors, _ = check_access_intent.check(base)
         self.assertEqual(code, 1)
         self.assertTrue(any("/wallet/evil" in error and "undeclared" in error for error in errors))
+
+    def test_an_undeclared_non_wallet_route_fails(self) -> None:
+        with self.tree() as root:
+            base = Path(root)
+            (base / "agents/deepseek/ui/index.js").write_text(
+                "if (path === '/wallet') {}\nif (path === '/studio/catalog') {}\n",
+                encoding="utf-8",
+            )
+            code, errors, _ = check_access_intent.check(base)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("/studio/catalog" in error and "undeclared" in error for error in errors))
+
+    def test_an_undeclared_cli_command_fails(self) -> None:
+        with self.tree() as root:
+            base = Path(root)
+            main = base / "crates/rhobuilder-cli/src/main.rs"
+            main.write_text(
+                main.read_text(encoding="utf-8").replace(
+                    "enum WalletCommand {\n    Status,\n}",
+                    "enum WalletCommand {\n    Status,\n    Evil,\n}",
+                ),
+                encoding="utf-8",
+            )
+            code, errors, _ = check_access_intent.check(base)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("wallet evil" in error for error in errors))
+
+    def test_unknown_cli_syntax_fails_closed(self) -> None:
+        with self.tree() as root:
+            base = Path(root)
+            (base / "crates/rhobuilder-cli/src/main.rs").write_text(
+                "this is not a clap command\n", encoding="utf-8"
+            )
+            code, errors, _ = check_access_intent.check(base)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("surface extraction failed" in error for error in errors))
 
     def test_an_unbound_claim_fails(self) -> None:
         with self.tree() as root:

@@ -115,10 +115,14 @@
           "op": "navigate",
           "path": "/",
           "auth": "valid"
+        },
+        {
+          "op": "login"
         }
       ],
       "expect": [
         "signed-out-json",
+        "sign-in",
         "authenticated"
       ]
     },
@@ -170,6 +174,59 @@
       ],
       "expect": [
         "host-refused"
+      ]
+    },
+    {
+      "id": "A-TRACE-013",
+      "name": "disable revokes a live session and open WebSocket",
+      "actions": [
+        {
+          "op": "ws"
+        },
+        {
+          "op": "disable"
+        },
+        {
+          "op": "ws"
+        }
+      ],
+      "expect": [
+        "authenticated",
+        "signed-out-json",
+        "signed-out-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-014",
+      "name": "expired cookie and a thrown admission API fail closed",
+      "actions": [
+        {
+          "op": "expire"
+        },
+        {
+          "op": "admit_throw"
+        }
+      ],
+      "expect": [
+        "signed-out-json",
+        "signed-out-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-015",
+      "name": "a stale reauth completion has no effect",
+      "actions": [
+        {
+          "op": "restart"
+        },
+        {
+          "op": "complete_reauth",
+          "generation": 1
+        }
+      ],
+      "expect": [
+        "authenticated",
+        "signed-out-json"
       ]
     }
   ]

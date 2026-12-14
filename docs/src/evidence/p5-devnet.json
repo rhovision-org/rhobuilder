@@ -108,5 +108,6 @@
   "notes": [
     "r-cash core profile omits 51_pool/50_market; the pinned node rejects 51_pool with parse depth exceeded and no app requires it.",
     "All roots were verified through a signed Root resolve; the second baseline run adopted all five with zero duplicate deploys."
-  ]
+  ],
+  "authority": "historical-record"
 }

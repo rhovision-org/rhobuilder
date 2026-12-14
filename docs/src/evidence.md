@@ -33,6 +33,7 @@ are project-local; neither is a signed record.
 - The generic ledger record also lists `.rhobuilder-contracts.json` and notes that its
   design arms remain `owed`; it has no behavioural suite.
 
+<!-- spec:PR-EVIDENCE-RECORD -->
 Evidence is not authority. The live check is `baseline verify --deep`, which re-resolves
 every root at a finalized block. See [Testing and gates](testing.md) for status meaning and
 [Glossary](glossary.md) for `not_run`/`owed`/`verified`.

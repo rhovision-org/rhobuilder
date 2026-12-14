@@ -1,0 +1,585 @@
+{
+  "schema": "rhobuilder.spec-sources/v1",
+  "documents": [
+    {
+      "pattern": "docs/src/studio-spec.md",
+      "role": "normative",
+      "domains": [
+        "interfaces",
+        "protocols",
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/state-model.md",
+      "role": "normative",
+      "domains": [
+        "state"
+      ]
+    },
+    {
+      "pattern": "docs/src/auth-process-model.md",
+      "role": "normative",
+      "domains": [
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/access-model.md",
+      "role": "generated",
+      "domains": [
+        "access"
+      ],
+      "generator": "tools/check_access_intent.py"
+    },
+    {
+      "pattern": "docs/src/security.md",
+      "role": "normative",
+      "domains": [
+        "protocols",
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/wallet.md",
+      "role": "normative",
+      "domains": [
+        "protocols",
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/baseline.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/public-hosting.md",
+      "role": "normative",
+      "domains": [
+        "interfaces",
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/hosting.md",
+      "role": "normative",
+      "domains": [
+        "interfaces",
+        "state"
+      ]
+    },
+    {
+      "pattern": "docs/src/command-reference.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/design.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/scaffold.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/formal.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/gates.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/registry.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/install.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/dsh.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/mcp.md",
+      "role": "normative",
+      "domains": [
+        "access"
+      ]
+    },
+    {
+      "pattern": "docs/src/modes.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/devnet.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/mainnet.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/risks.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/testing.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/ui.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/troubleshooting.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/claims.toml",
+      "role": "contract",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/evidence/*.json",
+      "role": "evidence",
+      "reason": "measured records, not authority"
+    },
+    {
+      "pattern": "docs/src/review/*.md",
+      "role": "descriptive",
+      "reason": "audit and review records"
+    },
+    {
+      "pattern": "docs/src/auth-red-team-audit.md",
+      "role": "descriptive",
+      "reason": "audit record"
+    },
+    {
+      "pattern": "docs/src/state-audit.md",
+      "role": "descriptive",
+      "reason": "audit record"
+    },
+    {
+      "pattern": "docs/src/SUMMARY.md",
+      "role": "descriptive",
+      "reason": "navigation"
+    },
+    {
+      "pattern": "docs/src/index.md",
+      "role": "descriptive",
+      "reason": "navigation"
+    },
+    {
+      "pattern": "docs/src/faq.md",
+      "role": "descriptive",
+      "reason": "user guidance"
+    },
+    {
+      "pattern": "docs/src/glossary.md",
+      "role": "descriptive",
+      "reason": "definitions"
+    },
+    {
+      "pattern": "docs/src/manual.md",
+      "role": "descriptive",
+      "reason": "user guidance"
+    },
+    {
+      "pattern": "docs/src/roadmap.md",
+      "role": "descriptive",
+      "reason": "planning"
+    },
+    {
+      "pattern": "docs/src/concepts.md",
+      "role": "descriptive",
+      "reason": "concepts"
+    },
+    {
+      "pattern": "docs/src/start.md",
+      "role": "descriptive",
+      "reason": "quickstart"
+    },
+    {
+      "pattern": "docs/src/architecture.md",
+      "role": "descriptive",
+      "reason": "overview"
+    },
+    {
+      "pattern": "docs/src/contributing.md",
+      "role": "descriptive",
+      "reason": "process"
+    },
+    {
+      "pattern": "docs/src/workflow.md",
+      "role": "descriptive",
+      "reason": "workflow"
+    },
+    {
+      "pattern": "README.md",
+      "role": "descriptive",
+      "reason": "entry document"
+    },
+    {
+      "pattern": "AGENTS.md",
+      "role": "normative",
+      "domains": [
+        "access",
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "SECURITY.md",
+      "role": "normative",
+      "domains": [
+        "protocols",
+        "access"
+      ]
+    },
+    {
+      "pattern": "CONTRIBUTING.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/evidence.md",
+      "role": "normative",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "docs/src/stages.md",
+      "role": "normative",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "docs/src/spec-audit.md",
+      "role": "descriptive",
+      "reason": "audit record"
+    },
+    {
+      "pattern": "docs/src/spec-coverage.md",
+      "role": "generated",
+      "domains": [
+        "interfaces"
+      ],
+      "generator": "tools/check_spec_coverage.py"
+    }
+  ],
+  "code_surfaces": [
+    {
+      "pattern": "crates/**",
+      "language": "rust",
+      "domains": [
+        "interfaces",
+        "protocols",
+        "state"
+      ]
+    },
+    {
+      "pattern": "agents/**",
+      "language": "javascript",
+      "domains": [
+        "interfaces",
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "deploy/**",
+      "language": "mixed",
+      "domains": [
+        "interfaces",
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "tools/**",
+      "language": "python",
+      "domains": [
+        "interfaces",
+        "state",
+        "access"
+      ]
+    },
+    {
+      "pattern": "mcp/**",
+      "language": "javascript",
+      "domains": [
+        "interfaces",
+        "access"
+      ]
+    },
+    {
+      "pattern": "gates/**",
+      "language": "mixed",
+      "domains": [
+        "protocols",
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "templates/**",
+      "language": "mixed",
+      "domains": [
+        "interfaces",
+        "access",
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "formal/**",
+      "language": "lean",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "skills/**",
+      "language": "markdown",
+      "domains": [
+        "access"
+      ]
+    },
+    {
+      "pattern": "registry/**",
+      "language": "json",
+      "domains": [
+        "interfaces",
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "state/**",
+      "language": "json",
+      "domains": [
+        "state"
+      ]
+    },
+    {
+      "pattern": "access/**",
+      "language": "json",
+      "domains": [
+        "access"
+      ]
+    },
+    {
+      "pattern": "spec/**",
+      "language": "json",
+      "domains": [
+        "interfaces",
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "fixtures/**",
+      "language": "json",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "deployments/**",
+      "language": "json",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": ".github/**",
+      "language": "yaml",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "*.sh",
+      "language": "shell",
+      "domains": [
+        "interfaces",
+        "state"
+      ]
+    },
+    {
+      "pattern": "Makefile",
+      "language": "make",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "Cargo.toml",
+      "language": "toml",
+      "domains": [
+        "interfaces",
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "Cargo.lock",
+      "language": "lockfile",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "rust-toolchain.toml",
+      "language": "toml",
+      "domains": [
+        "protocols"
+      ]
+    },
+    {
+      "pattern": "clippy.toml",
+      "language": "toml",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "book.toml",
+      "language": "toml",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "skills.toml",
+      "language": "toml",
+      "domains": [
+        "access"
+      ]
+    },
+    {
+      "pattern": "stages.toml",
+      "language": "toml",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "LICENSE",
+      "language": "legal",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "THIRD_PARTY_NOTICES.md",
+      "language": "legal",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "CHANGELOG.md",
+      "language": "markdown",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": "CITATION.cff",
+      "language": "yaml",
+      "domains": [
+        "interfaces"
+      ]
+    },
+    {
+      "pattern": ".gitignore",
+      "language": "config",
+      "domains": [
+        "interfaces"
+      ]
+    }
+  ],
+  "exclusions": [
+    {
+      "pattern": ".git/**",
+      "reason": "repository metadata"
+    },
+    {
+      "pattern": "target/**",
+      "reason": "build output"
+    },
+    {
+      "pattern": "dist/**",
+      "reason": "build output"
+    },
+    {
+      "pattern": "node_modules/**",
+      "reason": "dependency output"
+    },
+    {
+      "pattern": "docs/book/**",
+      "reason": "generated book output"
+    },
+    {
+      "pattern": "**/__pycache__/**",
+      "reason": "generated cache"
+    },
+    {
+      "pattern": "tmp/**",
+      "reason": "local scratch"
+    }
+  ]
+}

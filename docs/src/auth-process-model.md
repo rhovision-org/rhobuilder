@@ -97,13 +97,15 @@ include:
 - a retried proxy request whose second upstream response is also 401;
 - a WebSocket upgrade answered 401 by DSH;
 - DSH restart rotating its launch token while a session is live;
-- `remove` then `add` of the same user id with a different principal;
-- `disable`/`remove` with a live session and an open WebSocket;
+- `remove` then `add` of the same user id with a different principal, followed by a
+  fresh login (the old session is rejected first);
+- `disable` with a live session and an open WebSocket, followed by a WebSocket attempt;
 - a session created between presence snapshots;
-- two tabs, cookie expiry, and an admission API that throws.
+- cookie expiry and an admission API that throws, failing closed;
+- a stale reauth completion after DSH restart, which has no effect.
 
-The executable model enumerates bounded command/completion traces and asserts:
-`NoRawAuthText`, `ActionableFailure`, `IdentityBinding`, `NoCrossPrincipal`,
+The executable model enumerates bounded command/completion traces and asserts each named
+predicate: `NoRawAuthText`, `ActionableFailure`, `IdentityBinding`, `NoCrossPrincipal`,
 `ImmediateRevocation`, `RecoveryTerminates` and `StaleCompletionNoEffect`.
 
 ## Test obligations
