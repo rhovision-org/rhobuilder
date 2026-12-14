@@ -1,0 +1,599 @@
+// rhobuilder-public control plane: OAuth sign-in at one origin, per-user isolated DSH
+// instances, same-origin HTTP/WebSocket proxying. No provider keys or wallet passwords pass
+// through this process; each user's DSH instance owns its own home and workspace.
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { pathToFileURL } from "node:url";
+
+import { loadConfig, normalizeConfig } from "./config.mjs";
+import {
+  BusyError,
+  StartError,
+  createInstanceManager,
+  helperController,
+} from "./instances.mjs";
+import {
+  OAuthError,
+  authorizationUrl,
+  exchangeCode,
+  fetchIdentity,
+  pkcePair,
+  randomToken,
+} from "./oauth.mjs";
+import { proxyHttp, proxyUpgrade } from "./proxy.mjs";
+import { createRegistryStore, findIdentity } from "./registry.mjs";
+import { createSessionStore, createStateCookie } from "./sessions.mjs";
+
+const PROVIDER_LABEL = { github: "GitHub", google: "Google" };
+const CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+function acceptsJson(req) {
+  const header = String(req.headers?.accept || "");
+  for (const part of header.split(",")) {
+    const [type, ...params] = part.trim().split(";");
+    if (type.toLowerCase() !== "application/json") continue;
+    let quality = 1;
+    for (const param of params) {
+      const [key, value] = param.trim().split("=");
+      if (key?.toLowerCase() === "q") quality = Number(value);
+    }
+    if (Number.isFinite(quality) && quality > 0) return true;
+  }
+  return false;
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function sanitizeNext(value) {
+  const text = String(value || "/");
+  if (!text.startsWith("/") || text.startsWith("//") || text.includes("\\")) return "/";
+  if (/[\r\n]/.test(text)) return "/";
+  if (
+    text.startsWith("/login") ||
+    text.startsWith("/logout") ||
+    text.startsWith("/oauth/")
+  ) {
+    return "/";
+  }
+  return text;
+}
+
+function isLoopback(address) {
+  const text = String(address || "").toLowerCase();
+  return text === "127.0.0.1" || text === "::1" || text === "::ffff:127.0.0.1";
+}
+
+function clientIp(req, trustedProxy) {
+  const peer = req.socket?.remoteAddress || "";
+  if (trustedProxy && isLoopback(peer)) {
+    const real = String(req.headers?.["x-real-ip"] || "").trim();
+    if (real) return real;
+    const forwarded = String(req.headers?.["x-forwarded-for"] || "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (forwarded.length > 0) return forwarded[forwarded.length - 1];
+  }
+  return peer || "unknown";
+}
+
+function page({ title, body, status = 200, headers = {}, nonce = "" }) {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)} — rhobuilder</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}
+main{background:#111c33;border:1px solid #22314f;border-radius:14px;padding:28px;max-width:420px;width:calc(100% - 48px)}
+h1{font-size:20px;margin:0 0 10px}p{line-height:1.5;color:#b6c2d9}
+a.button{display:block;text-align:center;padding:11px 14px;margin-top:10px;border-radius:9px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600}
+</style>
+</head>
+<body><main>${body}</main></body>
+</html>`;
+  return {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": CSP,
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      ...headers,
+    },
+    body: nonce ? html.replaceAll("{{nonce}}", escapeHtml(nonce)) : html,
+  };
+}
+
+function loginPage(config, providers, next, errorCode) {
+  const messages = {
+    not_invited: "This account is not invited to this studio.",
+    domain_not_allowed: "This account does not meet the studio's sign-in policy.",
+    email_not_verified: "Your sign-in account needs a verified email address.",
+    email_missing: "Your sign-in account did not provide an email address.",
+    state: "The sign-in request expired. Start again.",
+    oauth: "Sign-in failed. Try again.",
+  };
+  const notice = errorCode && messages[errorCode] ? `<p role="alert">${messages[errorCode]}</p>` : "";
+  const buttons = providers
+    .map(
+      (name) =>
+        `<a class="button" href="/oauth/${encodeURIComponent(name)}/start?next=${encodeURIComponent(next)}">Sign in with ${escapeHtml(PROVIDER_LABEL[name] || name)}</a>`,
+    )
+    .join("");
+  return page({
+    title: "Sign in",
+    body: `<h1>Sign in to rhobuilder</h1>${notice}<p>Use your ${escapeHtml(
+      providers.map((name) => PROVIDER_LABEL[name] || name).join(" or "),
+    )} account. Each account gets its own isolated studio and its own model-provider key.</p>${buttons}<p>Access is by invitation. Ask the server administrator to add your account.</p>`,
+  });
+}
+
+function jsonResponse(res, status, value, headers = {}) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(body),
+    ...headers,
+  });
+  res.end(body);
+}
+
+function redirect(res, location, headers = {}) {
+  res.writeHead(302, { location, "cache-control": "no-store", ...headers });
+  res.end();
+}
+
+function redirect303(res, location, headers = {}) {
+  res.writeHead(303, { location, "cache-control": "no-store", ...headers });
+  res.end();
+}
+
+function rawResponse(socket, status, body) {
+  const text = JSON.stringify(body);
+  socket.write(
+    `HTTP/1.1 ${status} ${http.STATUS_CODES[status] || "Error"}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`,
+  );
+  socket.destroy();
+}
+
+export function createPublicServer(options) {
+  const config = options.config;
+  const now = options.now || (() => Date.now());
+  const registryStore = options.registryStore || createRegistryStore(config.usersFile);
+  const sessions =
+    options.sessions ||
+    createSessionStore({ secret: config.sessionSecret, ttlMs: config.sessionTtlMs, now });
+  const stateCookie =
+    options.stateCookie ||
+    createStateCookie({ secret: config.sessionSecret, now, ttlMs: config.oauthStateTtlMs });
+  const controller =
+    options.controller ||
+    helperController({
+      command: config.instance.helperCommand,
+      timeoutMs: config.instance.helperTimeoutMs,
+    });
+  const instances =
+    options.instances ||
+    createInstanceManager({
+      config,
+      controller,
+      exchange: options.exchange,
+      probe: options.probe,
+      now,
+      sleep: options.sleep,
+    });
+  const fetchImpl = options.fetchImpl || fetch;
+  const logger = options.logger || console;
+  const oauthStates = new Map();
+  const loginHits = new Map();
+
+  function pruneStates() {
+    const at = now();
+    for (const [key, value] of oauthStates) {
+      if (value.expiresAt <= at) oauthStates.delete(key);
+    }
+    for (const [ip, hits] of loginHits) {
+      const recent = hits.filter((time) => at - time < config.loginRateWindowMs);
+      if (recent.length) loginHits.set(ip, recent);
+      else loginHits.delete(ip);
+    }
+  }
+
+  function loginAllowed(req) {
+    pruneStates();
+    const ip = clientIp(req, config.trustedProxy);
+    const hits = loginHits.get(ip) || [];
+    if (hits.length >= config.loginRateLimit) return false;
+    hits.push(now());
+    loginHits.set(ip, hits);
+    return true;
+  }
+
+  function hostAllowed(req) {
+    const host = String(req.headers?.host || "").toLowerCase();
+    return host === config.authority.toLowerCase();
+  }
+
+  function originAllowed(req) {
+    const origin = String(req.headers?.origin || "").toLowerCase();
+    return origin === config.origin.toLowerCase();
+  }
+
+  function safeError(res, req, status, message, kind = "error") {
+    if (acceptsJson(req) || String(req.url || "").startsWith("/rhobuilder/api/")) {
+      jsonResponse(res, status, { ok: false, kind, error: message });
+    } else {
+      const result = page({
+        title: "Studio unavailable",
+        body: `<h1>Studio unavailable</h1><p>${escapeHtml(message)}</p><p><a href="/login">Sign in again</a></p>`,
+        status,
+      });
+      res.writeHead(status, result.headers);
+      res.end(result.body);
+    }
+  }
+
+  function sessionOrReject(req, res) {
+    if (!originAllowed(req) && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      safeError(res, req, 403, "origin refused", "origin");
+      return null;
+    }
+    const session = sessions.read(req);
+    if (!session) {
+      if (String(req.url || "").startsWith("/rhobuilder/api/") || acceptsJson(req)) {
+        jsonResponse(res, 401, {
+          schema: "rhobuilder.studio-health/v1",
+          ok: false,
+          signedIn: false,
+          code: "signed-out",
+          error: "sign in required",
+          environment: "public",
+          signIn: "oauth",
+          accountUrl: `${config.origin}/login`,
+        });
+      } else if (["GET", "HEAD"].includes(req.method)) {
+        const next = sanitizeNext(req.url || "/");
+        redirect(res, `/login?next=${encodeURIComponent(next)}`);
+      } else {
+        jsonResponse(res, 401, { ok: false, code: "signed-out", error: "sign in required" });
+      }
+      return null;
+    }
+    const user = registryStore.get().users?.[session.userId];
+    if (!user || user.enabled === false) {
+      sessions.destroy(session.id);
+      safeError(res, req, 403, "this account is no longer active", "account");
+      return null;
+    }
+    return { session, user };
+  }
+
+  async function handle(req, res) {
+    pruneStates();
+    const url = new URL(req.url || "/", "http://public.invalid");
+    const pathname = url.pathname;
+
+    if (!hostAllowed(req)) {
+      jsonResponse(res, 400, { ok: false, error: "unexpected Host header" });
+      return;
+    }
+    if (pathname === "/healthz" && req.method === "GET") {
+      jsonResponse(res, 200, { ok: true, service: "rhobuilder-public" });
+      return;
+    }
+
+    if (pathname === "/login" && req.method === "GET") {
+      if (sessions.read(req)) {
+        redirect(res, "/");
+        return;
+      }
+      const next = sanitizeNext(url.searchParams.get("next"));
+      const errorCode = url.searchParams.get("error") || "";
+      const result = loginPage(config, Object.keys(config.oauth), next, errorCode);
+      res.writeHead(result.status, result.headers);
+      res.end(result.body);
+      return;
+    }
+
+    const oauthMatch = pathname.match(/^\/oauth\/([a-z]+)\/(start|callback)$/);
+    if (oauthMatch) {
+      const [, providerName, stage] = oauthMatch;
+      const provider = config.oauth[providerName];
+      if (!provider) {
+        safeError(res, req, 404, "unknown sign-in provider", "provider");
+        return;
+      }
+      if (stage === "start" && req.method === "GET") {
+        if (!loginAllowed(req)) {
+          safeError(res, req, 429, "too many sign-in attempts; try again shortly", "rate");
+          return;
+        }
+        const state = randomToken(24);
+        const nonce = randomToken(16);
+        const { verifier, challenge } = pkcePair();
+        const next = sanitizeNext(url.searchParams.get("next"));
+        oauthStates.set(state, {
+          provider: providerName,
+          verifier,
+          nonce,
+          next,
+          expiresAt: now() + config.oauthStateTtlMs,
+        });
+        const href = authorizationUrl(provider, { state, challenge, nonce });
+        redirect(res, href, {
+          "set-cookie": stateCookie.issue(`${providerName}:${state}`, {
+            secure: config.secureCookies,
+          }),
+        });
+        return;
+      }
+      if (stage === "callback" && req.method === "GET") {
+        const state = String(url.searchParams.get("state") || "");
+        const code = String(url.searchParams.get("code") || "");
+        const error = url.searchParams.get("error");
+        const pending = oauthStates.get(state);
+        oauthStates.delete(state);
+        const bound = stateCookie.read(req);
+        if (
+          error ||
+          !state ||
+          !code ||
+          !pending ||
+          pending.expiresAt <= now() ||
+          pending.provider !== providerName ||
+          bound !== `${providerName}:${state}`
+        ) {
+          const target = `/login?error=${error ? "oauth" : "state"}`;
+          redirect(res, target, {
+            "set-cookie": stateCookie.clear({ secure: config.secureCookies }),
+          });
+          return;
+        }
+        const clearState = stateCookie.clear({ secure: config.secureCookies });
+        let identity;
+        try {
+          const accessToken = await exchangeCode(provider, {
+            code,
+            verifier: pending.verifier,
+            fetchImpl,
+          });
+          identity = await fetchIdentity(provider, { accessToken, fetchImpl });
+        } catch (failure) {
+          logger.error(
+            `public sign-in failed (provider=${providerName}, code=${failure?.code || "error"})`,
+          );
+          redirect(res, "/login?error=oauth", { "set-cookie": clearState });
+          return;
+        }
+        let match = findIdentity(registryStore.get(), {
+          ...identity,
+          allowedDomains: config.allowedDomains,
+        });
+        if (!match.user) {
+          const codeName = ["not_invited", "domain_not_allowed", "email_not_verified", "email_missing"].includes(
+            match.reason,
+          )
+            ? match.reason
+            : "not_invited";
+          logger.warn(`public sign-in refused (provider=${providerName}, reason=${match.reason})`);
+          redirect(res, `/login?error=${codeName}`, { "set-cookie": clearState });
+          return;
+        }
+        if (match.bindSubject) {
+          let boundOk = false;
+          registryStore.update((registry) => {
+            const user = registry.users[match.user.id];
+            if (user && !user.subject) {
+              user.subject = identity.subject;
+              boundOk = true;
+            }
+          });
+          match = findIdentity(registryStore.get(), {
+            ...identity,
+            allowedDomains: config.allowedDomains,
+          });
+          if (!boundOk || !match.user) {
+            redirect(res, "/login?error=not_invited", { "set-cookie": clearState });
+            return;
+          }
+        }
+        const session = sessions.create(match.user.id);
+        logger.info(`public sign-in accepted (user=${match.user.id}, provider=${providerName})`);
+        redirect(res, pending.next, {
+          "set-cookie": [
+            clearState,
+            sessions.cookie(session, { secure: config.secureCookies }),
+          ],
+        });
+        return;
+      }
+    }
+
+    if (
+      pathname === "/logout" ||
+      pathname === "/rhobuilder/api/session/sign-out"
+    ) {
+      if (req.method !== "POST") {
+        jsonResponse(res, 405, { ok: false, error: "use POST" }, { allow: "POST" });
+        return;
+      }
+      if (!originAllowed(req)) {
+        safeError(res, req, 403, "origin refused", "origin");
+        return;
+      }
+      if (typeof req.resume === "function") req.resume();
+      sessions.destroyRequest(req);
+      const clear = sessions.clearCookie({ secure: config.secureCookies });
+      if (pathname === "/rhobuilder/api/session/sign-out" && acceptsJson(req)) {
+        jsonResponse(
+          res,
+          200,
+          {
+            schema: "rhobuilder.session/v1",
+            ok: true,
+            signedOut: true,
+            environment: "public",
+            signIn: "oauth",
+            accountUrl: `${config.origin}/login`,
+          },
+          { "set-cookie": clear },
+        );
+        return;
+      }
+      redirect303(res, "/login", { "set-cookie": clear });
+      return;
+    }
+
+    const context = sessionOrReject(req, res);
+    if (!context) return;
+    const { user } = context;
+
+    let state;
+    try {
+      state = await instances.ensure(user);
+    } catch (failure) {
+      if (failure instanceof BusyError) {
+        safeError(res, req, 503, failure.message, "busy");
+      } else if (failure instanceof StartError) {
+        safeError(res, req, 502, "the studio instance did not start; try again", "start");
+      } else {
+        safeError(res, req, 502, "the studio instance is unavailable", "start");
+      }
+      return;
+    }
+    instances.connectionOpen(user.id);
+    try {
+      await proxyHttp({
+        port: state.port,
+        cookie: state.cookie,
+        authority: config.authority,
+        req,
+        res,
+        maxBodyBytes: config.maxBodyBytes,
+        reauth: () => instances.reauth(user),
+      });
+    } finally {
+      instances.connectionClose(user.id);
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((failure) => {
+      logger.error(`public control plane error: ${failure?.message || failure}`);
+      if (!res.headersSent) jsonResponse(res, 500, { ok: false, error: "gateway error" });
+      else res.destroy();
+    });
+  });
+  const sockets = new Set();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    void (async () => {
+      if (!hostAllowed(req)) {
+        rawResponse(socket, 400, { ok: false, error: "unexpected Host header" });
+        return;
+      }
+      if (!originAllowed(req)) {
+        rawResponse(socket, 403, { ok: false, error: "origin refused" });
+        return;
+      }
+      const session = sessions.read(req);
+      if (!session) {
+        rawResponse(socket, 401, { ok: false, code: "signed-out" });
+        return;
+      }
+      const user = registryStore.get().users?.[session.userId];
+      if (!user || user.enabled === false) {
+        rawResponse(socket, 403, { ok: false, error: "account inactive" });
+        return;
+      }
+      let state;
+      try {
+        state = await instances.ensure(user);
+      } catch (failure) {
+        rawResponse(socket, failure instanceof BusyError ? 503 : 502, {
+          ok: false,
+          error: "studio unavailable",
+        });
+        return;
+      }
+      instances.connectionOpen(user.id);
+      proxyUpgrade({
+        port: state.port,
+        cookie: state.cookie,
+        authority: config.authority,
+        req,
+        socket,
+        head,
+        onClose: () => instances.connectionClose(user.id),
+      });
+    })().catch(() => socket.destroy());
+  });
+
+  const sweepMs = 30_000;
+  const timer = setInterval(() => {
+    void instances.sweep();
+  }, sweepMs);
+  timer.unref?.();
+
+  return {
+    server,
+    config,
+    sessions,
+    instances,
+    registryStore,
+    async close() {
+      clearInterval(timer);
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+      await instances.stopAll?.();
+    },
+  };
+}
+
+export async function startFromConfig(path, env = process.env) {
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  const config = normalizeConfig(raw, env);
+  const app = createPublicServer({ config });
+  await new Promise((resolve, reject) => {
+    app.server.once("error", reject);
+    app.server.listen(config.listen.port, config.listen.host, resolve);
+  });
+  return app;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+  const index = process.argv.indexOf("--config");
+  const path = index >= 0 ? process.argv[index + 1] : "/etc/rhobuilder/public.json";
+  if (!path) {
+    console.error("rhobuilder-public: --config <path> is required");
+    process.exit(2);
+  }
+  startFromConfig(path)
+    .then((app) => {
+      const { host, port } = app.config.listen;
+      console.log(
+        `rhobuilder-public: listening on http://${host}:${port} for ${app.config.origin}`,
+      );
+    })
+    .catch((failure) => {
+      console.error(`rhobuilder-public: ${failure.message}`);
+      process.exit(1);
+    });
+}

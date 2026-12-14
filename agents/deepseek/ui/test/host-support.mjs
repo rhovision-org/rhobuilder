@@ -109,6 +109,13 @@ export function harness({
   workspace = process.cwd(),
   command,
   wallet = { path: '', configured: false },
+  environment,
+  publicUrl = '',
+  publicAccount = '',
+  signIn = '',
+  hosted = false,
+  accountUrl = '',
+  idleMinutes = 0,
 } = {}) {
   const routes = []
   const ctx = {
@@ -138,10 +145,13 @@ export function harness({
     credentialStore: '',
     storedKeyRefs: [],
     legacyKeyHome: '',
-    hosted: false,
-    publicUrl: '',
-    accountUrl: '',
-    idleMinutes: 0,
+    hosted,
+    environment: environment || (hosted ? 'private-hosted' : 'local'),
+    ...(publicAccount ? { publicAccount } : {}),
+    ...(signIn ? { signIn } : {}),
+    publicUrl,
+    accountUrl,
+    idleMinutes,
     wallet,
     modes: {},
   })

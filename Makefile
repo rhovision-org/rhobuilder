@@ -7,7 +7,7 @@ DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
 	wallet-integration studio-smoke access-intent-check access-render \
-	agent-rules-check network-access-check network-live template-test access-test \
+	agent-rules-check network-access-check network-live template-test public-host-test access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
@@ -28,7 +28,8 @@ help:
 	@echo "  make network-access-check  deterministic fake network matrix"
 	@echo "  make network-live   opt-in read-only devnet/testnet probes (not in check)"
 	@echo "  make template-test  install and run the generated dApp template tests"
-	@echo "  make access-test    intent + agent rules + fake network + template tests"
+	@echo "  make public-host-test  test the public OAuth control plane and hosting artifacts"
+	@echo "  make access-test    intent + agent rules + fake network + template + public-host tests"
 	@echo "  make sdk-signing-check list the pinned rcash-sdk signing tests"
 	@echo "  make sdk-signing-test  run the pinned rcash-sdk signing tests"
 	@echo "  make docs-check     mdBook build plus docs/README link/status check"
@@ -101,7 +102,14 @@ template-test:
 	npm --prefix templates/dapp/full/web ci --no-audit --no-fund
 	npm --prefix templates/dapp/full/web test
 
-access-test: access-intent-check agent-rules-check network-access-check template-test
+public-host-test:
+	npm --prefix deploy/public-hosting test
+	node --check deploy/public-hosting/admin.mjs
+	node --check deploy/public-hosting/src/server.mjs
+	python3 -m py_compile deploy/public-hosting/instancectl.py
+	bash -n launch-rhobuilder-public.sh deploy/public-hosting/install.sh deploy/hosting/run.sh
+
+access-test: access-intent-check agent-rules-check network-access-check template-test public-host-test
 
 sdk-signing-check:
 	$(PY) tools/sdk_signing_test.py --check

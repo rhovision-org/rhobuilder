@@ -1,0 +1,27 @@
+{
+  "publicUrl": "https://studio.example.com",
+  "listen": "127.0.0.1:3090",
+  "stateDir": "/var/lib/rhobuilder-public",
+  "usersFile": "/var/lib/rhobuilder-public/users.json",
+  "sessionSecretFile": "/etc/rhobuilder/public-session-secret",
+  "idleMinutes": 30,
+  "maxActive": 10,
+  "startTimeoutMs": 30000,
+  "portRange": [32000, 32999],
+  "allowedDomains": [],
+  "oauth": {
+    "github": {
+      "clientId": "YOUR_GITHUB_OAUTH_CLIENT_ID",
+      "clientSecretFile": "/etc/rhobuilder/github-client-secret"
+    },
+    "google": {
+      "clientId": "YOUR_GOOGLE_OAUTH_CLIENT_ID",
+      "clientSecretFile": "/etc/rhobuilder/google-client-secret"
+    }
+  },
+  "instance": {
+    "helper": ["/usr/bin/sudo", "-n", "/usr/local/libexec/rhobuilder-instancectl"],
+    "envFileDir": "/etc/rhobuilder/public-users",
+    "helperTimeoutMs": 20000
+  }
+}

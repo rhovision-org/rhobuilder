@@ -6176,6 +6176,12 @@ function StudioPanel({ ctx, sessionId }) {
           { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
           `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
         ),
+      catalog.value?.publicAccount &&
+        h(
+          'p',
+          { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
+          `Signed in as ${catalog.value.publicAccount}.`,
+        ),
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },

@@ -57,7 +57,10 @@ wallet and invoke the CLI's existing live gate for a confirmed testnet deploy
 injected EIP-1193 wallet **read-only** to derive and display the REV address, read the
 balance and request the testnet faucet; it MUST NOT ask that wallet to sign a deploy, a
 challenge or any transaction. It MUST NOT offer
-mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH web front end. A
+mainnet deploys, a shared multi-tenant DSH process, or a fork of the DSH web front end.
+Public multi-user hosting is supported only as one isolated DSH instance per authenticated
+user behind the public control plane; the process, `DSH_HOME`, workspace and credential
+store remain per-user. A
 hosted deployment is supported only as one user per process and `DSH_HOME`, behind a TLS
 reverse proxy ([Hosting](hosting.md)). It MUST NOT replace the CLI's explicit live gates or
 the MCP server's read-only contract. It MUST NOT silently rewrite a project, a sibling
@@ -582,11 +585,14 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC57 | Hosted idle copy says the tenant stops after about N minutes without a live studio connection, omits N when unknown, and never promises a countdown or a push warning. | Client/launcher tests + docs check. |
 | AC58 | A local **Sign in again** accepts only a same-origin http(s) link with one non-empty `token`, masks the input, preflights it so a stale token fails in place, and never stores, logs or echoes the link. A hosted studio links to its account page instead. | Client test + manual paste check. |
 | AC59 | The startup dialog treats the provider key and the crypto wallet as independent paths; a provider-declarations failure renders its own error/Retry and still renders the wallet card, and the default timeout no longer throws `Illegal invocation` in a browser. | Client/host tests + manual launch check. |
-| AC60 | MetaMask/Brave connect is read-only: it calls `eth_requestAccounts`, derives the REV address, reads the balance and requests the faucet, and never calls a signing, transaction or chain-switching method. | Client/gateway tests + code review. |
+| AC60 | MetaMask/Brave connect is read-only: it calls `eth_requestAccounts`, derives the REV address, reads the balance and requests the faucet, and never calls a signing, transaction or chain-switching method. | Client/template tests + code review. |
 | AC61 | A generated test wallet requests/saves a V3 ciphertext backup before funding (the File System Access save is verified; the anchor fallback is reported as a download request), polls the balance to `funded` (a deploy id is not proof), and its export is the only keystore response (unlocked session, `no-store`, never in general wallet state). | Host/client/Rust tests + manual check. |
 | AC62 | `access/intent.json` is the single source of truth for capabilities, transitions, invariants, the network matrix and agent rules. Every route, wallet endpoint and plugin/MCP tool is declared; every claim is bound to exactly one named test by an adjacent `@access` tag; the rendered `docs/src/access-model.md` is current; a zero count fails. | `make access-intent-check` + checker tests. |
 | AC63 | The network matrix is executable: devnet allows local validator funding and deploy, testnet reads and address-only faucet need no deploy key while its deploy is gated, and mainnet is refused before HTTP. An unreachable node is `not_run` exit 2, never a pass. | CLI/UI/network-harness tests. |
 | AC64 | The agent boundary is machine-checked: generated `AGENTS.md` carries the read-only and no-signing rules, the plugin/MCP surfaces expose no wallet, funding, signing or execute tool, and template sources contain no signing/transaction RPC outside the read-only allowlist. | Agent-rule checker tests. |
+| AC65 | Public mode has its own launch script (`launch-rhobuilder-public.sh`), OAuth sign-in at one origin, and one isolated DSH instance per authenticated user with its own DSH home, workspace, wallet and provider key. No server-wide provider key and no shared DSH process are used. | Public-hosting tests + manual VPS check. |
+| AC66 | The public control plane enforces Host/Origin, OAuth state and PKCE, provisioned-identity and subject binding, signed session cookies, per-user routing with no cross-user access, server-side DSH cookie injection, single re-auth on upstream 401, WebSocket admission, idle stop/max-active, and 0600 secret validation. | Public-hosting tests bound in the access intent. |
+| AC67 | `local`, `private-hosted` and `public` environments are reported by the launcher and studio API and documented with the launch script, auth, key location, isolation and hosting shape that suits each. | Launcher/host/client tests + docs check. |
 
 ## Compatibility and evolution
 

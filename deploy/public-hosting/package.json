@@ -1,0 +1,14 @@
+{
+  "name": "rhobuilder-public-hosting",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OAuth-fronted multi-user control plane for rhobuilder public hosting",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

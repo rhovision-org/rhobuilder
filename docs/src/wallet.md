@@ -8,6 +8,9 @@ rhobuilder needs two local keys:
 The startup dialog asks for both. The API key follows the DSH credential-store path
 ([Studio tour](ui.md)); the wallet is encrypted and stays on the machine. The executable
 model — phases, network matrix and bound tests — is [Access model](access-model.md).
+In public hosting each signed-in user gets their own isolated DSH instance and workspace,
+so the encrypted wallet, its password and its funding are per-user; OAuth sign-in never
+supplies the wallet or the model-provider key ([Public multi-user hosting](public-hosting.md)).
 
 ## Create or import the wallet
 

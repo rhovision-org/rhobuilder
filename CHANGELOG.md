@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Add a distinct public multi-user hosting mode. `./launch-rhobuilder-public.sh` runs an
+  OAuth (GitHub/Google) control plane at one origin; each authenticated, provisioned user
+  gets an isolated `rhobuilder-public-instance@<user>.service` with a private `DSH_HOME`,
+  workspace, encrypted wallet and provider-key store, while the browser sees the existing
+  SPA. The control plane holds DSH auth cookies server-side, checks Host/Origin and OAuth
+  state/PKCE, proxies HTTP/WebSocket, re-auths once on upstream 401, stops idle instances,
+  evicts at `maxActive`, and never sees provider keys or wallet passwords. Added
+  `--environment local|private-hosted|public`, URL-file capture for hosted units,
+  environment-aware studio copy, `deploy/public-hosting/` (config, admin provisioner,
+  root instance helper, systemd units, TLS example, tests), AC65–AC67, and public-vs-
+  private environment documentation.
 - Remove the REV-gated gateway. Its initial REV access page, per-tenant gateway,
   Makefile/CI target, access-intent bindings and docs are gone. The rhobuilder UI wallet,
   faucet and generated template wallet remain.

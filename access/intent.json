@@ -244,6 +244,14 @@
       "deploy plan",
       "deploy execute",
       "baseline fund"
+    ],
+    "public_host_routes": [
+      "/login",
+      "/oauth/<provider>/start",
+      "/oauth/<provider>/callback",
+      "/logout",
+      "/rhobuilder/api/session/sign-out",
+      "/healthz"
     ]
   },
   "actions": [
@@ -510,6 +518,22 @@
       ],
       "requires": [],
       "acceptance": "AC60"
+    },
+    {
+      "id": "A-PUBLIC-HOST-AUTH",
+      "surface": "public.host",
+      "items": [
+        "/login",
+        "/oauth/<provider>/start",
+        "/oauth/<provider>/callback",
+        "/logout",
+        "/rhobuilder/api/session/sign-out",
+        "/healthz"
+      ],
+      "requires": [
+        "cap.provider:routable"
+      ],
+      "acceptance": "AC66"
     }
   ],
   "transitions": [
@@ -1178,6 +1202,94 @@
         "name": "template source contains no signing or transaction RPC outside the read-only allowlist"
       },
       "acceptance": "AC60"
+    },
+    {
+      "id": "T-HOST-1",
+      "surface": "public.host",
+      "claim": "OAuth login binds a provisioned identity, issues a session and proxies only that user instance.",
+      "fails_if": "An unprovisioned or rebound identity gets a session, or a session reaches another user instance.",
+      "test": {
+        "file": "deploy/public-hosting/test/server.test.mjs",
+        "name": "OAuth login binds the subject, issues a session and proxies only that user's instance"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-2",
+      "surface": "public.host",
+      "claim": "Host, Origin, OAuth state and the invite boundary are enforced at the control plane.",
+      "fails_if": "A forged Host or Origin, replayed state, or uninvited identity is admitted.",
+      "test": {
+        "file": "deploy/public-hosting/test/server.test.mjs",
+        "name": "Host, Origin, OAuth state and the invite boundary are enforced"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-3",
+      "surface": "public.host",
+      "claim": "Studio sign-out clears the control-plane session and an upstream 401 re-auths once.",
+      "fails_if": "A signed-out cookie still reaches the instance, or a revoked DSH cookie loops or fails.",
+      "test": {
+        "file": "deploy/public-hosting/test/server.test.mjs",
+        "name": "the studio sign-out route clears the control-plane session; upstream 401 re-auths once"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-4",
+      "surface": "public.host",
+      "claim": "WebSocket upgrades require Origin and the session and are proxied to the user instance.",
+      "fails_if": "An upgrade without Origin or session succeeds, or reach another user instance.",
+      "test": {
+        "file": "deploy/public-hosting/test/server.test.mjs",
+        "name": "WebSocket upgrades require Origin and the session and are proxied to the user instance"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-5",
+      "surface": "public.host",
+      "claim": "An idle instance is stopped while an open WebSocket keeps it warm.",
+      "fails_if": "Idle instances stay running forever or an active connection is stopped.",
+      "test": {
+        "file": "deploy/public-hosting/test/instances.test.mjs",
+        "name": "an idle instance is stopped; an open WebSocket keeps it alive"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-6",
+      "surface": "public.host",
+      "claim": "An instance that never publishes a launch URL fails closed and is stopped.",
+      "fails_if": "A failed start is reported as ready or left running.",
+      "test": {
+        "file": "deploy/public-hosting/test/instances.test.mjs",
+        "name": "an instance that never publishes a launch URL fails closed and is stopped"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-7",
+      "surface": "public.host",
+      "claim": "World-readable OAuth or session secrets are refused at launch.",
+      "fails_if": "A public launch accepts a group/world-readable secret file.",
+      "test": {
+        "file": "deploy/public-hosting/test/launch-check.test.mjs",
+        "name": "world-readable secret files are refused"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-8",
+      "surface": "public.host",
+      "claim": "Admin provisioning writes a private registry and a non-secret instance env file.",
+      "fails_if": "Provisioning writes secrets into the env file or leaves files readable by others.",
+      "test": {
+        "file": "deploy/public-hosting/test/admin.test.mjs",
+        "name": "provisioning writes a private registry and a non-secret instance env file"
+      },
+      "acceptance": "AC66"
     }
   ],
   "invariants": [
@@ -1270,6 +1382,28 @@
         "name": "test_an_unreachable_node_reports_not_run_and_exits_2"
       },
       "acceptance": "AC63"
+    },
+    {
+      "id": "I-HOST-1",
+      "surface": "public.host",
+      "claim": "A per-user instance env file carries no provider API key or secret.",
+      "fails_if": "A provider key, client secret or session secret appears in the instance env.",
+      "test": {
+        "file": "deploy/public-hosting/test/admin.test.mjs",
+        "name": "instance env text carries only non-secret public facts"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "I-HOST-2",
+      "surface": "public.host",
+      "claim": "One user session cannot reach another user instance or see another browser session cookie.",
+      "fails_if": "A session reaches a different upstream, or the public session cookie is forwarded to DSH.",
+      "test": {
+        "file": "deploy/public-hosting/test/server.test.mjs",
+        "name": "OAuth login binds the subject, issues a session and proxies only that user's instance"
+      },
+      "acceptance": "AC66"
     }
   ],
   "network_claims": [

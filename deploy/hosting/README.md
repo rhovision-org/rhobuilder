@@ -74,7 +74,7 @@ user's instance uses it.
   not stop the unit. A browser that already holds a valid cookie stays signed in until the
   cookie expires (DSH default 30 days) or that browser signs out, even across a restart.
 - **Stop** the unit when the user is away. The token URL stays valid until the process
-  restarts. If the user used the REV portal, sign out there separately.
+  restarts.
 - **Upgrade** the shared checkout, then `systemctl restart 'rhobuilder-studio@*'`.
 - **Back up** a user's home only if you intend to back up their credential store. A backup
   of `~/.dsh` includes the 0600 key file. Prefer per-user encrypted backups, or omit
