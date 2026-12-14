@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
 
+import { addUser, revokeEpoch } from "../src/registry.mjs";
 import {
   HOST,
   ORIGIN,
@@ -298,6 +299,62 @@ test("an expired session is reconciled by stopping the instance with no remainin
     assert.ok(
       env.control.controller.calls.some(([action, id]) => action === "stop" && id === "alice"),
     );
+  } finally {
+    await env.close();
+  }
+});
+
+// @state:SM-IDENT-001
+test("removing and re-adding a user id revokes old sessions and never reuses the old instance", async () => {
+  const env = await environment();
+  try {
+    const old = await sessionCookieFor(env.control, env.idp, env.alice, "github");
+    const first = await request(env.control.port, "/rhobuilder/api/health", {
+      headers: { cookie: old.cookie, accept: "application/json" },
+    });
+    assert.equal(first.status, 200);
+    assert.equal(env.control.app.instances.state("alice")?.phase, "ready");
+    const oldGeneration = env.control.app.instances.state("alice").generation;
+
+    env.control.registryStore.update((registry) => {
+      revokeEpoch(registry, "alice");
+      delete registry.users.alice;
+      addUser(registry, {
+        ...env.alice,
+        email: "new-owner@example.com",
+        subject: undefined,
+        epoch: undefined,
+      });
+    });
+    assert.ok(
+      env.control.registryStore.get().users.alice.epoch > 1,
+      "a re-added id gets a new identity epoch",
+    );
+
+    const stale = await request(env.control.port, "/rhobuilder/api/health", {
+      headers: { cookie: old.cookie, accept: "application/json" },
+    });
+    assert.equal(stale.status, 401);
+    assert.equal(stale.json.code, "signed-out");
+
+    const fresh = await sessionCookieFor(
+      env.control,
+      env.idp,
+      {
+        id: "alice",
+        subject: "github-new-owner",
+        email: "new-owner@example.com",
+        displayName: "New Owner",
+      },
+      "github",
+    );
+    const health = await request(env.control.port, "/rhobuilder/api/health", {
+      headers: { cookie: fresh.cookie, accept: "application/json" },
+    });
+    assert.equal(health.status, 200);
+    const record = env.control.app.instances.state("alice");
+    assert.ok(record.generation > oldGeneration, "the old DSH cookie/instance was not reused");
+    assert.equal(record.identityEpoch, env.control.registryStore.get().users.alice.epoch);
   } finally {
     await env.close();
   }

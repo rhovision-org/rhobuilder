@@ -200,13 +200,19 @@ label. It never contains a provider API key or OAuth secret.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `53` tests.
+- The offline public-hosting suite has `58` tests.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the artifact contract test, the instance-helper tests, Node syntax checks and shell syntax
   checks.
-- `make state-check` validates [the state model](state-model.md) against its registry and
-  runs the lifecycle, launch-artifact and wallet-secret concurrency tests. It is part of
-  `make check` and the `public-hosting` CI job.
+- `make state-check` (alias `auth-check`) validates the [state model](state-model.md) and
+  [auth process model](auth-process-model.md) against their registry, runs the bounded
+  auth-trace model, and runs the lifecycle, launch-artifact and wallet-secret concurrency
+  tests. It is part of `make check` and the `public-hosting` CI job.
+- The real public-hosting smoke also checks the real DSH browser entry routes
+  (`/`, `/index.html`, token redirects, bad token, the `dsh-auth-*` cookie contract and an
+  untrusted Host) and, when Chromium/Chrome is available (required in CI), loads the
+  unauthenticated/bad-token pages in a headless browser and asserts the visible sign-in
+  page without the raw DSH error text.
 - `make public-host-artifacts-check` validates systemd units (`systemd-analyze verify`),
   the nginx example (`nginx -t`), sudoers (`visudo -cf`), shell scripts (`shellcheck`) and the
   launcher `--check`/error paths. Missing local tools are reported as skipped; CI sets
@@ -222,7 +228,7 @@ CI has two dedicated blocking jobs in `.github/workflows/ci.yml`:
 | Job | Runs | Proves |
 |---|---|---|
 | `public-hosting` | `RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1 make public-host-ci` after installing `shellcheck`, `nginx-light` and `systemd` | Offline unit/process/artifact contracts, access intent and doc claims; systemd/nginx/sudoers/shell syntax and launcher `--check` |
-| `public-hosting-real` | pinned DSH install (npx, `~/.npm` cached by `harness.toml` version), `cargo build -p rhobuilder-cli`, `python3 tools/public_host_smoke.py --require` | Real two-user hosted launch, DSH auth-cookie exchange through the control plane, environment/catalog fields, separate homes and scrubbed server keys |
+| `public-hosting-real` | pinned DSH install (npx, `~/.npm` cached by `harness.toml` version), `cargo build -p rhobuilder-cli`, `python3 tools/public_host_smoke.py --require --require-browser` | Real two-user hosted launch, real DSH entry/redirect/cookie routes, headless-browser sign-in page, DSH auth-cookie exchange through the control plane, environment/catalog fields, separate homes and scrubbed server keys |
 
 Both jobs run on every push and pull request; `make check` also includes the offline
 public-hosting tests through `access-test`. The `public-hosting` and `public-hosting-real`

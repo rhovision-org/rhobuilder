@@ -81,6 +81,7 @@ function upstreamHeaders(req, cookie, authority, body) {
   return headers;
 }
 
+// @state:SM-AUTH-002
 export function proxyHttp({
   port,
   cookie,
@@ -89,6 +90,7 @@ export function proxyHttp({
   res,
   maxBodyBytes,
   reauth,
+  onAuthFailure,
 }) {
   return new Promise((resolve) => {
     let body;
@@ -122,18 +124,22 @@ export function proxyHttp({
             headers: upstreamHeaders(req, currentCookie, authority, body),
           },
           (response) => {
-            if (response.statusCode === 401 && attempts === 1 && typeof reauth === "function") {
+            if (response.statusCode === 401) {
               response.resume();
-              Promise.resolve(reauth())
-                .then((next) => {
-                  if (next) {
-                    currentCookie = next;
-                    attempt();
-                  } else {
-                    finish(response.statusCode, null);
-                  }
-                })
-                .catch(() => finish(response.statusCode, null));
+              if (attempts === 1 && typeof reauth === "function") {
+                Promise.resolve(reauth())
+                  .then((next) => {
+                    if (next) {
+                      currentCookie = next;
+                      attempt();
+                    } else {
+                      authFailure();
+                    }
+                  })
+                  .catch(() => authFailure());
+                return;
+              }
+              authFailure();
               return;
             }
             finish(response.statusCode, response);
@@ -152,6 +158,26 @@ export function proxyHttp({
         });
         if (body !== undefined) request.write(body);
         request.end();
+      };
+      const authFailure = () => {
+        if (!res.headersSent) {
+          if (typeof onAuthFailure === "function") {
+            onAuthFailure(req, res);
+          } else {
+            const body = JSON.stringify({
+              ok: false,
+              code: "signed-out",
+              error: "Sign in again to continue.",
+            });
+            res.writeHead(401, {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "content-length": Buffer.byteLength(body),
+            });
+            res.end(body);
+          }
+        }
+        resolve({ status: 401 });
       };
       const finish = (status, response) => {
         if (!response) {
@@ -176,6 +202,7 @@ export function proxyHttp({
   });
 }
 
+// @state:SM-AUTH-002
 export function proxyUpgrade({
   port,
   cookie,
@@ -184,6 +211,7 @@ export function proxyUpgrade({
   socket,
   head,
   onClose,
+  onAuthFailure,
 }) {
   const upstream = net.connect(port, "127.0.0.1");
   let closed = false;
@@ -213,11 +241,47 @@ export function proxyUpgrade({
   lines.push(`Cookie: ${kept ? `${kept}; ${cookie}` : cookie}`);
   upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
   if (head && head.length > 0) upstream.write(head);
-  upstream.pipe(socket);
+  let buffered = Buffer.alloc(0);
+  let decided = false;
+  const refuse = () => {
+    const body = JSON.stringify({
+      ok: false,
+      code: "signed-out",
+      error: "Sign in again to continue.",
+    });
+    try {
+      socket.write(
+        `HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json; charset=utf-8\r\ncache-control: no-store\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`,
+      );
+    } catch {
+      // The socket may already be gone.
+    }
+    onAuthFailure?.();
+    destroy();
+  };
+  const inspect = (chunk) => {
+    buffered = Buffer.concat([buffered, chunk]);
+    const cut = buffered.indexOf("\r\n\r\n");
+    if (cut < 0 && buffered.length < 8192) return;
+    const headText = buffered.subarray(0, cut < 0 ? buffered.length : cut).toString("latin1");
+    if (/^HTTP\/1\.[01] 401\b/.test(headText)) {
+      upstream.removeListener("data", inspect);
+      refuse();
+      return;
+    }
+    decided = true;
+    upstream.removeListener("data", inspect);
+    socket.write(buffered);
+    upstream.pipe(socket);
+  };
+  upstream.on("data", inspect);
   socket.pipe(upstream);
   upstream.on("error", destroy);
   socket.on("error", destroy);
-  upstream.on("close", destroy);
+  upstream.on("close", () => {
+    if (!decided) destroy();
+    else destroy();
+  });
   socket.on("close", destroy);
   return { close: destroy };
 }

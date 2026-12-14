@@ -24,7 +24,14 @@ export function validateUserId(id) {
 }
 
 export function emptyRegistry() {
-  return { schema: SCHEMA, users: {} };
+  return { schema: SCHEMA, users: {}, epochs: {} };
+}
+
+// @state:SM-IDENT-001
+export function userEpoch(registry, id) {
+  if (Number.isInteger(registry?.epochs?.[id])) return registry.epochs[id];
+  const record = registry?.users?.[id];
+  return Number.isInteger(record?.epoch) ? record.epoch : 0;
 }
 
 export function loadRegistry(file) {
@@ -33,6 +40,7 @@ export function loadRegistry(file) {
   if (!parsed || parsed.schema !== SCHEMA || typeof parsed.users !== "object") {
     throw new Error(`public registry ${file} has an unexpected schema`);
   }
+  if (!parsed.epochs || typeof parsed.epochs !== "object") parsed.epochs = {};
   return parsed;
 }
 
@@ -90,8 +98,24 @@ export function addUser(registry, record) {
       throw new Error(`${record.provider}:${email} is already registered`);
     }
   }
-  registry.users[record.id] = { ...record, email, enabled: record.enabled !== false };
+  registry.epochs = registry.epochs || {};
+  const epoch = (Number.isInteger(registry.epochs[record.id]) ? registry.epochs[record.id] : 0) + 1;
+  registry.epochs[record.id] = epoch;
+  registry.users[record.id] = {
+    ...record,
+    email,
+    enabled: record.enabled !== false,
+    epoch,
+  };
   return registry.users[record.id];
+}
+
+export function revokeEpoch(registry, id) {
+  registry.epochs = registry.epochs || {};
+  const epoch = (Number.isInteger(registry.epochs[id]) ? registry.epochs[id] : 0) + 1;
+  registry.epochs[id] = epoch;
+  if (registry.users[id]) registry.users[id].epoch = epoch;
+  return epoch;
 }
 
 export function findIdentity(

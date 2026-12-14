@@ -1164,6 +1164,41 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rb-c
 </style></head><body><h1>Sign in required</h1><p>This browser does not have a valid studio session.</p>${guidance}${action}<p class="note">Why am I seeing this? The studio is protected by a sign-in link and session cookie. Opening the bare address, clearing cookies, using a different browser profile or hostname, or restarting the studio (which rotates the link) all lead here. Nothing was lost or changed.</p></body></html>`
 }
 
+// @state:SM-AUTH-003
+export const ENTRY_PATHS = ['/', '/index.html']
+
+function hostRefusedResponse(req, res) {
+  const body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the studio at its configured address — rhobuilder</title></head><body><h1>Open the studio at its configured address</h1><p>This Host is not trusted by the studio. Use the address printed by the launcher or configured for this deployment; do not substitute a different hostname or forwarded Host header.</p></body></html>'
+  res.writeHead(403, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(body),
+  })
+  if (req.method === 'HEAD') res.end()
+  else res.end(body)
+}
+
+function entryUnavailableResponse(req, res, config, message) {
+  const page = authRequiredPage(config).replace(
+    '<h1>Sign in required</h1>',
+    '<h1>Studio unavailable</h1>',
+  ).replace(
+    '<p>This browser does not have a valid studio session.</p>',
+    `<p>${escapeHtml(message)}</p>`,
+  )
+  res.writeHead(500, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(page),
+  })
+  if (req.method === 'HEAD') res.end()
+  else res.end(page)
+}
+
 function authRequiredResponse(req, res, config) {
   const page = authRequiredPage(config)
   res.writeHead(401, {
@@ -1177,7 +1212,7 @@ function authRequiredResponse(req, res, config) {
   else res.end(page)
 }
 
-async function serveAuthenticatedEntry(req, res, ctx) {
+async function serveAuthenticatedEntry(req, res, ctx, config) {
   try {
     // readResource selects by pathname; `/` is shadowed by this entry route, so read the
     // frontend fallback's index through `/index.html`, which DSH maps to the same dist index.
@@ -1185,6 +1220,19 @@ async function serveAuthenticatedEntry(req, res, ctx) {
       method: req.method,
     })
     const response = await ctx.webServer.readResource(request, ctx.connection.browserPeer)
+    if (response.status === 401) {
+      authRequiredResponse(req, res, config)
+      return
+    }
+    if (!response.ok) {
+      entryUnavailableResponse(
+        req,
+        res,
+        config,
+        'The studio could not load its interface. Reload the page; if it persists, restart the studio.',
+      )
+      return
+    }
     const headers = {}
     for (const [name, value] of response.headers.entries()) headers[name] = value
     res.writeHead(response.status, headers)
@@ -1195,28 +1243,41 @@ async function serveAuthenticatedEntry(req, res, ctx) {
     const body = Buffer.from(await response.arrayBuffer())
     res.end(body)
   } catch {
-    res.writeHead(500, {
-      'content-type': 'text/plain; charset=utf-8',
-      'cache-control': 'no-store',
-    })
-    res.end(
-      'The studio could not load its interface. Reload the page; if it persists, restart the studio.\n',
+    entryUnavailableResponse(
+      req,
+      res,
+      config,
+      'The studio could not load its interface. Reload the page; if it persists, restart the studio.',
     )
   }
 }
 
+// @state:SM-AUTH-001
 async function entryHandler(req, res, ctx, config) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD', 'cache-control': 'no-store' })
     res.end()
     return
   }
+  let entryUrl
+  try {
+    entryUrl = new URL(req.url ?? '/', 'http://studio.invalid')
+  } catch {
+    entryUrl = new URL('/', 'http://studio.invalid')
+  }
   if (typeof ctx.connection?.isTrusted === 'function' && !ctx.connection.isTrusted(req)) {
-    res.writeHead(403, {
-      'content-type': 'text/plain; charset=utf-8',
+    hostRefusedResponse(req, res)
+    return
+  }
+  // A launch token is only exchanged by DSH on the canonical root. Keep bookmarks and
+  // reverse-proxy rewrites from turning a valid link into a bare 401.
+  if (entryUrl.pathname !== '/' && entryUrl.searchParams.has('token')) {
+    res.writeHead(303, {
+      location: `/?${entryUrl.searchParams.toString()}`,
       'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
     })
-    res.end('This Host is not trusted by the studio. Open the studio at its configured address.\n')
+    res.end()
     return
   }
   if (
@@ -1252,15 +1313,31 @@ async function entryHandler(req, res, ctx, config) {
     return
   }
   if (!allowed) {
-    if (captured.status === 401) {
+    const redirect =
+      captured.status >= 300 &&
+      captured.status < 400 &&
+      typeof captured.headers.location === 'string' &&
+      captured.headers.location.length > 0
+    if (!redirect) {
       authRequiredResponse(req, res, config)
       return
     }
-    res.writeHead(captured.status || 500, captured.headers)
+    res.writeHead(captured.status, captured.headers)
     res.end(req.method === 'HEAD' ? undefined : captured.body || '')
     return
   }
-  await serveAuthenticatedEntry(req, res, ctx)
+  await serveAuthenticatedEntry(req, res, ctx, config)
+}
+
+// @state:SM-AUTH-004
+function admitRequest(ctx, req) {
+  try {
+    const admission = ctx.connection?.admit?.(req)
+    if (admission && typeof admission === 'object') return admission
+  } catch {
+    // Fall through: a connection API failure is an authentication failure, not a hang.
+  }
+  return { rejection: 401 }
 }
 
 function healthHandler(req, res, ctx, config) {
@@ -1595,13 +1672,17 @@ async function apiHandler(req, res, ctx, config) {
     signOutHandler(req, res, ctx, config)
     return
   }
-  const admission = ctx.connection.admit(req)
+  const admission = admitRequest(ctx, req)
   if ('rejection' in admission) {
-    sendJson(res, admission.rejection, {
+    const status = admission.rejection === 403 ? 403 : 401
+    sendJson(res, status, {
       schema: 'rhobuilder.session/v1',
       ok: false,
-      code: 'signed-out',
-      error: 'signed out; reopen the studio with its launch link',
+      code: status === 403 ? 'untrusted-origin' : 'signed-out',
+      error:
+        status === 403
+          ? 'This browser was refused by the studio; open it at its configured address.'
+          : 'Signed out; use the studio sign-in link to continue.',
     })
     return
   }
@@ -2782,7 +2863,7 @@ function sendDocs(res, req, status, body, type = 'text/html; charset=utf-8', cac
 }
 
 function docsHandler(req, res, ctx, config) {
-  const admission = ctx.connection.admit(req)
+  const admission = admitRequest(ctx, req)
   if ('rejection' in admission) {
     const page = docsPage(
       'Reopen the manual from the studio',
@@ -2872,7 +2953,72 @@ function docsHandler(req, res, ctx, config) {
   sendDocs(res, req, 200, body, type, cache)
 }
 
+function wrapAuthorizeIndex(ctx, config) {
+  const connection = ctx.connection
+  if (!connection || typeof connection.authorizeIndex !== 'function') return
+  if (connection.__rhobuilderEntryWrapped) return
+  const original = connection.authorizeIndex.bind(connection)
+  connection.authorizeIndex = (req, res) => {
+    let url
+    try {
+      url = new URL(req?.url ?? '/', 'http://studio.invalid')
+    } catch {
+      url = new URL('/', 'http://studio.invalid')
+    }
+    const method = String(req?.method || 'GET').toUpperCase()
+    if (
+      (method === 'GET' || method === 'HEAD') &&
+      ENTRY_PATHS.includes(url.pathname) &&
+      url.pathname !== '/' &&
+      url.searchParams.has('token')
+    ) {
+      res.writeHead(303, {
+        location: `/?${url.searchParams.toString()}`,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      })
+      res.end()
+      return false
+    }
+    const captured = { status: 0, headers: {}, body: '' }
+    const sink = {
+      writeHead(status, headers) {
+        captured.status = status
+        captured.headers = headers || {}
+        return this
+      },
+      setHeader(name, value) {
+        captured.headers[name] = value
+        return this
+      },
+      end(body) {
+        if (body !== undefined) captured.body = String(body)
+      },
+      write() {},
+      get headersSent() {
+        return captured.status !== 0
+      },
+    }
+    const allowed = original(req, sink)
+    if (allowed) return true
+    const redirect =
+      captured.status >= 300 &&
+      captured.status < 400 &&
+      typeof captured.headers.location === 'string' &&
+      captured.headers.location.length > 0
+    if (redirect) {
+      res.writeHead(captured.status, captured.headers)
+      res.end(method === 'HEAD' ? undefined : captured.body || '')
+      return false
+    }
+    authRequiredResponse({ method }, res, config)
+    return false
+  }
+  connection.__rhobuilderEntryWrapped = true
+}
+
 export function apply(ctx, config = {}) {
+  wrapAuthorizeIndex(ctx, config)
   if (typeof ctx.on === 'function') {
     ctx.on('api-session/removed', (sessionId) => {
       for (const [token, entry] of sessionPresets) {
@@ -2882,6 +3028,9 @@ export function apply(ctx, config = {}) {
   }
   const web = ctx.webServer
   web.tapIndex(brandIndex)
+  // `/` gets the explicit handler for the richest recovery copy. `/index.html` stays on
+  // DSH's fallback so the synthetic index read cannot recurse; the authorizeIndex wrapper
+  // above gives it the same branded projection and token canonicalisation.
   web.register({
     kind: 'exact',
     path: '/',

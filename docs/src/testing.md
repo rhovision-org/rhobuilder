@@ -204,3 +204,9 @@ prior roots.
 lifecycle, launch artifact and wallet secret lease tests. The specification is
 [State model](state-model.md); the motivating findings are in
 [State audit](state-audit.md).
+
+`make auth-check` runs the [auth process model](auth-process-model.md), its bounded
+auth-trace model and the tagged auth projection, proxy, identity-epoch and recovery tests.
+The real-hosting CI job additionally runs the real-DSH entry route checks and the headless
+browser sign-in check; a mock of `authorizeIndex` is not accepted as evidence for those
+clauses.

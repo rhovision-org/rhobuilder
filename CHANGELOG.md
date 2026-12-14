@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add an auth process model and red-team audit, and normalize authentication at every
+  owner boundary. DSH entry routes (`/` and `/index.html`) now share the branded sign-in
+  projection with canonical launch-token redirects; the public proxy and WebSocket path
+  never forward DSH 401 bytes; a thrown admission fails closed. Registry identity epochs
+  revoke old sessions/instances on remove/re-add or disable, rotated launch tokens recover by
+  restarting one fresh instance instead of looping through `/login`, and the browser state
+  distinguishes retryable capacity from sleep and syncs sign-out across tabs. The real-DSH
+  smoke now drives real entry routes and a headless browser checks the visible page.
 - Add a state-management model, audit and concurrency hardening for multi-user auth. The new
   [state model](docs/src/state-model.md) names authoritative records and owners, with stable
   clauses and a `state/registry.json` + `tools/check_state_model.py` traceability check. The

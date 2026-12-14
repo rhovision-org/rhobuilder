@@ -180,3 +180,13 @@ state. In public mode a sign-out stops the user's instance when their last sessi
 control-plane startup stops units left by a previous process; both actions clear the cached
 DSH auth cookie and the in-memory wallet unlock. The wallet unlock is held as a leased
 capability and is zeroed only after in-flight CLI leases drain.
+
+## Auth observations and identity epochs
+
+[The auth process model](auth-process-model.md) defines what a browser may observe and how
+authentication crosses process boundaries. DSH's raw auth text is never a browser-visible
+body: entry routes and the public proxy replace every upstream 401 with an actionable
+sign-in result. Registry identities carry a monotonic epoch that sessions and instance
+records must match, so removing/re-adding or disabling a user cannot reveal an older
+instance, cookie or wallet session. See [the auth red-team audit](auth-red-team-audit.md)
+for the findings and tests that enforce this.

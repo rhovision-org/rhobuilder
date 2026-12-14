@@ -104,8 +104,10 @@ jobs:
       - name: Warm pinned DSH
         run: npx --yes @deepseek-ai/dsh@${{ steps.dsh.outputs.version }} --version
       - run: cargo build -p rhobuilder-cli
+      - name: Check browser available for auth acceptance
+        run: command -v google-chrome || command -v chromium || command -v chromium-browser
       - name: Real two-user public hosting smoke
-        run: python3 tools/public_host_smoke.py --require
+        run: python3 tools/public_host_smoke.py --require --require-browser
 
   wallet:
     runs-on: ubuntu-latest

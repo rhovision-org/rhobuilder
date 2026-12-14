@@ -42,6 +42,7 @@ export function reduceInstance(record, event) {
         port: event.port ?? current?.port,
         phase: "starting",
         generation,
+        identityEpoch: event.identityEpoch ?? current?.identityEpoch ?? 0,
         leases: 0,
         cookie: "",
         launchUrl: "",

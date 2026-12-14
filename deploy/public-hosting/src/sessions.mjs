@@ -80,11 +80,11 @@ export function createSessionStore({
 
   return {
     cookieName: SESSION_COOKIE,
-    create(userId) {
+    create(userId, epoch = 0) {
       prune();
       const id = idFactory();
       const at = now();
-      const session = { id, userId, createdAt: at, expiresAt: at + ttlMs };
+      const session = { id, userId, epoch, createdAt: at, expiresAt: at + ttlMs };
       sessions.set(id, session);
       return { ...session };
     },
@@ -137,6 +137,10 @@ export function createSessionStore({
     activeUserIds() {
       prune();
       return new Set([...sessions.values()].map((session) => session.userId));
+    },
+    all() {
+      prune();
+      return [...sessions.values()].map((session) => ({ ...session }));
     },
     clear() {
       sessions.clear();
