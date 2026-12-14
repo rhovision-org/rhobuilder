@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add a state-management model, audit and concurrency hardening for multi-user auth. The new
+  [state model](docs/src/state-model.md) names authoritative records and owners, with stable
+  clauses and a `state/registry.json` + `tools/check_state_model.py` traceability check. The
+  audit fixes instance admission/stop/reauth/sweep races with generation-guarded leases and
+  serialized controller work, ties an instance's lifetime to the principal's last session
+  (including expiry and control-plane restart), makes the wallet unlock a leased capability
+  drained on lock, and makes launch URLs fresh and validated per start.
 - Replace DSH's bare `dsh web authentication required` page with a branded, actionable
   **Sign in required** page at the studio entry (`/`): it explains that the browser lacks a
   valid session cookie and gives the exact recovery step for local, private-hosted and

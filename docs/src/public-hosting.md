@@ -85,7 +85,10 @@ Runtime environment values set by the launcher or control plane:
   the DSH `dsh-auth-*` cookie in memory. The browser never sees the launch token or the DSH
   cookie. On an upstream `401`, the control plane re-reads the launch URL and retries once.
 - The studio's sign-out route is intercepted in public mode and clears the control-plane
-  session; `/logout` does the same for the login page.
+  session; `/logout` does the same for the login page. Signing out removes only that browser
+  session. When the principal's last live session ends (by sign-out or expiry), the control
+  plane stops their DSH instance, which clears its cached auth cookie and its in-memory
+  wallet unlock. Other tabs or devices keep the instance running.
 
 ## Configuration and secrets
 
@@ -155,9 +158,12 @@ label. It never contains a provider API key or OAuth secret.
 - Each per-user unit runs as its Unix user with a private home, `ProtectSystem=strict`,
   `ProtectHome=read-only`, explicit write paths, `MemoryMax=1500M`, `TasksMax=256` and
   `CPUQuota=100%`.
-- Restarting the control plane invalidates in-memory sessions and cached DSH cookies; users
-  sign in again. Restarting a unit rotates its launch token, which the control plane
-  re-reads and re-exchanges on the next request.
+- Restarting the control plane invalidates in-memory sessions and cached DSH cookies; it
+  stops any units left by the previous process before opening the listener, and users sign
+  in again. Restarting a unit rotates its launch token, which the control plane re-reads and
+  re-exchanges on the next request. Launch URLs are fresh per start: the launcher removes the
+  previous URL and writes its own atomically at 0600, and the control plane rejects a URL
+  that did not change or is not on the user's allocated loopback port.
 
 ## Operations
 
@@ -193,10 +199,13 @@ label. It never contains a provider API key or OAuth secret.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `40` tests.
+- The offline public-hosting suite has `53` tests.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the artifact contract test, the instance-helper tests, Node syntax checks and shell syntax
   checks.
+- `make state-check` validates [the state model](state-model.md) against its registry and
+  runs the lifecycle, launch-artifact and wallet-secret concurrency tests. It is part of
+  `make check` and the `public-hosting` CI job.
 - `make public-host-artifacts-check` validates systemd units (`systemd-analyze verify`),
   the nginx example (`nginx -t`), sudoers (`visudo -cf`), shell scripts (`shellcheck`) and the
   launcher `--check`/error paths. Missing local tools are reported as skipped; CI sets

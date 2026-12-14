@@ -36,6 +36,7 @@ export function loadRegistry(file) {
   return parsed;
 }
 
+// @state:SM-STORE-001
 export function saveRegistry(file, registry) {
   const directory = dirname(file);
   mkdirSync(directory, { recursive: true, mode: 0o700 });

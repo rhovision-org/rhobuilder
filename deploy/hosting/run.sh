@@ -7,14 +7,19 @@
 set -uo pipefail
 umask 077
 
+# @state:SM-LAUNCH-001
 url_file="${RHOBUILDER_URL_FILE:-$HOME/.rhobuilder/url}"
 url_dir="$(dirname "$url_file")"
 mkdir -p "$url_dir"
+# A launch URL belongs to one process. Remove any leftover from an earlier run before
+# this process can publish its own, so a stale token is never paired with a new unit.
+rm -f -- "$url_file"
 
 "$@" 2>&1 | while IFS= read -r line; do
   case "$line" in
     "dsh web: "*)
       value=${line#dsh web: }
+      # @state:SM-LAUNCH-002
       temporary=$(mktemp "$url_dir/.url.XXXXXX")
       printf '%s\n' "$value" >"$temporary"
       chmod 600 "$temporary"

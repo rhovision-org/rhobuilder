@@ -32,6 +32,7 @@ DIRS = [
     "gates",
     "fixtures",
     "deploy",
+    "state",
     "docs/src",
     "docs/book",
 ]
@@ -113,6 +114,10 @@ def check_layout() -> list[str]:
     for name in [
         "agents/deepseek/plugin/index.js",
         "agents/deepseek/ui/index.js",
+        "agents/deepseek/ui/wallet-session.mjs",
+        "deploy/public-hosting/src/instance-state.mjs",
+        "state/registry.json",
+        "tools/check_state_model.py",
         "tools/launch_dsh.py",
         "tools/devnet.py",
     ]:

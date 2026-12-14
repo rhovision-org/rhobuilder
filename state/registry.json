@@ -1,0 +1,432 @@
+{
+  "schema": "rhobuilder.state-model/v1",
+  "clauses": [
+    {
+      "id": "SM-EVT-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instance-state.mjs",
+          "symbol": "reduceInstance"
+        },
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "runStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a stop during start prevents the old completion from publishing the instance"
+        },
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a reauth that finishes after a restart cannot overwrite the newer cookie"
+        }
+      ]
+    },
+    {
+      "id": "SM-EVT-002",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "runStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/instances.test.mjs",
+          "name": "an instance that never publishes a launch URL fails closed and is stopped"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-001",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instance-state.mjs",
+          "symbol": "reduceInstance"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "the pure model only publishes a completion for the current generation"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-002",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "beginStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a starting instance consumes capacity and concurrent admission does not exceed maxActive"
+        },
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "two concurrent admissions cannot evict the same idle instance"
+        },
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a failed stop keeps its capacity slot until a later stop succeeds"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-003",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "runStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a request arriving during a stop waits for it and then starts a fresh generation"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-004",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "beginStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a stop during start prevents the old completion from publishing the instance"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-005",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "sweep"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/instances.test.mjs",
+          "name": "an idle instance is stopped; an open WebSocket keeps it alive"
+        }
+      ]
+    },
+    {
+      "id": "SM-INST-006",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "reauth"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "reauth is shared per generation"
+        },
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a reauth that finishes after a restart cannot overwrite the newer cookie"
+        }
+      ]
+    },
+    {
+      "id": "SM-SESS-001",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/sessions.mjs",
+          "symbol": "countForUser"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/sessions.test.mjs",
+          "name": "logout destroys the session and tampered cookies are refused"
+        }
+      ]
+    },
+    {
+      "id": "SM-SESS-002",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "countForUser"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/server.test.mjs",
+          "name": "signing out the last session stops the user's instance; another session keeps it"
+        }
+      ]
+    },
+    {
+      "id": "SM-SESS-003",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "reconcilePresence"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/server.test.mjs",
+          "name": "an expired session is reconciled by stopping the instance with no remaining session"
+        }
+      ]
+    },
+    {
+      "id": "SM-SESS-004",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "reconcileStartup"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/server.test.mjs",
+          "name": "control-plane startup stops units left running by a previous process"
+        }
+      ]
+    },
+    {
+      "id": "SM-OAUTH-001",
+      "kind": "transition",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "oauthStates"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/server.test.mjs",
+          "name": "Host, Origin, OAuth state and the invite boundary are enforced"
+        }
+      ]
+    },
+    {
+      "id": "SM-OAUTH-002",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "sessions.create"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/server.test.mjs",
+          "name": "OAuth login binds the subject, issues a session and proxies only that user's instance"
+        }
+      ]
+    },
+    {
+      "id": "SM-LAUNCH-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/hosting/run.sh",
+          "symbol": "rm -f -- \"$url_file\""
+        },
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "runStart"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/launch-artifact.test.mjs",
+          "name": "the launcher removes a stale URL and publishes its own atomically at 0600"
+        },
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a stale or wrong-port launch URL is never accepted"
+        }
+      ]
+    },
+    {
+      "id": "SM-LAUNCH-002",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/hosting/run.sh",
+          "symbol": "mktemp"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/launch-artifact.test.mjs",
+          "name": "the launcher removes a stale URL and publishes its own atomically at 0600"
+        }
+      ]
+    },
+    {
+      "id": "SM-LAUNCH-003",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/instances.mjs",
+          "symbol": "validateLaunchUrl"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/lifecycle.test.mjs",
+          "name": "a stale or wrong-port launch URL is never accepted"
+        }
+      ]
+    },
+    {
+      "id": "SM-WALLET-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "agents/deepseek/ui/wallet-session.mjs",
+          "symbol": "acquire"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/ui/test/wallet-session.test.mjs",
+          "name": "an operation lease snapshots the secret and releases its own copy"
+        },
+        {
+          "file": "agents/deepseek/ui/test/wallet-session.test.mjs",
+          "name": "lock refuses new leases, drains held ones, then forgets the secret"
+        }
+      ]
+    },
+    {
+      "id": "SM-WALLET-002",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "agents/deepseek/ui/wallet-session.mjs",
+          "symbol": "remember"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/ui/test/wallet-session.test.mjs",
+          "name": "a completion from before a lock or newer unlock cannot restore stale state"
+        }
+      ]
+    },
+    {
+      "id": "SM-WALLET-003",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "agents/deepseek/ui/wallet-session.mjs",
+          "symbol": "lock"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/ui/test/wallet-session.test.mjs",
+          "name": "a lock that cannot drain reports the wallet still in use"
+        },
+        {
+          "file": "agents/deepseek/ui/test/wallet-session.test.mjs",
+          "name": "an operation lease snapshots the secret and releases its own copy"
+        }
+      ]
+    },
+    {
+      "id": "SM-STORE-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/registry.mjs",
+          "symbol": "saveRegistry"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/sessions.test.mjs",
+          "name": "registry saves atomically with mode 0600 and round-trips"
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "name": "instance lifecycle records",
+      "file": "deploy/public-hosting/src/instances.mjs",
+      "symbol": "records",
+      "owner": "public control plane",
+      "lifetime": "process; reset when the control plane restarts",
+      "reset": "stopping a record removes it; generations are never reused"
+    },
+    {
+      "name": "browser sessions",
+      "file": "deploy/public-hosting/src/sessions.mjs",
+      "symbol": "sessions",
+      "owner": "public control plane",
+      "lifetime": "in-memory until TTL or sign-out",
+      "reset": "restart invalidates all sessions"
+    },
+    {
+      "name": "OAuth transactions",
+      "file": "deploy/public-hosting/src/server.mjs",
+      "symbol": "oauthStates",
+      "owner": "public control plane",
+      "lifetime": "single callback or state TTL",
+      "reset": "consumed on the first callback"
+    },
+    {
+      "name": "wallet unlock session",
+      "file": "agents/deepseek/ui/wallet-session.mjs",
+      "symbol": "createWalletSession",
+      "owner": "DSH plugin process",
+      "lifetime": "until lock, instance stop or process exit",
+      "reset": "lock zeroes the master after draining leases"
+    }
+  ]
+}

@@ -74,27 +74,30 @@ test("instances start on demand, exchange the launch cookie once and share a sta
   const env = managerFor();
   env.setLaunch("alice", "http://127.0.0.1:32000/?token=a");
   const user = { id: "alice", port: 32000 };
-  const [first, second] = await Promise.all([env.manager.ensure(user), env.manager.ensure(user)]);
+  const [first, second] = await Promise.all([env.manager.acquire(user), env.manager.acquire(user)]);
   assert.equal(first.port, 32000);
   assert.equal(first.cookie, "dsh-auth-x=http://127.0.0.1:32000/?token=a");
   assert.equal(second.cookie, first.cookie);
   assert.equal(env.calls.filter(([action]) => action === "start").length, 1);
   assert.equal(env.exchangeCalls.length, 1);
   assert.equal(env.manager.activeCount(), 1);
+  assert.equal(env.manager.state("alice").leases, 2);
+  first.release();
+  second.release();
   assert.equal(env.manager.state("alice").activeConnections, 0);
 });
 
 // @access:T-HOST-5
+// @state:SM-INST-005
 test("an idle instance is stopped; an open WebSocket keeps it alive", async () => {
   const env = managerFor();
   env.setLaunch("alice", "http://127.0.0.1:32000/?token=a");
   const user = { id: "alice", port: 32000 };
-  await env.manager.ensure(user);
-  env.manager.connectionOpen("alice");
+  const lease = await env.manager.acquire(user);
   env.advance(120_000);
   await env.manager.sweep();
   assert.ok(env.manager.state("alice"), "an open connection must keep the instance warm");
-  env.manager.connectionClose("alice");
+  lease.release();
   env.advance(120_000);
   await env.manager.sweep();
   assert.equal(env.manager.state("alice"), null);
@@ -107,17 +110,19 @@ test("max active evicts the oldest idle instance and refuses when all are busy",
   env.setLaunch("bob", "http://127.0.0.1:32001/?token=b");
   const alice = { id: "alice", port: 32000 };
   const bob = { id: "bob", port: 32001 };
-  await env.manager.ensure(alice);
-  await env.manager.ensure(bob);
+  const first = await env.manager.acquire(alice);
+  first.release();
+  const bobLease = await env.manager.acquire(bob);
   assert.equal(env.manager.state("alice"), null);
   assert.ok(env.manager.state("bob"));
 
-  env.manager.connectionOpen("bob");
   env.setLaunch("alice", "http://127.0.0.1:32000/?token=a");
-  await assert.rejects(env.manager.ensure(alice), BusyError);
+  await assert.rejects(env.manager.acquire(alice), BusyError);
+  bobLease.release();
 });
 
 // @access:T-HOST-6
+// @state:SM-EVT-002
 test("an instance that never publishes a launch URL fails closed and is stopped", async () => {
   const env = managerFor({ startTimeoutMs: 30 });
   await assert.rejects(

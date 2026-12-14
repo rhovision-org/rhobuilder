@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { runBridge } from '../plugin/bridge.js'
+import { createWalletSession } from './wallet-session.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -83,7 +84,7 @@ function bridgeConfig(config) {
 // password in memory for the current session; it never writes, logs or returns it, and it
 // never decrypts the key itself.
 
-const walletSession = { password: null, address: '', configured: null }
+const walletSession = createWalletSession()
 const walletPlans = new Map()
 const WALLET_PLAN_TTL = 10 * 60 * 1000
 
@@ -103,17 +104,8 @@ function walletTenant() {
   }
 }
 
-function releaseWallet() {
-  if (walletSession.password) walletSession.password.fill(0)
-  walletSession.password = null
-  walletSession.address = ''
-}
-
-function rememberWallet(password, address) {
-  releaseWallet()
-  walletSession.password = Buffer.from(String(password), 'utf8')
-  walletSession.address = typeof address === 'string' ? address : ''
-  walletSession.configured = true
+function rememberWallet(password, address, options = {}) {
+  return walletSession.remember(password, address, options)
 }
 
 function walletConfig(config) {
@@ -291,7 +283,7 @@ async function walletFundByAddress(config, network, address) {
   return runWalletCli(config, executeArgs)
 }
 
-function walletExportKeystore(config) {
+function walletExportKeystore(config, lease) {
   return runWalletCli(
     config,
     [
@@ -301,19 +293,16 @@ function walletExportKeystore(config) {
       walletPath(config),
       '--password-stdin',
     ],
-    { input: walletSession.password },
+    { input: lease.password },
   )
 }
 
 function walletPublic(config) {
-  const configured =
-    walletSession.configured === true || Boolean(config?.wallet?.configured)
+  const state = walletSession.snapshot()
+  const configured = state.configured || Boolean(config?.wallet?.configured)
   // The address is public only after a password-verified unlock; the file's sidecar is
   // not authenticated, so a locked wallet must not advertise it.
-  const address =
-    walletSession.password !== null
-      ? walletSession.address || config?.wallet?.address || ''
-      : ''
+  const address = state.unlocked ? state.address || config?.wallet?.address || '' : ''
   return {
     path: config?.wallet?.path || '',
     configured,
@@ -1676,43 +1665,50 @@ async function apiHandler(req, res, ctx, config) {
       } catch {
         status = { ok: true, configured: false }
       }
-      if (status.configured === true) walletSession.configured = true
+      if (status.configured === true) walletSession.markConfigured(true)
       let balance
       let balanceError = ''
-      if (walletSession.password && target.searchParams.get('balance') === '1') {
-        try {
-          const result = await runWalletCli(
-            config,
-            [
-              'wallet',
-              'balance',
-              '--network',
-              network,
-              '--out',
-              walletPath(config),
-              '--password-stdin',
-            ],
-            { input: walletSession.password },
-          )
-          if (result.ok) {
-            balance = {
-              network,
-              address: result.address,
-              balanceDrops: result.balanceDrops,
-              balanceRev: result.balanceRev,
+      const lease =
+        target.searchParams.get('balance') === '1' ? walletSession.acquire() : null
+      try {
+        if (lease) {
+          try {
+            const result = await runWalletCli(
+              config,
+              [
+                'wallet',
+                'balance',
+                '--network',
+                network,
+                '--out',
+                walletPath(config),
+                '--password-stdin',
+              ],
+              { input: lease.password },
+            )
+            if (result.ok) {
+              balance = {
+                network,
+                address: result.address,
+                balanceDrops: result.balanceDrops,
+                balanceRev: result.balanceRev,
+              }
+            } else {
+              balanceError =
+                typeof result.error?.message === 'string'
+                  ? result.error.message
+                  : 'balance unavailable'
             }
-          } else {
-            balanceError =
-              typeof result.error?.message === 'string'
-                ? result.error.message
-                : 'balance unavailable'
+          } catch {
+            balanceError = 'balance unavailable'
           }
-        } catch {
-          balanceError = 'balance unavailable'
         }
+      } finally {
+        lease?.release()
       }
+      const state = walletSession.snapshot()
       let incoming = existsSync(walletIncomingPath(config))
-      if (incoming && walletSession.password !== null) {
+      if (incoming && state.unlocked) {
         try {
           unlinkSync(walletIncomingPath(config))
           incoming = false
@@ -1725,8 +1721,8 @@ async function apiHandler(req, res, ctx, config) {
         ok: true,
         path: walletPublic(config).path,
         configured: status.configured === true || walletPublic(config).configured,
-        locked: walletSession.password === null,
-        address: walletSession.password === null ? '' : walletSession.address || '',
+        locked: state.locked,
+        address: state.unlocked ? state.address || '' : '',
         networks: walletNetworks(config),
         incoming,
         tenant: walletTenant(),
@@ -1838,7 +1834,8 @@ async function apiHandler(req, res, ctx, config) {
     if (path === '/wallet/export-keystore') {
       const body = await readJsonBody(req, res, sendJson)
       if (!body) return
-      if (walletSession.password === null) {
+      const lease = walletSession.acquire()
+      if (!lease) {
         sendJson(res, 409, {
           ok: false,
           kind: 'Locked',
@@ -1846,7 +1843,12 @@ async function apiHandler(req, res, ctx, config) {
         })
         return
       }
-      const result = await walletExportKeystore(config)
+      let result
+      try {
+        result = await walletExportKeystore(config, lease)
+      } finally {
+        lease.release()
+      }
       if (!result.ok) {
         walletFailure(res, result)
         return
@@ -1875,6 +1877,7 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'wallet password must be at least 8 characters' })
         return
       }
+      const unlockVersion = walletSession.version()
       const result = await runWalletCli(
         config,
         ['wallet', 'create', '--out', walletPath(config), '--password-stdin'],
@@ -1889,7 +1892,14 @@ async function apiHandler(req, res, ctx, config) {
       } catch {
         // No handoff was waiting.
       }
-      rememberWallet(password, result.address)
+      if (!rememberWallet(password, result.address, { ifVersion: unlockVersion })) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Locked',
+          error: 'wallet state changed; unlock again',
+        })
+        return
+      }
       sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
       return
     }
@@ -1917,6 +1927,7 @@ async function apiHandler(req, res, ctx, config) {
           ? { password, keystore: body.keystore }
           : { password, secret: body.privateKey },
       )
+      const unlockVersion = walletSession.version()
       const result = await runWalletCli(
         config,
         ['wallet', 'import', '--out', walletPath(config), '--stdin'],
@@ -1931,7 +1942,14 @@ async function apiHandler(req, res, ctx, config) {
       } catch {
         // No handoff was waiting.
       }
-      rememberWallet(password, result.address)
+      if (!rememberWallet(password, result.address, { ifVersion: unlockVersion })) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Locked',
+          error: 'wallet state changed; unlock again',
+        })
+        return
+      }
       sendJson(res, 200, { ok: true, address: result.address, ethAddress: result.ethAddress })
       return
     }
@@ -1976,15 +1994,17 @@ async function apiHandler(req, res, ctx, config) {
         })
         return
       }
-      if (walletSession.password !== null && walletSession.address === tenant.address) {
+      const unlocked = walletSession.snapshot()
+      if (unlocked.unlocked && unlocked.address === tenant.address) {
         try {
           unlinkSync(incomingPath)
         } catch {
           // The handoff was already consumed.
         }
-        sendJson(res, 200, { ok: true, address: walletSession.address })
+        sendJson(res, 200, { ok: true, address: unlocked.address })
         return
       }
+      const unlockVersion = walletSession.version()
       const status = await runWalletCli(config, [
         'wallet',
         'status',
@@ -2033,7 +2053,14 @@ async function apiHandler(req, res, ctx, config) {
       } catch {
         // The handoff was already consumed.
       }
-      rememberWallet(password, result.address)
+      if (!rememberWallet(password, result.address, { ifVersion: unlockVersion })) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Locked',
+          error: 'wallet state changed; unlock again',
+        })
+        return
+      }
       sendJson(res, 200, { ok: true, address: result.address })
       return
     }
@@ -2045,6 +2072,7 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'a wallet password is required' })
         return
       }
+      const unlockVersion = walletSession.version()
       const result = await runWalletCli(
         config,
         ['wallet', 'unlock', '--out', walletPath(config), '--password-stdin'],
@@ -2054,7 +2082,14 @@ async function apiHandler(req, res, ctx, config) {
         walletFailure(res, result)
         return
       }
-      rememberWallet(password, result.address)
+      if (!rememberWallet(password, result.address, { ifVersion: unlockVersion })) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Locked',
+          error: 'wallet state changed; unlock again',
+        })
+        return
+      }
       sendJson(res, 200, {
         ok: true,
         address: result.address,
@@ -2065,7 +2100,15 @@ async function apiHandler(req, res, ctx, config) {
     if (path === '/wallet/lock') {
       const body = await readJsonBody(req, res, sendJson)
       if (!body) return
-      releaseWallet()
+      const result = await walletSession.lock()
+      if (!result.locked) {
+        sendJson(res, 409, {
+          ok: false,
+          kind: 'Busy',
+          error: 'the wallet is still in use; finish the operation and lock again',
+        })
+        return
+      }
       sendJson(res, 200, { ok: true, locked: true })
       return
     }
@@ -2076,17 +2119,19 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'confirm the faucet request first' })
         return
       }
-      if (walletSession.password === null) {
-        sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
-        return
-      }
       const network = typeof body.network === 'string' ? body.network : 'testnet'
       if (!['devnet', 'testnet', 'mainnet'].includes(network)) {
         sendJson(res, 400, { ok: false, error: 'unknown network' })
         return
       }
-      const key = `${network}:${walletSession.address || 'deploy'}`
+      const lease = walletSession.acquire()
+      if (!lease) {
+        sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
+        return
+      }
+      const key = `${network}:${lease.address || 'deploy'}`
       if (walletFaucetInFlight.has(key)) {
+        lease.release()
         sendJson(res, 429, {
           ok: false,
           kind: 'RateLimited',
@@ -2107,7 +2152,7 @@ async function apiHandler(req, res, ctx, config) {
       ]
       try {
         const planned = await runWalletCli(config, [...base, '--plan'], {
-          input: walletSession.password,
+          input: lease.password,
         })
         if (!planned.ok) {
           walletFailure(res, planned)
@@ -2118,7 +2163,7 @@ async function apiHandler(req, res, ctx, config) {
           executeArgs.push('--allow-live', '--confirm', String(planned.confirmation || ''))
         }
         const funded = await runWalletCli(config, executeArgs, {
-          input: walletSession.password,
+          input: lease.password,
         })
         if (!funded.ok) {
           walletFailure(res, funded)
@@ -2126,6 +2171,7 @@ async function apiHandler(req, res, ctx, config) {
         }
         sendJson(res, 200, sanitize(funded))
       } finally {
+        lease.release()
         walletFaucetInFlight.delete(key)
       }
       return
@@ -2171,7 +2217,7 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 400, { ok: false, error: 'confirm the deploy first' })
         return
       }
-      if (walletSession.password === null) {
+      if (!walletSession.snapshot().unlocked) {
         sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
         return
       }
@@ -2192,6 +2238,11 @@ async function apiHandler(req, res, ctx, config) {
         sendJson(res, 409, { ok: false, error: 'plan the deploy again before executing' })
         return
       }
+      const lease = walletSession.acquire()
+      if (!lease) {
+        sendJson(res, 409, { ok: false, error: 'unlock the wallet first' })
+        return
+      }
       const args = [
         'deploy',
         'execute',
@@ -2207,7 +2258,12 @@ async function apiHandler(req, res, ctx, config) {
       if (network !== 'devnet') {
         args.push('--allow-live', '--confirm', entry.confirmation)
       }
-      const result = await runWalletCli(config, args, { input: walletSession.password })
+      let result
+      try {
+        result = await runWalletCli(config, args, { input: lease.password })
+      } finally {
+        lease.release()
+      }
       if (!result.ok) {
         walletFailure(res, result)
         return

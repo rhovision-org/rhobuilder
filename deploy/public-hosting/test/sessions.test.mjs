@@ -46,6 +46,7 @@ test("session cookies are signed, HttpOnly, SameSite=Lax and expire", () => {
   assert.equal(store.count(), 0);
 });
 
+// @state:SM-SESS-001
 test("logout destroys the session and tampered cookies are refused", () => {
   const store = createSessionStore({
     secret: SECRET,
@@ -150,6 +151,7 @@ test("registry matches provisioned identities, binds subjects and allocates port
   );
 });
 
+// @state:SM-STORE-001
 test("registry saves atomically with mode 0600 and round-trips", () => {
   const directory = `${process.env.TMPDIR || "/tmp"}/registry-test-${process.pid}`;
   const file = `${directory}/users.json`;
