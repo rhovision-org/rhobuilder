@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Replace DSH's bare `dsh web authentication required` page with a branded, actionable
+  **Sign in required** page at the studio entry (`/`): it explains that the browser lacks a
+  valid session cookie and gives the exact recovery step for local, private-hosted and
+  public environments (launcher `?token=…` link, host/port note, or OAuth `/login`). Valid
+  launch-token redirects and authenticated SPA serving are preserved, and an untrusted Host
+  receives a clear 403 message.
 - Put public multi-user hosting under blocking CI and release coverage. Added
   `public-hosting` (offline process/artifact contracts; systemd-analyze, nginx -t,
   shellcheck, visudo, launcher `--check` and error paths) and `public-hosting-real` (pinned

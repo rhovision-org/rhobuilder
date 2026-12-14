@@ -1139,6 +1139,141 @@ function signedOutHandler(req, res, config) {
   }
 }
 
+function authRequiredPage(config) {
+  const info = sessionInfo(config)
+  let guidance
+  let action = ''
+  if (info.environment === 'public') {
+    const target =
+      info.accountUrl ||
+      (info.publicUrl ? `${info.publicUrl.replace(/\/+$/, '')}/login` : '')
+    if (target) {
+      action = `<p><a class="action" href="${escapeHtml(target)}">Sign in</a></p>`
+    }
+    guidance =
+      '<p>Use the studio sign-in page to continue. Each account has its own isolated studio and model-provider key.</p>'
+  } else if (info.hosted) {
+    if (info.accountUrl) {
+      action = `<p><a class="action" href="${escapeHtml(info.accountUrl)}">Sign in again</a></p>`
+    }
+    guidance =
+      '<p>This hosted studio requires its sign-in link. Open the launch-token URL supplied for this instance (it contains <code>?token=…</code>), or use <strong>Sign in again</strong> in an open studio tab.</p>'
+  } else {
+    guidance =
+      '<p>Open the URL printed by the rhobuilder launcher, including its <code>?token=…</code> sign-in link. Use the same host and port the launcher printed (for example <code>127.0.0.1</code>, not <code>localhost</code>).</p>' +
+      '<p>If you restarted the studio, the old link no longer works — use the new link from the latest launch output. A tab that already holds a valid session can use <strong>Sign in again</strong> with that link.</p>'
+  }
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in required — rhobuilder</title><style>
+:root{color-scheme:light dark;--rb-ink:#1f2328;--rb-paper:#fbfaf7;--rb-code:#f0ede6;--rb-line:#ddd8cc;--rb-muted:#5b6472;--rb-brand:#0f766e;--rb-on-brand:#ffffff}
+@media (prefers-color-scheme:dark){:root{--rb-ink:#e8eaed;--rb-paper:#15171b;--rb-code:#23262c;--rb-line:#3a3f47;--rb-muted:#a7adb7;--rb-brand:#2aa198;--rb-on-brand:#08110f}}
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;max-width:620px;margin:10vh auto;padding:0 24px;color:var(--rb-ink);background:var(--rb-paper)}
+h1{font-size:26px;margin:0 0 12px}
+p{margin:10px 0}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rb-code);padding:2px 5px;border-radius:5px}
+.action{display:inline-block;margin-top:6px;padding:9px 14px;border-radius:999px;background:var(--rb-brand);color:var(--rb-on-brand);text-decoration:none;font-weight:600}
+.note{margin-top:26px;padding-top:16px;border-top:1px solid var(--rb-line);color:var(--rb-muted);font-size:13px}
+</style></head><body><h1>Sign in required</h1><p>This browser does not have a valid studio session.</p>${guidance}${action}<p class="note">Why am I seeing this? The studio is protected by a sign-in link and session cookie. Opening the bare address, clearing cookies, using a different browser profile or hostname, or restarting the studio (which rotates the link) all lead here. Nothing was lost or changed.</p></body></html>`
+}
+
+function authRequiredResponse(req, res, config) {
+  const page = authRequiredPage(config)
+  res.writeHead(401, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(page),
+  })
+  if (req.method === 'HEAD') res.end()
+  else res.end(page)
+}
+
+async function serveAuthenticatedEntry(req, res, ctx) {
+  try {
+    // readResource selects by pathname; `/` is shadowed by this entry route, so read the
+    // frontend fallback's index through `/index.html`, which DSH maps to the same dist index.
+    const request = new Request("http://studio.invalid/index.html", {
+      method: req.method,
+    })
+    const response = await ctx.webServer.readResource(request, ctx.connection.browserPeer)
+    const headers = {}
+    for (const [name, value] of response.headers.entries()) headers[name] = value
+    res.writeHead(response.status, headers)
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    const body = Buffer.from(await response.arrayBuffer())
+    res.end(body)
+  } catch {
+    res.writeHead(500, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    res.end(
+      'The studio could not load its interface. Reload the page; if it persists, restart the studio.\n',
+    )
+  }
+}
+
+async function entryHandler(req, res, ctx, config) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD', 'cache-control': 'no-store' })
+    res.end()
+    return
+  }
+  if (typeof ctx.connection?.isTrusted === 'function' && !ctx.connection.isTrusted(req)) {
+    res.writeHead(403, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    res.end('This Host is not trusted by the studio. Open the studio at its configured address.\n')
+    return
+  }
+  if (
+    typeof ctx.connection?.authorizeIndex !== 'function' ||
+    typeof ctx.webServer?.readResource !== 'function'
+  ) {
+    authRequiredResponse(req, res, config)
+    return
+  }
+  const captured = { status: 0, headers: {}, body: '' }
+  const sink = {
+    writeHead(status, headers) {
+      captured.status = status
+      captured.headers = headers || {}
+      return this
+    },
+    setHeader(name, value) {
+      captured.headers[name] = value
+      return this
+    },
+    end(body) {
+      if (body !== undefined) captured.body = String(body)
+    },
+    get headersSent() {
+      return captured.status !== 0
+    },
+  }
+  let allowed
+  try {
+    allowed = ctx.connection.authorizeIndex(req, sink)
+  } catch {
+    authRequiredResponse(req, res, config)
+    return
+  }
+  if (!allowed) {
+    if (captured.status === 401) {
+      authRequiredResponse(req, res, config)
+      return
+    }
+    res.writeHead(captured.status || 500, captured.headers)
+    res.end(req.method === 'HEAD' ? undefined : captured.body || '')
+    return
+  }
+  await serveAuthenticatedEntry(req, res, ctx)
+}
+
 function healthHandler(req, res, ctx, config) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { ok: false, error: 'use GET' }, { allow: 'GET, HEAD' })
@@ -2691,6 +2826,13 @@ export function apply(ctx, config = {}) {
   }
   const web = ctx.webServer
   web.tapIndex(brandIndex)
+  web.register({
+    kind: 'exact',
+    path: '/',
+    handler: (req, res) => {
+      void entryHandler(req, res, ctx, config)
+    },
+  })
   web.register({
     kind: 'exact',
     path: '/rhobuilder-ui/rhobuilder-mark.svg',
