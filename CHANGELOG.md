@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Put public multi-user hosting under blocking CI and release coverage. Added
+  `public-hosting` (offline process/artifact contracts; systemd-analyze, nginx -t,
+  shellcheck, visudo, launcher `--check` and error paths) and `public-hosting-real` (pinned
+  DSH two-user smoke through the real control plane and real hosted instances, no model key)
+  CI jobs; process-level control-plane, artifact-contract, instance-helper, admin-CLI and
+  package-inclusion tests; public-hosting artifacts plus `launch-rhobuilder-public.sh` in
+  the release tarball and package self-test; and public-vs-private CI documentation, claims
+  and access-intent bindings.
 - Add a distinct public multi-user hosting mode. `./launch-rhobuilder-public.sh` runs an
   OAuth (GitHub/Google) control plane at one origin; each authenticated, provisioned user
   gets an isolated `rhobuilder-public-instance@<user>.service` with a private `DSH_HOME`,

@@ -60,6 +60,53 @@ jobs:
       - run: python3 tools/launch_dsh.py --print-config headless
       - run: python3 tools/launch_dsh.py --print-config web | grep -q rhobuilder-ui
 
+  public-hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install artifact validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck nginx systemd
+      - name: Public-hosting offline contracts and artifact validation
+        run: RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1 make public-host-ci
+
+  public-hosting-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Resolve pinned DSH version
+        id: dsh
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("agents/deepseek/harness.toml", "rb"))["harness"]["dsh_version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: dsh-${{ runner.os }}-${{ steps.dsh.outputs.version }}
+      - name: Warm pinned DSH
+        run: npx --yes @deepseek-ai/dsh@${{ steps.dsh.outputs.version }} --version
+      - run: cargo build -p rhobuilder-cli
+      - name: Real two-user public hosting smoke
+        run: python3 tools/public_host_smoke.py --require
+
   wallet:
     runs-on: ubuntu-latest
     steps:
@@ -119,6 +166,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
       - uses: peaceiris/actions-mdbook@v2
         with:
           mdbook-version: "0.4.40"

@@ -189,15 +189,32 @@ label. It never contains a provider API key or OAuth secret.
 - The root helper accepts only `start`, `stop`, `status` and `url` for validated user ids
   with an instance env file. User input never becomes a shell argument or unit name.
 
-## Tests
+## Tests and CI
 
-```sh
-make public-host-test
-```
+- The offline public-hosting suite has `40` tests.
+- `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
+  the artifact contract test, the instance-helper tests, Node syntax checks and shell syntax
+  checks.
+- `make public-host-artifacts-check` validates systemd units (`systemd-analyze verify`),
+  the nginx example (`nginx -t`), sudoers (`visudo -cf`), shell scripts (`shellcheck`) and the
+  launcher `--check`/error paths. Missing local tools are reported as skipped; CI sets
+  `RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1` so missing tools fail.
+- `make public-host-smoke` starts two real hosted public DSH instances (no model key) and the
+  real control plane with a mock OAuth IdP, checks separate homes/credential stores, code
+  exchange against real DSH, scrubbed server-wide keys and sign-out isolation. It returns
+  `not_run` exit 2 when DSH is unavailable; CI runs `python3 tools/public_host_smoke.py
+  --require`, so a missing DSH install fails.
 
-The offline suite uses a mock OAuth provider and fake DSH upstreams to cover PKCE/state,
-invite and subject binding, cookie signing and expiry, Host/Origin enforcement, two-user
-isolation, logout, single upstream re-auth, WebSocket admission, idle stop and max-active
-eviction, 0600 secret validation, registry provisioning, and that instance env files carry
-no provider secrets. The `access/intent.json` check binds these transitions to named tests;
-see [Access model](access-model.md).
+CI has two dedicated blocking jobs in `.github/workflows/ci.yml`:
+
+| Job | Runs | Proves |
+|---|---|---|
+| `public-hosting` | `RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1 make public-host-ci` after installing `shellcheck`, `nginx-light` and `systemd` | Offline unit/process/artifact contracts, access intent and doc claims; systemd/nginx/sudoers/shell syntax and launcher `--check` |
+| `public-hosting-real` | pinned DSH install (npx, `~/.npm` cached by `harness.toml` version), `cargo build -p rhobuilder-cli`, `python3 tools/public_host_smoke.py --require` | Real two-user hosted launch, DSH auth-cookie exchange through the control plane, environment/catalog fields, separate homes and scrubbed server keys |
+
+Both jobs run on every push and pull request; `make check` also includes the offline
+public-hosting tests through `access-test`. The `public-hosting` and `public-hosting-real`
+check contexts are required status checks on `main` (added after this workflow landed) so a
+change cannot merge while multi-user contracts are broken. The access intent binds the
+process, artifact, helper and package contracts to named tests; see
+[Access model](access-model.md).

@@ -22,3 +22,7 @@ template = '- The design fixtures number `{fixtures.designs}`; the measured P5 d
 [[claim]]
 page = "docs/src/access-model.md"
 template = '- The access intent binds `{access.transitions}` transitions, `{access.invariants}` invariants, `{access.actions}` actions and `{access.tests}` tests.'
+
+[[claim]]
+page = "docs/src/public-hosting.md"
+template = '- The offline public-hosting suite has `{public_hosting.tests}` tests.'

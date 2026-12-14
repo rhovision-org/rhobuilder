@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { envFileText, provisionUser, runAdmin } from "../admin.mjs";
@@ -140,6 +142,39 @@ test("instance env text carries only non-secret public facts", () => {
   );
   assert.match(text, /RHOBUILDER_PORT=32123/);
   assert.doesNotMatch(text, /secret|key/i);
+});
+
+test("the admin CLI lists, disables and removes a provisioned user and refuses bad input", () => {
+  const env = fixture();
+  const store = createRegistryStore(env.raw.usersFile);
+  provisionUser({
+    config: env.config,
+    registryStore: store,
+    id: "alice",
+    email: "alice@example.com",
+    provider: "github",
+    unix: fakeUnix,
+  });
+  const admin = join(dirname(fileURLToPath(import.meta.url)), "..", "admin.mjs");
+  const run = (...args) =>
+    spawnSync(process.execPath, [admin, "--config", env.configPath, ...args], {
+      encoding: "utf8",
+    });
+  const listed = run("user", "list");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(JSON.parse(listed.stdout).users[0].id, "alice");
+  const disabled = run("user", "disable", "alice");
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.equal(JSON.parse(disabled.stdout).enabled, false);
+  const enabled = run("user", "enable", "alice");
+  assert.equal(JSON.parse(enabled.stdout).enabled, true);
+  const removed = run("user", "remove", "alice");
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(JSON.parse(removed.stdout).id, "alice");
+  assert.equal(existsSync(join(env.config.instance.envFileDir, "alice.env")), false);
+  const bad = run("user", "add", "bob");
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /requires --email and --provider|usage/);
 });
 
 test("an existing registry schema is required", () => {

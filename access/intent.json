@@ -1290,6 +1290,50 @@
         "name": "provisioning writes a private registry and a non-secret instance env file"
       },
       "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-9",
+      "surface": "public.host",
+      "claim": "The public launch script starts the real control-plane process from config and routes OAuth sessions to per-user upstreams.",
+      "fails_if": "The launcher, config loader, helper execution or proxy path fails at process level.",
+      "test": {
+        "file": "deploy/public-hosting/test/process.test.mjs",
+        "name": "the public launch script starts the control plane and routes real OAuth sessions"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-10",
+      "surface": "public.host",
+      "claim": "Public-hosting systemd, nginx, sudoers, config example and launcher stay aligned with launch_dsh flags and helper/config defaults.",
+      "fails_if": "A unit flag, env path, helper path or required sandbox directive drifts from the launcher/config contract.",
+      "test": {
+        "file": "deploy/public-hosting/test/artifacts.test.mjs",
+        "name": "public hosting artifacts match the launcher, config and helper contract"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-11",
+      "surface": "public.host",
+      "claim": "The root instance helper accepts only fixed actions and valid ids and reads only a validated per-user launch URL.",
+      "fails_if": "An unknown action/id, symlink env/url or path escape is accepted, or another unit is controlled.",
+      "test": {
+        "file": "tools/tests/test_instancectl.py",
+        "name": "test_start_status_stop_use_the_fixed_unit_only"
+      },
+      "acceptance": "AC66"
+    },
+    {
+      "id": "T-HOST-12",
+      "surface": "public.host",
+      "claim": "The release package includes the public launcher, control plane, helper, units and config examples with executable modes.",
+      "fails_if": "A public-hosting artifact is missing from the packaged file set or is not executable.",
+      "test": {
+        "file": "tools/tests/test_public_host_package.py",
+        "name": "test_release_includes_public_hosting_artifacts"
+      },
+      "acceptance": "AC65"
     }
   ],
   "invariants": [
