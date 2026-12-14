@@ -57,6 +57,7 @@ Access API show a save dialog and report a verified save; the anchor fallback ca
 a blocked download, so it says "download requested" and keeps the **Download encrypted
 keystore** button. The file contains only ciphertext; without the password it is useless.
 The card then shows
+<!-- spec:PR-FAUCET -->
 `requesting → accepted → waiting for the balance → funded`, with Cancel and Retry when the
 wait times out or the faucet is rate-limited. A faucet drip is not a deploy: it does not
 need an approved campaign, though the public faucet still drips once per address and
@@ -86,7 +87,7 @@ Balance reads use an exploratory rholang query; they never sign and never need t
 A testnet **deploy** requires an approved campaign for the exact identity and window, the
 confirmation token and a funded address. (The testnet faucet does not; it is a free
 one-drip funding request.) The signer uses the D-1 genesis-bound preimage and refuses a
-missing or mismatched genesis before signing. Mainnet is refused before any HTTP and names
+missing or mismatched genesis before signing. <!-- spec:PR-MAINNET --> Mainnet is refused before any HTTP and names
 its unmet activation prerequisites. The studio never signs itself, never transfers REV, and
 never offers staking or transaction history.
 

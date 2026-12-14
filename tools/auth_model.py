@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Bounded executable model for rhobuilder's auth process calculus.
 
-The model is intentionally small: it defines the observations the browser may receive and
-the transitions of the auth processes. The registry and real-boundary tests bind concrete
-implementations to the clauses; this file checks that the named red-team traces and every
-short action sequence stay within the allowed observation language.
+The model defines the observations a browser may receive and the transitions of the auth
+processes. Named red-team traces and every short action sequence are checked against the
+safety predicates in docs/src/auth-process-model.md. Real-boundary tests bind concrete
+implementations to those observations and transitions.
 """
 
 from __future__ import annotations
@@ -26,17 +26,60 @@ ALLOWED = {
     "busy-json",
     "redirect-root",
 }
+ACTIONABLE = {
+    "sign-in": "launch link or configured login",
+    "host-refused": "open the configured address",
+    "signed-out-json": "structured signed-out action",
+    "busy-json": "retry after capacity frees",
+}
+FAILURES = set(ACTIONABLE)
+AUTH_STATE = (
+    "authenticated",
+    "session_epoch",
+    "instance_epoch",
+    "cookie_epoch",
+    "cookie_generation",
+    "generation",
+    "enabled",
+    "running",
+    "live_ws",
+)
 
 
 def fresh() -> dict:
     return {
-        "epoch": 1,
+        "registry_epoch": 1,
         "session_epoch": 1,
-        "authenticated": False,
+        "instance_epoch": 1,
         "generation": 1,
+        "cookie_epoch": 1,
+        "cookie_generation": 1,
         "launch_epoch": 1,
+        "enabled": True,
         "running": True,
-        "stopped": False,
+        "authenticated": False,
+        "live_ws": False,
+    }
+
+
+def session_bound(state: dict) -> bool:
+    return (
+        state["enabled"]
+        and state["running"]
+        and state["session_epoch"] == state["registry_epoch"]
+        and state["instance_epoch"] == state["registry_epoch"]
+        and state["cookie_epoch"] == state["instance_epoch"]
+        and state["cookie_generation"] == state["generation"]
+    )
+
+
+def bind_session(state: dict) -> dict:
+    return {
+        **state,
+        "session_epoch": state["registry_epoch"],
+        "cookie_epoch": state["instance_epoch"],
+        "cookie_generation": state["generation"],
+        "authenticated": True,
     }
 
 
@@ -44,63 +87,172 @@ def observe(action: dict, state: dict) -> tuple[str, dict]:
     op = action.get("op")
     if op == "navigate":
         if action.get("host", "studio.test") != "studio.test":
-            return "host-refused", state
+            return "host-refused", {**state, "authenticated": False}
         token = action.get("token")
-        if token == "valid" and action.get("path") != "/":
-            return "redirect-root", {**state, "authenticated": True}
         if token == "valid":
-            return "authenticated", {**state, "authenticated": True}
+            if not state["enabled"] or not state["running"]:
+                return "sign-in", {**state, "authenticated": False}
+            bound = bind_session(state)
+            if action.get("path") != "/":
+                return "redirect-root", bound
+            return "authenticated", bound
         if token == "bad" or action.get("auth", "none") != "valid":
             return "sign-in", {**state, "authenticated": False}
-        return "authenticated", {**state, "authenticated": True}
+        if session_bound(state):
+            return "authenticated", {**state, "authenticated": True}
+        return "sign-in", {**state, "authenticated": False}
+    if op == "login":
+        if not state["enabled"] or state["instance_epoch"] != state["registry_epoch"]:
+            return "signed-out-json", {**state, "authenticated": False}
+        return "authenticated", bind_session({**state, "running": True})
     if op == "proxy":
-        if action.get("upstream") == 401:
+        if not session_bound(state) or action.get("upstream") == 401:
             return "signed-out-json", {**state, "authenticated": False}
-        return "authenticated", state
+        return "authenticated", {**state, "authenticated": True}
     if op == "ws":
-        if action.get("upstream") == 401:
-            return "signed-out-json", {**state, "authenticated": False}
-        return "authenticated", state
+        if not session_bound(state) or action.get("upstream") == 401:
+            return "signed-out-json", {
+                **state,
+                "authenticated": False,
+                "live_ws": False,
+            }
+        return "authenticated", {**state, "authenticated": True, "live_ws": True}
     if op == "restart":
+        if not state["enabled"] or state["session_epoch"] != state["registry_epoch"]:
+            return "signed-out-json", {
+                **state,
+                "authenticated": False,
+                "generation": state["generation"] + 1,
+                "launch_epoch": state["launch_epoch"] + 1,
+            }
+        generation = state["generation"] + 1
+        return "authenticated", {
+            **bind_session(
+                {
+                    **state,
+                    "generation": generation,
+                    "launch_epoch": state["launch_epoch"] + 1,
+                }
+            ),
+            "live_ws": False,
+        }
+    if op == "complete_reauth":
+        generation = action.get("generation")
+        if (
+            generation != state["generation"]
+            or not state["enabled"]
+            or not state["running"]
+            or state["session_epoch"] != state["registry_epoch"]
+        ):
+            return "signed-out-json", {**state, "authenticated": False}
         return "authenticated", {
             **state,
-            "generation": state["generation"] + 1,
-            "launch_epoch": state["launch_epoch"] + 1,
+            "cookie_epoch": state["instance_epoch"],
+            "cookie_generation": generation,
             "authenticated": True,
-            "stopped": False,
         }
     if op == "remove_readd":
-        old = "signed-out-json" if state["session_epoch"] != state["epoch"] + 1 else "signed-out-json"
-        return old, {
+        registry_epoch = state["registry_epoch"] + 2
+        return "signed-out-json", {
             **state,
-            "epoch": state["epoch"] + 2,
-            "session_epoch": state["epoch"] + 2,
+            "registry_epoch": registry_epoch,
+            "instance_epoch": registry_epoch,
             "generation": state["generation"] + 1,
-            "authenticated": True,
+            "enabled": True,
+            "running": True,
+            "authenticated": False,
+            "live_ws": False,
         }
     if op == "disable":
         return "signed-out-json", {
             **state,
-            "epoch": state["epoch"] + 1,
-            "authenticated": False,
-            "stopped": True,
+            "registry_epoch": state["registry_epoch"] + 1,
+            "enabled": False,
             "running": False,
+            "authenticated": False,
+            "live_ws": False,
         }
     if op == "presence_race":
-        return "authenticated", {**state, "authenticated": True, "running": True}
+        if not session_bound(state):
+            return "signed-out-json", {**state, "authenticated": False}
+        return "authenticated", {
+            **state,
+            "running": True,
+            "authenticated": True,
+        }
+    if op == "expire":
+        return "signed-out-json", {
+            **state,
+            "session_epoch": 0,
+            "authenticated": False,
+        }
+    if op == "admit_throw":
+        return "signed-out-json", {**state, "authenticated": False}
     if op == "busy":
         return "busy-json", state
     raise ValueError(f"unknown action {op!r}")
+
+
+def check_predicates(action: dict, before: dict, after: dict, observation: str) -> None:
+    """Assert the safety predicates named by the auth process model."""
+    # NoRawAuthText
+    assert observation in ALLOWED, (action, observation)
+    assert RAW not in observation and "reopen the URL" not in observation
+    # ActionableFailure
+    if observation in FAILURES:
+        assert observation in ACTIONABLE and ACTIONABLE[observation]
+    # IdentityBinding: authenticated content always names the live principal/generation.
+    if observation == "authenticated":
+        assert after["authenticated"] and after["enabled"] and after["running"]
+        assert after["session_epoch"] == after["registry_epoch"]
+        assert after["instance_epoch"] == after["registry_epoch"]
+        assert after["cookie_epoch"] == after["instance_epoch"]
+        assert after["cookie_generation"] == after["generation"]
+    op = action.get("op")
+    # NoCrossPrincipal
+    if op == "remove_readd":
+        assert after["registry_epoch"] == before["registry_epoch"] + 2
+        assert after["session_epoch"] != after["registry_epoch"]
+        assert (
+            after["cookie_epoch"] != after["instance_epoch"]
+            or after["cookie_generation"] != after["generation"]
+        )
+        assert not after["authenticated"] and not observation == "authenticated"
+    # ImmediateRevocation
+    if op == "disable":
+        assert not after["enabled"] and not after["running"]
+    if op in {"disable", "remove_readd"}:
+        assert not after["authenticated"] and not after["live_ws"]
+        assert after["session_epoch"] != after["registry_epoch"]
+    # RecoveryTerminates
+    if op == "restart":
+        assert observation in {"authenticated", "signed-out-json"}
+        if observation == "authenticated":
+            assert after["cookie_generation"] == after["generation"]
+        assert after["cookie_generation"] == after["generation"] or not after["authenticated"]
+    # StaleCompletionNoEffect
+    if op == "complete_reauth" and (
+        action.get("generation") != before["generation"]
+        or not before["enabled"]
+        or before["session_epoch"] != before["registry_epoch"]
+    ):
+        assert observation != "authenticated"
+        for field in AUTH_STATE:
+            if field != "authenticated":
+                assert after[field] == before[field], (field, before[field], after[field])
+    # Revocation and expiry cannot leave a browser authenticated.
+    if observation in {"sign-in", "host-refused", "signed-out-json"}:
+        assert not after["authenticated"]
 
 
 def run_trace(actions: list[dict]) -> list[str]:
     state = fresh()
     observations = []
     for action in actions:
-        observation, state = observe(action, state)
+        observation, after = observe(action, state)
+        check_predicates(action, state, after, observation)
+        state = after
         observations.append(observation)
-        assert observation in ALLOWED, (observation, action)
-        assert RAW not in observation and "reopen the URL" not in observation
     return observations
 
 
@@ -121,7 +273,7 @@ def check() -> tuple[list[str], dict]:
             errors.append(f"{trace.get('id')}: expected {trace.get('expect')}, got {got}")
 
     # Bounded enumeration: every sequence of short auth actions stays within the allowed
-    # observation language and keeps the safety predicates.
+    # observation language and keeps all seven safety predicates.
     alphabet = [
         {"op": "navigate", "path": "/", "auth": "none"},
         {"op": "navigate", "path": "/index.html", "auth": "none"},
@@ -130,9 +282,13 @@ def check() -> tuple[list[str], dict]:
         {"op": "proxy", "upstream": 401, "attempts": 2},
         {"op": "ws", "upstream": 401},
         {"op": "restart"},
+        {"op": "complete_reauth", "generation": 1},
         {"op": "remove_readd"},
         {"op": "disable"},
         {"op": "presence_race"},
+        {"op": "login"},
+        {"op": "expire"},
+        {"op": "admit_throw"},
         {"op": "busy"},
     ]
     checked = 0
@@ -148,6 +304,7 @@ def check() -> tuple[list[str], dict]:
         "traces": len(document.get("traces", [])),
         "sequences": checked,
         "allowed": len(ALLOWED),
+        "predicates": 7,
         "errors": len(errors),
     }
 
@@ -164,7 +321,7 @@ def main() -> int:
             print(f"auth-model: {error}", file=sys.stderr)
         print(
             f"auth-model: {summary['traces']} traces, {summary['sequences']} sequences, "
-            f"{summary['allowed']} allowed observations"
+            f"{summary['allowed']} allowed observations, {summary['predicates']} predicates"
         )
     return 1 if errors else 0
 

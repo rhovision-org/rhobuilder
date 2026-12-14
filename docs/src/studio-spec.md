@@ -387,7 +387,7 @@ The UX findings and dispositions behind these rules are recorded in
 | Wallet CLI | The encrypted `.ops/wallet/wallet.json` and its public address | A plaintext key on disk; a key in stdout, logs or argv |
 | Plugin / MCP | Read and plan CLI calls | Signing, funding, applying a scaffold without confirmation |
 
-Every studio route MUST pass DSH's connection admission fence. A token-scoped skill root
+Every studio route MUST pass DSH's connection admission fence. <!-- spec:IF-SKILL-ROOT --> A token-scoped skill root
 MUST be validated against the same containment rules as the design save: no absolute
 paths, no `..`, no symlink escape, and no writes outside the named root.
 
@@ -496,6 +496,7 @@ Wallet routes, all under `/rhobuilder/api/wallet`, pass the same admission fence
 | GET | `/` | `rhobuilder.wallet/v1` — public state, networks, optional balance; never a password or key |
 | POST | `/create` | `{password}` → public address; fixed `wallet create` argv |
 | POST | `/import` | `{password, keystore?|privateKey?}` → public address; the key is passed on stdin, never echoed |
+| POST | `/import-incoming` | `{password}` → imports the sign-in wallet handoff only when its address matches this tenant |
 | POST | `/unlock` | `{password}` → public address; the password stays in host memory |
 | POST | `/lock` | clears the in-memory password |
 | POST | `/connect` | `{ethAddress}` → `rhobuilder.wallet-connect/v1`: the derived REV address, read-only; no key |
@@ -586,7 +587,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC59 | The startup dialog treats the provider key and the crypto wallet as independent paths; a provider-declarations failure renders its own error/Retry and still renders the wallet card, and the default timeout no longer throws `Illegal invocation` in a browser. | Client/host tests + manual launch check. |
 | AC60 | MetaMask/Brave connect is read-only: it calls `eth_requestAccounts`, derives the REV address, reads the balance and requests the faucet, and never calls a signing, transaction or chain-switching method. | Client/template tests + code review. |
 | AC61 | A generated test wallet requests/saves a V3 ciphertext backup before funding (the File System Access save is verified; the anchor fallback is reported as a download request), polls the balance to `funded` (a deploy id is not proof), and its export is the only keystore response (unlocked session, `no-store`, never in general wallet state). | Host/client/Rust tests + manual check. |
-| AC62 | `access/intent.json` is the single source of truth for capabilities, transitions, invariants, the network matrix and agent rules. Every route, wallet endpoint and plugin/MCP tool is declared; every claim is bound to exactly one named test by an adjacent `@access` tag; the rendered `docs/src/access-model.md` is current; a zero count fails. | `make access-intent-check` + checker tests. |
+| AC62 | `access/intent.json` is the single source of truth for capabilities, transitions, invariants, the network matrix and agent rules. Every route, wallet endpoint and plugin/MCP tool is declared; every claim is bound to exactly one named test by an adjacent `@access` tag; the rendered `docs/src/access-model.md` is current; a zero count fails. | `make access-intent-check` + checker tests. | <!-- spec:IF-ROUTE-SURFACE -->
 | AC63 | The network matrix is executable: devnet allows local validator funding and deploy, testnet reads and address-only faucet need no deploy key while its deploy is gated, and mainnet is refused before HTTP. An unreachable node is `not_run` exit 2, never a pass. | CLI/UI/network-harness tests. |
 | AC64 | The agent boundary is machine-checked: generated `AGENTS.md` carries the read-only and no-signing rules, the plugin/MCP surfaces expose no wallet, funding, signing or execute tool, and template sources contain no signing/transaction RPC outside the read-only allowlist. | Agent-rule checker tests. |
 | AC65 | Public mode has its own deployment command (`deploy-public.sh`), OAuth sign-in at one origin, and one isolated DSH instance per authenticated user with its own DSH home, workspace, wallet and provider key. No server-wide provider key and no shared DSH process are used. | Public-hosting tests + manual VPS check. |

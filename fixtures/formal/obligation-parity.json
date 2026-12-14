@@ -1,0 +1,61 @@
+{
+  "schema": "rhobuilder.obligation-parity/v1",
+  "cases": [
+    {
+      "name": "owed-default",
+      "strict": false,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "owed", "lean": "", "lean_predicates": []}]},
+      "lean": {},
+      "ok": true
+    },
+    {
+      "name": "owed-strict",
+      "strict": true,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "owed", "lean": "", "lean_predicates": []}]},
+      "lean": {},
+      "ok": false
+    },
+    {
+      "name": "missing-status",
+      "strict": false,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"]}]},
+      "lean": {},
+      "ok": false
+    },
+    {
+      "name": "vacuous",
+      "strict": true,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "proved-model", "lean": "voteOnce", "lean_predicates": ["CanVote"]}]},
+      "lean": {"Dispute.lean": "theorem voteOnce : True := by trivial\n"},
+      "ok": false
+    },
+    {
+      "name": "forbidden-token",
+      "strict": false,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "owed", "lean": "", "lean_predicates": []}]},
+      "lean": {"Dispute.lean": "theorem hidden : True := by sorry\n"},
+      "ok": false
+    },
+    {
+      "name": "predicate-not-mentioned-warning",
+      "strict": false,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "proved-model", "lean": "voteOnce", "lean_predicates": ["CanVote"]}]},
+      "lean": {"Dispute.lean": "theorem voteOnce (x : Nat) : x = 1 := by rfl\n"},
+      "ok": true
+    },
+    {
+      "name": "predicate-not-mentioned-strict",
+      "strict": true,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "proved-model", "lean": "voteOnce", "lean_predicates": ["CanVote"]}]},
+      "lean": {"Dispute.lean": "theorem voteOnce (x : Nat) : x = 1 := by rfl\n"},
+      "ok": false
+    },
+    {
+      "name": "linked",
+      "strict": true,
+      "flows": {"components": [{"id": "panel", "arms": ["vote"], "lean_status": "proved-model", "lean": "voteOnce", "lean_predicates": ["CanVote"]}]},
+      "lean": {"Dispute.lean": "def CanVote (x : Nat) : Prop := x = 1\ntheorem voteOnce (x : Nat) : CanVote x → True := by intro _; trivial\n"},
+      "ok": true
+    }
+  ]
+}

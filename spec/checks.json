@@ -1,0 +1,101 @@
+{
+  "schema": "rhobuilder.spec-checks/v1",
+  "checks": [
+    {
+      "id": "state-model",
+      "make": "state-check",
+      "ci": "public-hosting",
+      "kind": "model"
+    },
+    {
+      "id": "access-intent",
+      "make": "access-intent-check",
+      "ci": "public-hosting",
+      "kind": "contract"
+    },
+    {
+      "id": "doc-claims",
+      "make": "doc-claims-check",
+      "ci": "public-hosting",
+      "kind": "docs"
+    },
+    {
+      "id": "public-host-test",
+      "make": "public-host-test",
+      "ci": "public-hosting",
+      "kind": "test"
+    },
+    {
+      "id": "public-host-artifacts",
+      "make": "public-host-artifacts-check",
+      "ci": "public-hosting",
+      "kind": "contract"
+    },
+    {
+      "id": "ui-test",
+      "make": "ui-test",
+      "ci": "plugin",
+      "kind": "test"
+    },
+    {
+      "id": "launcher-test",
+      "make": "launcher-test",
+      "ci": "launcher",
+      "kind": "test"
+    },
+    {
+      "id": "rust-test",
+      "make": "test",
+      "ci": "rust",
+      "kind": "test"
+    },
+    {
+      "id": "registry-check",
+      "make": "registry-check",
+      "ci": "launcher",
+      "kind": "contract"
+    },
+    {
+      "id": "gates-check",
+      "make": "gates-check",
+      "ci": "launcher",
+      "kind": "contract"
+    },
+    {
+      "id": "lean-build",
+      "make": "formal-check",
+      "ci": "lean",
+      "kind": "formal"
+    },
+    {
+      "id": "rhoapp-axioms",
+      "make": "rhoapp-axioms",
+      "ci": "lean",
+      "kind": "formal"
+    },
+    {
+      "id": "stages-check",
+      "make": "stages-check",
+      "ci": "launcher",
+      "kind": "contract"
+    },
+    {
+      "id": "formal-example-check",
+      "make": "formal-example-check",
+      "ci": "lean",
+      "kind": "formal"
+    },
+    {
+      "id": "sdk-signing-test",
+      "make": "sdk-signing-test",
+      "ci": "rust",
+      "kind": "test"
+    },
+    {
+      "id": "evidence-check",
+      "make": "evidence-check",
+      "ci": "launcher",
+      "kind": "contract"
+    }
+  ]
+}

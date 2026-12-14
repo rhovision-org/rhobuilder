@@ -1,6 +1,6 @@
 # Stages and risk gates
 
-A stage is a named set of machine-checkable requirements. The definitions are compiled
+A stage is a named set of machine-checkable requirements. <!-- spec:PR-STAGE-DRIFT --> The definitions are compiled
 into the binary; `stages.toml` is a readable copy for operators. Editing
 the file does not weaken `rhobuilder stage check`.
 

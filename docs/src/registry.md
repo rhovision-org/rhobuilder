@@ -1,5 +1,6 @@
 # Registry and reuse
 
+<!-- spec:PR-REGISTRY-SCHEMA -->
 The registry is the builder’s source of truth for what already exists. It is curated, not
 discovered: rholo has no indexer, and a `rho:id` lookup proves resolution, not code
 identity.
@@ -35,6 +36,7 @@ primitive; BYOID/FreeTrust are external references.
 
 - r-cash `49b441d…`, rholo `841cb84…`, node `e2d073d…`, toolchain 1.95.0.
 - r-gen is per-consumer: `bcc840c…` in r-print, `c0ae67d…` in r-sure.
+<!-- spec:PR-PIN-PLACEHOLDER -->
 - r-share/r-print/r-bridge local HEADs are not configured pins; record
   `TBD-review-required` until a maintainer pins them.
 - Drift reads `git show <rev>:<path>`, never a dirty worktree, and fails “pin unavailable”

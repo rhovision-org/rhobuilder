@@ -24,6 +24,7 @@ It provides:
 - concurrency: `commit_commute`, `run_disjoint_commute`, `disjoint_cells_linearizable`;
 - shared quantities: `Amount`, `Height`, `Bps`, `floorDiv`, `ceilDiv`, `share`, `sumNat`.
 
+<!-- spec:PR-FORMAL-AXIOM -->
 Its axiom audit reports only `propext` and `Quot.sound`.
 
 ## Vendoring
@@ -68,13 +69,15 @@ never a pass. This checks the model obligation, not a refinement of deployed Rho
 needs a theorem, a corpus vector and a suite assertion. `owed` is first-class. Never write
 `verified` or a claim of Rholang refinement.
 
+<!-- spec:PR-FORMAL-EXAMPLE -->
 The `bookable-service` example carries a shallow dispute model: `voteOnce` proves the second
 vote precondition fails, provider exclusion is explicit, and `settleConserves` proves
 `settled + refund = amount`. Its `spec/flows/core.yaml` names `voteOnce` as `proved-model`
 with `lean_predicates: [CanVote, Conserved]`; the example's `Audit.lean` prints all three
-theorems, so `formal check --strict` and the generated `make formal-check` pass. Generic
-scaffolds keep their arms `owed`; their scaffold `True` lemmas are never claimed and cannot
-earn a `proved-model` status.
+theorems. `make formal-example-check` overlays the example on the scaffold layout, builds it,
+runs the strict obligation gate and audits the axiom output. Generic scaffolds keep their
+arms `owed`; their scaffold `True` lemmas are never claimed and cannot earn a
+`proved-model` status.
 
 The app keeps its own `Basic`, `Invariants`, `Emit`, `Audit` and `Model/*`; `Emit` and
 `Audit` are app-specific names and vectors and are not moved into `RhoApp`.

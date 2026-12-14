@@ -617,6 +617,37 @@ test('studio skill routes refuse traversal and unknown names', async () => {
   assert.equal(family.status, 400)
 })
 
+test('studio skill roots refuse symlink escapes before writing', async () => {
+  for (const link of ['token', 'skills']) {
+    const workspace = mkdtempSync(join(tmpdir(), 'rhobuilder-studio-'))
+    const outside = mkdtempSync(join(tmpdir(), 'rhobuilder-outside-'))
+    const { routes } = harness({
+      admit: () => ({}),
+      workspace,
+      skills: STUDIO_SKILLS,
+      families: pairFamily(),
+    })
+    const route = routes.find((item) => item.path === '/rhobuilder/api')
+    const headers = { 'content-type': 'application/json' }
+    if (link === 'token') {
+      const sessions = join(workspace, '.dsh', 'studio', 'sessions')
+      mkdirSync(sessions, { recursive: true })
+      symlinkSync(outside, join(sessions, 't1'))
+    } else {
+      const tokenRoot = join(workspace, '.dsh', 'studio', 'sessions', 't1')
+      mkdirSync(tokenRoot, { recursive: true })
+      symlinkSync(outside, join(tokenRoot, 'skills'))
+    }
+    const preset = await call(route, '/rhobuilder/api/studio/preset', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ token: 't1', family: 'pair', skills: ['rhobuilder-rholang'] }),
+    })
+    assert.equal(preset.status, 400, link)
+    assert.equal(existsSync(join(outside, 'rhobuilder-rholang')), false, link)
+  }
+})
+
 test('static brand assets are served', async () => {
   const { routes } = harness()
   const favicon = routes.find((route) => route.path.endsWith('rhobuilder-favicon.svg'))

@@ -47,6 +47,7 @@ a model key, and each user enters their own key in the Studio provider dialog.
 | `private-hosted` | `tools/launch_dsh.py --hosted` / per-user systemd unit | launch-token link behind the proxy | that user's `~/.dsh` | one Unix user, one process |
 | `public` | `sudo ./deploy-public.sh` (from `/opt/rhobuilder`) | OAuth at the control plane | each user's private `~/.dsh` | one Unix user + one systemd unit per user |
 
+<!-- spec:IF-PUBLIC-DEPLOY -->
 `./launch-local.sh` is only for a studio on this machine. `./deploy-public.sh` is only for
 a prepared public server: it installs/updates the systemd units and helper, validates the
 config and secret-file modes, enables and restarts `rhobuilder-public`, and checks
@@ -80,6 +81,7 @@ Runtime environment values set by the launcher or control plane:
 - `/login` offers the configured providers (GitHub and/or Google). OAuth uses
   authorization-code + PKCE, a signed, short-lived state cookie (`Path=/oauth`) and a
   one-use server-side state record.
+<!-- spec:IF-OAUTH-IDENTITY -->
 - A verified email must match an admin-provisioned registry entry for that provider. The
   first login binds the provider subject to the email; a different subject cannot reuse the
   bound email. Unknown identities see "not invited"; there is no open registration.
@@ -114,6 +116,7 @@ sudo sh -c 'openssl rand -hex 32 > /etc/rhobuilder/public-session-secret'
 sudo chmod 0600 /etc/rhobuilder/public-session-secret
 ```
 
+<!-- spec:IF-PUBLIC-CONFIG -->
 The launch check refuses group/world-readable secret files and, for a real server, a
 non-HTTPS `publicUrl`. Inline secrets in the config are accepted only when the config file
 itself is 0600. OAuth client secrets and the session secret never reach the browser, the
@@ -131,10 +134,11 @@ logs or another user.
    sudo ./deploy-public.sh --check
    sudo ./deploy-public.sh
    ```
+   <!-- spec:IF-PUBLIC-INSTALL -->
    The deploy command creates the `rhobuilder-public` service user and directories,
    installs the root-owned `rhobuilder-instancectl` helper, sudoers allowlist and both
    systemd units via `deploy/public-hosting/install.sh`, re-validates the config, and
-   enables, restarts and health-checks `rhobuilder-public`. It is also the upgrade path.
+   enables, restarts and health-checks `rhobuilder-public`. <!-- spec:IF-HEALTH-WAIT --> It is also the upgrade path.
 4. Install the TLS proxy from `deploy/public-hosting/nginx.conf.example`. Only 443 is
    public; the control plane and all instances bind loopback.
 5. Provision each user as root:
@@ -147,6 +151,7 @@ logs or another user.
    `/etc/rhobuilder/public-users/<id>.env`, and adds the registry entry. `user list`,
    `user disable|enable` and `user remove` manage it. Removing a user keeps workspace data.
 
+<!-- spec:IF-ADMIN-PROVISION -->
 The instance env file holds only ports, paths, the public URL, trusted host and the display
 label. It never contains a provider API key or OAuth secret.
 
@@ -201,6 +206,7 @@ label. It never contains a provider API key or OAuth secret.
 - The control plane validates `Host` and `Origin`; state-changing requests require a
   matching `Origin`. DSH independently enforces its own Host/Origin fence. Proxying strips
   the control-plane cookie and never forwards DSH `Set-Cookie` headers to the browser.
+<!-- spec:IF-INSTANCECTL -->
 - The root helper accepts only `start`, `stop`, `status` and `url` for validated user ids
   with an instance env file. User input never becomes a shell argument or unit name.
 

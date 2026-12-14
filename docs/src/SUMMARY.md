@@ -50,6 +50,8 @@
 - [Auth process model](auth-process-model.md)
 - [Auth red-team audit](auth-red-team-audit.md)
 - [State audit and improvement plan](state-audit.md)
+- [Specification audit](spec-audit.md)
+- [Specification coverage](spec-coverage.md)
 - [Security model](security.md)
 - [Canonical gates](gates.md)
 - [Evidence](evidence.md)

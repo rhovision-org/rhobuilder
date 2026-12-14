@@ -1,4 +1,4 @@
-// The rhobuilder DSH plugin: seven tools over `rhobuilder --json`.
+// The rhobuilder DSH plugin: eight tools over `rhobuilder --json`.
 //
 // It imports nothing from @deepseek-ai/*. DSH's ToolsService.register accepts a plain
 // ToolDefinition (parameters, output.schema, output.render, execute), so the plugin mounts

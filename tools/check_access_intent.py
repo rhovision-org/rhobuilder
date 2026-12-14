@@ -83,13 +83,77 @@ def load(root: Path = ROOT) -> dict:
     return read_json(root / INTENT)
 
 
+def _kebab(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def _enum_blocks(text: str) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+    for match in re.finditer(r"(?m)^enum\s+([A-Za-z0-9_]+)\s*\{", text):
+        start = match.end()
+        depth = 1
+        index = start
+        while index < len(text) and depth:
+            char = text[index]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+            index += 1
+        if depth:
+            raise ValueError(f"unterminated enum {match.group(1)}")
+        blocks[match.group(1)] = text[start : index - 1]
+    return blocks
+
+
+def extract_cli_commands(text: str) -> set[str]:
+    """Resolve clap Subcommand enums from the Rust source, including nested commands."""
+    blocks = _enum_blocks(text)
+    if "Command" not in blocks:
+        raise ValueError("main.rs has no top-level Command enum")
+    variants: dict[str, list[tuple[str, str]]] = {}
+    for name, body in blocks.items():
+        starts = list(re.finditer(r"(?m)^    ([A-Z][A-Za-z0-9]*)\b", body))
+        rows: list[tuple[str, str]] = []
+        for index, match in enumerate(starts):
+            end = starts[index + 1].start() if index + 1 < len(starts) else len(body)
+            rows.append((match.group(1), body[match.start() : end]))
+        variants[name] = rows
+
+    commands: set[str] = set()
+
+    def walk(enum_name: str, prefix: list[str], seen: tuple[str, ...]) -> None:
+        if enum_name in seen:
+            raise ValueError(f"recursive subcommand enum {enum_name}")
+        if enum_name not in variants:
+            raise ValueError(f"unknown subcommand enum {enum_name}")
+        for variant, block in variants[enum_name]:
+            path = [*prefix, _kebab(variant)]
+            nested = re.search(r"command:\s*([A-Z][A-Za-z0-9_]*Command)", block)
+            if nested:
+                walk(nested.group(1), path, (*seen, enum_name))
+            else:
+                commands.add(" ".join(path))
+
+    walk("Command", [], ())
+    return commands
+
+
 def extract_surfaces(root: Path) -> dict[str, set[str]]:
     """Extract the declared surface from the real source."""
     found: dict[str, set[str]] = {key: set() for key in SURFACE_KEYS.values()}
 
     host = (root / SURFACE_FILES["studio.host"]).read_text(encoding="utf-8", errors="replace")
     for path in re.findall(r"path === '([^']+)'", host):
-        if path.startswith("/wallet") or path == "/network":
+        found["studio_host_routes"].add(path)
+    for kind, path in re.findall(
+        r"web\.register\(\{\s*kind:\s*'([^']+)',\s*path:\s*'([^']+)'", host, re.S
+    ):
+        if kind in {"exact", "prefix"} and path != "/rhobuilder/api":
+            found["studio_host_routes"].add(path)
+    entry = re.search(r"ENTRY_PATHS\s*=\s*\[([^\]]+)\]", host)
+    if entry:
+        for path in re.findall(r"'([^']+)'", entry.group(1)):
             found["studio_host_routes"].add(path)
 
     client = (root / SURFACE_FILES["studio.client"]).read_text(encoding="utf-8", errors="replace")
@@ -122,6 +186,11 @@ def extract_surfaces(root: Path) -> dict[str, set[str]]:
     blob = "\n".join(template_sources)
     for name in re.findall(r"\b(?:export\s+(?:async\s+)?function|export\s+const)\s+([A-Za-z_][A-Za-z0-9_]*)", blob):
         found["template_exports"].add(name)
+
+    main_rs = (root / "crates/rhobuilder-cli/src/main.rs").read_text(
+        encoding="utf-8", errors="replace"
+    )
+    found["cli_commands"].update(extract_cli_commands(main_rs))
     return found
 
 
@@ -251,7 +320,7 @@ def validate(intent: dict, root: Path = ROOT) -> list[str]:
     # Surface symmetry.
     try:
         extracted = extract_surfaces(root)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return errors + [f"surface extraction failed: {exc}"]
     declared: dict[str, set[str]] = {key: set() for key in SURFACE_KEYS.values()}
     for action in intent["actions"]:
@@ -271,8 +340,6 @@ def validate(intent: dict, root: Path = ROOT) -> list[str]:
             errors.append(f"surfaces.{key}: action declares {item} but the surface list omits it")
         for item in sorted(listed - declared_items):
             errors.append(f"surfaces.{key}: surface lists {item} but no action declares it")
-        if key == "cli_commands":
-            continue
         for item in sorted(extracted[key] - declared_items):
             errors.append(f"surfaces.{key}: source has undeclared {item!r}")
         for item in sorted(declared_items - extracted[key]):
@@ -284,12 +351,6 @@ def validate(intent: dict, root: Path = ROOT) -> list[str]:
         pattern = re.compile(rf"(?:async\s+)?function\s+{re.escape(name)}\b|const\s+{re.escape(name)}\s*=")
         if not pattern.search(client_text):
             errors.append(f"client_wallet_actions: {name} is not defined in {SURFACE_FILES['studio.client']}")
-    main_rs = (root / "crates/rhobuilder-cli/src/main.rs").read_text(encoding="utf-8", errors="replace")
-    for command in intent["surfaces"].get("cli_commands", []):
-        needle = command.split()[-1]
-        if needle not in main_rs:
-            errors.append(f"cli_commands: {command} has no {needle!r} in main.rs")
-
     # Bidirectional test binding.
     tags, tag_errors = scan_tags(root)
     errors.extend(tag_errors)

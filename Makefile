@@ -11,7 +11,7 @@ DESIGN ?= fixtures/designs/booking.json
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
-	scaffold-e2e mcp-test baseline-plan baseline-preflight devnet-status formal-check clean
+	scaffold-e2e mcp-test baseline-plan baseline-preflight devnet-status formal-check 	spec-check spec-render clean
 
 help:
 	@echo "rhobuilder targets:"
@@ -22,6 +22,8 @@ help:
 	@echo "  make launcher-test  python unittest for tools/"
 	@echo "  make wallet-integration  run the studio wallet routes against the real CLI"
 	@echo "  make studio-smoke   opt-in: launch the studio and hit the wallet API"
+	@echo "  make spec-check     classify specs/code and verify assurance claims and checks"
+	@echo "  make spec-render    regenerate docs/src/spec-coverage.md from the ledgers"
 	@echo "  make access-intent-check  bind access/intent.json to its tests and docs"
 	@echo "  make access-render  regenerate docs/src/access-model.md from the intent"
 	@echo "  make agent-rules-check  check the AGENTS.md, plugin/MCP and template rules"
@@ -52,8 +54,12 @@ help:
 	@echo "  make baseline-preflight read-only pins/roots/funding blockers"
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
+	@echo "  make rhoapp-axioms  run and audit RhoApp #print axioms output"
+	@echo "  make formal-example-check  build and audit the bookable-service Lean example"
+	@echo "  make stages-check   verify readable stage TOMLs match the Rust definitions"
+	@echo "  make evidence-check historical evidence records are not live authority"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check state-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check state-check stages-check evidence-check spec-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -122,9 +128,15 @@ public-host-smoke:
 public-host-smoke-browser:
 	$(PY) tools/public_host_smoke.py --require-browser
 
-public-host-ci: public-host-test public-host-artifacts-check state-check access-intent-check doc-claims-check
+public-host-ci: public-host-test public-host-artifacts-check state-check spec-check access-intent-check doc-claims-check
 
 auth-check: state-check
+
+spec-check:
+	$(PY) tools/check_spec_coverage.py
+
+spec-render:
+	$(PY) tools/check_spec_coverage.py --render --write
 
 state-check:
 	$(PY) tools/check_state_model.py
@@ -205,6 +217,18 @@ scaffold-e2e:
 	else \
 		echo "scaffold-e2e: duplicate design refused as expected"; \
 	fi
+
+rhoapp-axioms:
+	$(PY) tools/check_rhoapp_axioms.py
+
+stages-check:
+	$(PY) tools/check_stages.py
+
+evidence-check:
+	$(PY) tools/check_evidence_records.py
+
+formal-example-check:
+	$(PY) tools/check_formal_example.py
 
 formal-check:
 	@if command -v lake >/dev/null 2>&1; then \

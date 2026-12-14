@@ -27,7 +27,7 @@ The main risks are:
 |---|---|---|
 | CLI | Validate, plan, keygen, fund/execute under gates, read chain, write manifests | Print secrets; deploy mainnet; skip confirmation on live networks |
 | Studio UI | Read local data, validate a draft, write one validated `design.json`, write a contained session skill root and last-mode preference, write provider settings through DSH, connect an injected EIP-1193 wallet read-only (identity, balance, faucet), manage an encrypted local deploy wallet, request the configured faucet and run a confirmed `deploy execute --wallet` through the CLI gate, clear this browser's DSH cookie on an explicit sign-out | Hold a plaintext key, sign directly (including asking an extension to sign a deploy, challenge or transaction), transfer REV, apply a scaffold, bypass the deploy plan/confirmation, rotate the launch token or sign out another browser |
-| DSH plugin | Seven CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
+| DSH plugin | Eight CLI-backed read/plan tools; scaffold apply only with `confirm` | Expose a signed deploy or `chain call` |
 | MCP server | Read/plan subset | Apply, sign, write keys or mutate the registry |
 | Executor | Adopt or deploy pinned terms in dependency order | Edit a sibling repo; redeploy a duplicate primitive |
 
@@ -102,6 +102,7 @@ URLs, idle window); no key, token, home path or wallet value is included.
   `MainnetRefused` with the unmet names. A profile flip is a separate reviewed commit and
   `registry-check` rejects a premature one.
 - **Testnet** read-only operations need no key. The signed path signs Rholo's D-1
+<!-- spec:PR-GENESIS -->
   genesis-bound preimage, pins the trusted `networkId`/`shardId`/`genesis` from the
   registry and refuses a missing or mismatched identity before any signed bytes leave the
   client. Live writes still need an approved campaign for that identity and window,

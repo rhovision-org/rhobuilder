@@ -23,7 +23,15 @@ from typing import Callable
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = "rhobuilder.sdk-signing-check/v1"
 PACKAGE = "rcash-sdk"
-TEST_TARGET = "signing_domain"
+TEST_TARGETS = ("signing_domain", "hostlist")
+REQUIRED_TESTS = {
+    "signing_domain": (
+        "a_wrong_pinned_genesis_is_refused_before_posting",
+        "a_legacy_cache_entry_is_refused_under_d1",
+        "a_d1_cached_replay_rechecks_the_node_genesis",
+    ),
+    "hostlist": ("a_cached_retry_stays_on_its_pinned_node",),
+}
 
 
 def load_pin(root: Path = ROOT) -> str:
@@ -38,6 +46,16 @@ def load_pin(root: Path = ROOT) -> str:
 def count_listed(output: str) -> int:
     """Count tests in `cargo test -- --list` output."""
     return sum(1 for line in output.splitlines() if line.strip().endswith(": test"))
+
+
+def listed_names(output: str) -> set[str]:
+    names: set[str] = set()
+    for line in output.splitlines():
+        text = line.strip()
+        if text.endswith(": test"):
+            name = text[: -len(": test")].strip()
+            names.add(name.rsplit("::", 1)[-1])
+    return names
 
 
 def run_cargo(
@@ -97,32 +115,41 @@ def evaluate(
         report["error"] = f"{PACKAGE} has no manifest path"
         return 1, report
 
-    listed = runner(
-        ["cargo", "test", "--manifest-path", manifest, "--test", TEST_TARGET, "--", "--list"],
-        root,
-        env,
-    )
-    if listed.returncode != 0:
-        report["error"] = f"could not list {TEST_TARGET} tests: {listed.stderr.strip()}"
-        return 1, report
-    tests = count_listed(listed.stdout)
-    report["tests"] = tests
-    if tests == 0:
-        report["error"] = f"{TEST_TARGET} collected zero tests"
-        return 1, report
-
-    if not check_only:
-        ran = runner(
-            ["cargo", "test", "--manifest-path", manifest, "--test", TEST_TARGET],
+    total = 0
+    per_target: dict[str, int] = {}
+    for target in TEST_TARGETS:
+        listed = runner(
+            ["cargo", "test", "--manifest-path", manifest, "--test", target, "--", "--list"],
             root,
             env,
         )
-        if ran.returncode != 0:
-            report["error"] = f"{TEST_TARGET} tests failed"
-            report["stdout"] = ran.stdout[-4000:]
-            report["stderr"] = ran.stderr[-4000:]
+        if listed.returncode != 0:
+            report["error"] = f"could not list {target} tests: {listed.stderr.strip()}"
             return 1, report
-
+        tests = count_listed(listed.stdout)
+        if tests == 0:
+            report["error"] = f"{target} collected zero tests"
+            return 1, report
+        names = listed_names(listed.stdout)
+        missing = [name for name in REQUIRED_TESTS.get(target, ()) if name not in names]
+        if missing:
+            report["error"] = f"{target} is missing required tests: {', '.join(missing)}"
+            return 1, report
+        per_target[target] = tests
+        total += tests
+        if not check_only:
+            ran = runner(
+                ["cargo", "test", "--manifest-path", manifest, "--test", target],
+                root,
+                env,
+            )
+            if ran.returncode != 0:
+                report["error"] = f"{target} tests failed"
+                report["stdout"] = ran.stdout[-4000:]
+                report["stderr"] = ran.stderr[-4000:]
+                return 1, report
+    report["tests"] = total
+    report["targets"] = per_target
     report["ok"] = True
     report["status"] = "pass"
     return 0, report
@@ -145,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
     elif report["ok"]:
         print(
-            f"sdk-signing: pass ({report['tests']} {TEST_TARGET} tests, "
+            f"sdk-signing: pass ({report['tests']} signing-domain tests, "
             f"rev {str(report['rev'])[:12]})"
         )
     else:

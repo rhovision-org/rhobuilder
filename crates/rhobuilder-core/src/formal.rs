@@ -535,6 +535,34 @@ mod tests {
     }
 
     #[test]
+    fn obligations_match_the_shared_golden_vectors() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/formal/obligation-parity.json"
+        ))
+        .expect("parity fixture");
+        for case in cases["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().expect("name");
+            let project = tempfile::tempdir().expect("project");
+            let flows = project.path().join("spec/flows");
+            let lean = project.path().join("spec/lean");
+            std::fs::create_dir_all(&flows).expect("flows");
+            std::fs::create_dir_all(&lean).expect("lean");
+            std::fs::write(flows.join("core.yaml"), case["flows"].to_string()).expect("flows file");
+            for (file, text) in case["lean"].as_object().expect("lean files") {
+                std::fs::write(lean.join(file), text.as_str().expect("lean text"))
+                    .expect("lean file");
+            }
+            let report = obligations(project.path(), case["strict"].as_bool().expect("strict"))
+                .expect("obligations");
+            assert_eq!(
+                report["ok"].as_bool().expect("ok"),
+                case["ok"].as_bool().expect("expected"),
+                "{name}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
     fn sync_then_check_round_trips() {
         let source = tempfile::tempdir().expect("source");
         std::fs::create_dir_all(source.path().join("formal/lean/RhoApp/RhoApp")).expect("dirs");

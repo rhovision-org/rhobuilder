@@ -1,5 +1,6 @@
 # Canonical gates
 
+<!-- spec:PR-GATE-PARITY -->
 There is one gate implementation per check, not one in the builder and another in the
 generated app.
 

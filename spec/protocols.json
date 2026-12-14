@@ -1,0 +1,346 @@
+{
+  "schema": "rhobuilder.spec-ledger/v1",
+  "domain": "protocols",
+  "claims": [
+    {
+      "id": "PR-GENESIS",
+      "norm": {
+        "file": "docs/src/security.md",
+        "marker": "PR-GENESIS"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/src/lib.rs",
+          "symbol": "signing_identity"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/src/lib.rs",
+          "name": "wrong_genesis_is_a_hard_failure"
+        },
+        {
+          "file": "crates/rhobuilder-chain/src/lib.rs",
+          "name": "signing_identity_pins_shard_and_genesis"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-MAINNET",
+      "norm": {
+        "file": "docs/src/wallet.md",
+        "marker": "PR-MAINNET"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/src/lib.rs",
+          "symbol": "probe"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/src/lib.rs",
+          "name": "mainnet_is_gated_before_http"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-FAUCET",
+      "norm": {
+        "file": "docs/src/wallet.md",
+        "marker": "PR-FAUCET"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/src/funding.rs",
+          "symbol": "faucet_plan"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/src/funding.rs",
+          "name": "faucet_plan_is_one_drip"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-FINALITY",
+      "norm": {
+        "file": "docs/src/baseline.md",
+        "marker": "PR-FINALITY"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/src/executor.rs",
+          "symbol": "gate_outcome"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/src/executor.rs",
+          "name": "a_provisional_success_is_not_accepted"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-CROSS-DOMAIN",
+      "norm": {
+        "file": "docs/src/risks.md",
+        "marker": "PR-CROSS-DOMAIN"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/tests/signing_safety.rs",
+          "symbol": "a_cached_entry_for_another_genesis_is_refused_without_posting"
+        },
+        {
+          "file": "tools/sdk_signing_test.py",
+          "symbol": "REQUIRED_TESTS"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/tests/signing_safety.rs",
+          "name": "a_cached_entry_for_another_genesis_is_refused_without_posting"
+        },
+        {
+          "file": "tools/tests/test_sdk_signing_test.py",
+          "name": "test_missing_required_safety_test_fails"
+        }
+      ],
+      "checks": [
+        "rust-test",
+        "sdk-signing-test"
+      ]
+    },
+    {
+      "id": "PR-NO-RETRY",
+      "norm": {
+        "file": "docs/src/risks.md",
+        "marker": "PR-NO-RETRY"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/tests/signing_safety.rs",
+          "symbol": "an_unknown_deploy_status_is_not_retried_by_posting_again"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/tests/signing_safety.rs",
+          "name": "an_unknown_deploy_status_is_not_retried_by_posting_again"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-GATE-PARITY",
+      "norm": {
+        "file": "docs/src/gates.md",
+        "marker": "PR-GATE-PARITY"
+      },
+      "owners": [
+        {
+          "file": "gates/check_obligations.py",
+          "symbol": "main"
+        },
+        {
+          "file": "crates/rhobuilder-core/src/formal.rs",
+          "symbol": "obligations"
+        },
+        {
+          "file": "fixtures/formal/obligation-parity.json",
+          "symbol": "obligation-parity"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_gate_parity.py",
+          "name": "test_python_gate_matches_shared_golden_vectors"
+        },
+        {
+          "file": "crates/rhobuilder-core/src/formal.rs",
+          "name": "obligations_match_the_shared_golden_vectors"
+        }
+      ],
+      "checks": [
+        "launcher-test",
+        "rust-test"
+      ]
+    },
+    {
+      "id": "PR-STAGE-DRIFT",
+      "norm": {
+        "file": "docs/src/stages.md",
+        "marker": "PR-STAGE-DRIFT"
+      },
+      "owners": [
+        {
+          "file": "stages.toml",
+          "symbol": "rhobuilder.stages/v1"
+        },
+        {
+          "file": "tools/check_stages.py",
+          "symbol": "rust_stages"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_stages.py",
+          "name": "test_a_changed_requirement_is_detected"
+        }
+      ],
+      "checks": [
+        "stages-check"
+      ]
+    },
+    {
+      "id": "PR-REGISTRY-SCHEMA",
+      "norm": {
+        "file": "docs/src/registry.md",
+        "marker": "PR-REGISTRY-SCHEMA"
+      },
+      "owners": [
+        {
+          "file": "registry/schema.json",
+          "symbol": "rhobuilder.registry/v1"
+        },
+        {
+          "file": "tools/check_registry.py",
+          "symbol": "validate_schema"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_registry.py",
+          "name": "test_unknown_primitive_property_fails"
+        },
+        {
+          "file": "tools/tests/test_check_registry.py",
+          "name": "test_committed_registry_matches_its_schema"
+        }
+      ],
+      "checks": [
+        "registry-check"
+      ]
+    },
+    {
+      "id": "PR-PIN-PLACEHOLDER",
+      "norm": {
+        "file": "docs/src/registry.md",
+        "marker": "PR-PIN-PLACEHOLDER"
+      },
+      "owners": [
+        {
+          "file": "registry/primitives.json",
+          "symbol": "TBD-review-required"
+        },
+        {
+          "file": "tools/check_registry.py",
+          "symbol": "placeholder pin and must stay unverified"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_registry.py",
+          "name": "test_placeholder_pins_are_never_marked_verified"
+        }
+      ],
+      "checks": [
+        "registry-check"
+      ]
+    },
+    {
+      "id": "PR-FORMAL-AXIOM",
+      "norm": {
+        "file": "docs/src/formal.md",
+        "marker": "PR-FORMAL-AXIOM"
+      },
+      "owners": [
+        {
+          "file": "formal/lean/RhoApp/RhoApp/Audit.lean",
+          "symbol": "#print axioms"
+        },
+        {
+          "file": "tools/check_rhoapp_axioms.py",
+          "symbol": "audit"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_rhoapp_axioms.py",
+          "name": "test_sorry_and_unexpected_axioms_fail"
+        }
+      ],
+      "checks": [
+        "rhoapp-axioms"
+      ]
+    },
+    {
+      "id": "PR-FORMAL-EXAMPLE",
+      "norm": {
+        "file": "docs/src/formal.md",
+        "marker": "PR-FORMAL-EXAMPLE"
+      },
+      "owners": [
+        {
+          "file": "tools/check_formal_example.py",
+          "symbol": "check"
+        },
+        {
+          "file": "templates/dapp/examples/bookable-service/spec/flows/core.yaml",
+          "symbol": "voteOnce"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_formal_example.py",
+          "name": "test_example_overlays_the_scaffold_layout"
+        }
+      ],
+      "checks": [
+        "formal-example-check"
+      ]
+    },
+    {
+      "id": "PR-EVIDENCE-RECORD",
+      "norm": {
+        "file": "docs/src/evidence.md",
+        "marker": "PR-EVIDENCE-RECORD"
+      },
+      "owners": [
+        {
+          "file": "docs/src/evidence/p5-devnet.json",
+          "symbol": "historical-record"
+        },
+        {
+          "file": "tools/check_evidence_records.py",
+          "symbol": "check"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_check_evidence_records.py",
+          "name": "test_missing_authority_marker_fails"
+        }
+      ],
+      "checks": [
+        "evidence-check"
+      ]
+    }
+  ]
+}
