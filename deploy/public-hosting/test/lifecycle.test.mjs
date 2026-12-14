@@ -22,6 +22,8 @@ function harness({
   startGates = new Map(),
   stopGates = new Map(),
   exchangeGates = new Map(),
+  exchangeFailures = new Set(),
+  onStop = null,
 } = {}) {
   const calls = [];
   const active = new Set();
@@ -39,6 +41,7 @@ function harness({
       const gate = stopGates.get(id);
       if (gate) await gate.promise;
       active.delete(id);
+      onStop?.(id);
     },
     async status(id) {
       return active.has(id) ? "active" : "inactive";
@@ -61,6 +64,9 @@ function harness({
     controller,
     exchange: async ({ port, launchUrl }) => {
       exchangeCount += 1;
+      if (exchangeFailures.has(launchUrl)) {
+        throw new StartError("the launch token was already consumed");
+      }
       const id = [...urls.entries()].find(([, value]) => value === launchUrl)?.[0] || "";
       const gate = exchangeGates.get(id);
       if (gate) await gate.promise;
@@ -234,6 +240,35 @@ test("a reauth that finishes after a restart cannot overwrite the newer cookie",
   assert.equal(env.manager.state("alice").cookie, freshCookie);
   assert.ok(fresh.generation > oldLease.generation);
   fresh.release();
+});
+
+// @state:SM-RECOVER-001
+test("a rotated launch token restarts the instance once and returns a fresh cookie", async () => {
+  let env
+  const oldUrl = launch("alice", 32000);
+  const newUrl = "http://127.0.0.1:32000/?token=rotated";
+  const failures = new Set();
+  env = harness({
+    onStop(id) {
+      if (id === "alice") env.setUrl("alice", newUrl);
+    },
+    exchangeFailures: failures,
+  });
+  env.setUrl("alice", oldUrl);
+  const user = { id: "alice", port: 32000 };
+  const lease = await env.manager.acquire(user);
+  assert.equal(env.manager.state("alice").launchUrl, oldUrl);
+  failures.add(oldUrl);
+  const cookie = await env.manager.reauth(user, lease);
+  assert.match(cookie, /dsh-auth-32000=/);
+  const record = env.manager.state("alice");
+  assert.equal(record.launchUrl, newUrl);
+  assert.ok(record.generation > lease.generation);
+  assert.deepEqual(
+    env.calls.map(([action]) => action),
+    ["start", "stop", "start"],
+  );
+  lease.release();
 });
 
 // @state:SM-LAUNCH-001

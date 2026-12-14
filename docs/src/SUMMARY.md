@@ -47,6 +47,8 @@
 
 - [Architecture](architecture.md)
 - [State model](state-model.md)
+- [Auth process model](auth-process-model.md)
+- [Auth red-team audit](auth-red-team-audit.md)
 - [State audit and improvement plan](state-audit.md)
 - [Security model](security.md)
 - [Canonical gates](gates.md)

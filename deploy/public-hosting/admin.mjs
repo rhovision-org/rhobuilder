@@ -18,6 +18,7 @@ import {
   addUser,
   allocatePort,
   createRegistryStore,
+  revokeEpoch,
   validateUserId,
 } from "./src/registry.mjs";
 
@@ -106,7 +107,12 @@ export function provisionUser({
     stateDir: join(config.stateDir, "users", id),
     enabled: true,
   };
-  addUser(registry, user);
+  let created = user;
+  registryStore.update((current) => {
+    created = addUser(current, user);
+    return created;
+  });
+  user.epoch = created.epoch;
   const { uid, gid } = unix.ids(id);
   for (const path of [home, join(home, ".dsh"), user.workspace, user.stateDir]) {
     mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -119,10 +125,6 @@ export function provisionUser({
   const envFile = join(config.instance.envFileDir, `${id}.env`);
   mkdirSync(dirname(envFile), { recursive: true, mode: 0o700 });
   writeFileSync(envFile, envFileText(user, config), { mode: 0o600 });
-  registryStore.update((current) => {
-    current.users[id] = user;
-    return user;
-  });
   return { user, envFile };
 }
 
@@ -155,6 +157,17 @@ function usage() {
     "       admin.mjs --config <public.json> user remove <id> [--delete-home]",
     "       admin.mjs --config <public.json> user disable|enable <id>",
   ].join("\n");
+}
+
+function stopInstance(config, id) {
+  const command = config.instance?.helperCommand;
+  if (!Array.isArray(command) || command.length === 0) return "helper-unconfigured";
+  try {
+    execFileSync(command[0], [...command.slice(1), "stop", id], { stdio: "ignore" });
+    return "stopped";
+  } catch {
+    return "stop-failed";
+  }
 }
 
 export function runAdmin(argv, env = process.env) {
@@ -203,7 +216,9 @@ export function runAdmin(argv, env = process.env) {
   if (action === "remove") {
     const existing = registryStore.get().users?.[id];
     if (!existing) throw new Error(`user ${id} is not registered`);
+    const stopped = stopInstance(config, id);
     registryStore.update((registry) => {
+      revokeEpoch(registry, id);
       delete registry.users[id];
     });
     const envFile = join(config.instance.envFileDir, `${id}.env`);
@@ -211,17 +226,20 @@ export function runAdmin(argv, env = process.env) {
     return {
       action: "remove",
       id,
+      stopped,
       dataKept: existing.workspace,
-      next: "stop the instance unit; per-user workspace and home data were not deleted",
+      next: "sessions and cached instances are revoked; per-user workspace and home data were not deleted",
     };
   }
   if (action === "disable" || action === "enable") {
     const existing = registryStore.get().users?.[id];
     if (!existing) throw new Error(`user ${id} is not registered`);
+    const stopped = action === "disable" ? stopInstance(config, id) : "not-needed";
     registryStore.update((registry) => {
       registry.users[id].enabled = action === "enable";
+      revokeEpoch(registry, id);
     });
-    return { action, id, enabled: action === "enable" };
+    return { action, id, enabled: action === "enable", stopped };
   }
   throw new Error(usage());
 }

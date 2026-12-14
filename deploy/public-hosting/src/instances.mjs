@@ -367,6 +367,7 @@ export function createInstanceManager({
       type: "start.requested",
       id,
       port: user.port,
+      identityEpoch: user.epoch ?? 0,
       at: now(),
     });
     const generation = result.record.generation;
@@ -378,9 +379,17 @@ export function createInstanceManager({
 
   // @state:SM-INST-002
   // @state:SM-INST-004
+  // @state:SM-IDENT-001
   function beginStart(user) {
     const id = user.id;
     const current = records.get(id);
+    if (
+      current &&
+      current.phase !== "stopping" &&
+      current.identityEpoch !== (user.epoch ?? 0)
+    ) {
+      return { wait: requestStop(id) };
+    }
     if (current?.phase === "stopping") {
       // A new session may arrive while a stop is draining. The start is queued behind the
       // stop and uses a new generation; the stop completion cannot delete it.
@@ -442,6 +451,14 @@ export function createInstanceManager({
     for (;;) {
       const current = records.get(id);
       if (current?.phase === "ready") {
+        if (current.identityEpoch !== (user.epoch ?? 0)) {
+          try {
+            await requestStop(id);
+          } catch {
+            throw new StartError("the studio instance could not be reset for this account");
+          }
+          continue;
+        }
         apply(id, { type: "lease.acquired", generation: current.generation, at: now() });
         const leased = records.get(id);
         if (isCurrent(leased, current.generation, "ready") && leased.leases > 0) {
@@ -480,11 +497,15 @@ export function createInstanceManager({
   }
 
   // @state:SM-INST-006
+  // @state:SM-RECOVER-001
   async function reauth(user, lease = null) {
     const id = user.id;
     const current = records.get(id);
     if (!current || current.phase !== "ready") {
       throw new StartError("the studio instance is not ready");
+    }
+    if (user.epoch !== undefined && current.identityEpoch !== user.epoch) {
+      throw new StartError("the studio instance belongs to a different account epoch");
     }
     const expected = lease?.generation ?? current.generation;
     if (current.generation !== expected) return "";
@@ -492,11 +513,25 @@ export function createInstanceManager({
     if (existing && existing.generation === expected) return existing.promise;
     const generation = current.generation;
     const promise = (async () => {
-      const cookie = await exchange({
-        port: current.port,
-        launchUrl: current.launchUrl,
-        authority: config.authority,
-      });
+      let cookie;
+      try {
+        cookie = await exchange({
+          port: current.port,
+          launchUrl: current.launchUrl,
+          authority: config.authority,
+        });
+      } catch {
+        const rec = records.get(id);
+        if (!isCurrent(rec, generation, "ready")) return "";
+        // DSH rotated its launch token (for example after a unit restart) or the cached
+        // cookie is otherwise unusable. Retire this generation and start one fresh attempt;
+        // the proxy makes at most one retry, so this cannot loop.
+        await requestStop(id);
+        const fresh = await acquire(user);
+        const nextCookie = fresh.cookie;
+        fresh.release();
+        return nextCookie;
+      }
       const result = apply(id, {
         type: "reauth.committed",
         generation,

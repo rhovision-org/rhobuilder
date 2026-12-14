@@ -16,7 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "state" / "registry.json"
-DOC = ROOT / "docs" / "src" / "state-model.md"
+DOCS = [
+    ROOT / "docs" / "src" / "state-model.md",
+    ROOT / "docs" / "src" / "auth-process-model.md",
+]
 ID_RE = re.compile(r"SM-[A-Z]+-\d{3}")
 TAG_RE = re.compile(r"@state:(SM-[A-Z]+-\d{3})")
 JS_TEST_RE = re.compile(
@@ -92,14 +95,19 @@ def check() -> tuple[list[str], dict]:
         if clause.get("status") not in {"proposed", "implemented"}:
             errors.append(f"{cid}: unknown status {clause.get('status')!r}")
 
-    doc = DOC.read_text(encoding="utf-8") if DOC.is_file() else ""
-    if not doc:
-        errors.append("missing docs/src/state-model.md")
-    doc_ids = set(ID_RE.findall(doc))
+    doc_text = ""
+    for doc_path in DOCS:
+        if not doc_path.is_file():
+            errors.append(f"missing {doc_path.relative_to(ROOT)}")
+            continue
+        doc_text += "\n" + doc_path.read_text(encoding="utf-8")
+    if not doc_text:
+        errors.append("missing state model documents")
+    doc_ids = set(ID_RE.findall(doc_text))
     for cid in sorted(doc_ids - set(by_id)):
         errors.append(f"document mentions unregistered clause {cid}")
     for cid in sorted(set(by_id) - doc_ids):
-        errors.append(f"registered clause {cid} is absent from the document")
+        errors.append(f"registered clause {cid} is absent from the state model documents")
 
     test_roots = [ROOT / "deploy/public-hosting/test", ROOT / "agents/deepseek/ui/test"]
     bound_pairs: set[tuple[str, str]] = set()
@@ -107,6 +115,8 @@ def check() -> tuple[list[str], dict]:
         tests = clause.get("tests") or []
         if clause.get("status") == "implemented" and not tests:
             errors.append(f"{cid}: implemented clause has no bound test")
+        if clause.get("status") == "implemented" and not clause.get("counterexample"):
+            errors.append(f"{cid}: implemented clause has no counterexample")
         for test in tests:
             pair = (test.get("file", ""), test.get("name", ""))
             bound_pairs.add(pair)

@@ -222,6 +222,156 @@ else:
     path.chmod(0o755)
 
 
+RAW_DSH_AUTH = "dsh web authentication required"
+
+
+def check_entry_auth(port: int, launch_url: str) -> str:
+    """Exercise the real DSH browser entry routes; return an error string or empty."""
+    from urllib.parse import parse_qs, urlparse
+
+    token = (parse_qs(urlparse(launch_url).query).get("token") or [""])[0]
+    if not token:
+        return "launch URL has no token"
+    for path in ("/", "/index.html"):
+        status, headers, _cookies, text, _doc = request(
+            port, path, headers={"Accept": "text/html"}
+        )
+        if status != 401 or "text/html" not in headers.get("content-type", ""):
+            return f"{path} returned {status} {headers.get('content-type')}"
+        if RAW_DSH_AUTH in text or "Sign in required" not in text:
+            return f"{path} did not render the actionable sign-in page"
+    status, headers, _cookies, text, _doc = request(
+        port, "/?token=not-the-launch-token", headers={"Accept": "text/html"}
+    )
+    if status != 401 or RAW_DSH_AUTH in text or "Sign in required" not in text:
+        return "a bad launch token did not render the sign-in page"
+    status, headers, _cookies, text, _doc = request(
+        port,
+        f"/index.html?token={token}",
+        headers={"Accept": "text/html"},
+    )
+    if status != 303 or headers.get("location") != f"/?token={token}":
+        return f"/index.html token entry returned {status} {headers.get('location')}"
+    status, headers, cookies, text, _doc = request(
+        port, f"/?token={token}", headers={"Accept": "text/html"}
+    )
+    if status != 303 or RAW_DSH_AUTH in text:
+        return f"valid token exchange returned {status}"
+    if not any(
+        str(raw).startswith("dsh-auth-") for raw in cookies
+    ):
+        return "valid token exchange did not issue a dsh-auth-* cookie"
+    status, headers, _cookies, text, _doc = request(
+        port, "/", headers={"Host": "untrusted.test", "Accept": "text/html"}
+    )
+    if status != 403 or RAW_DSH_AUTH in text or "text/html" not in headers.get("content-type", ""):
+        return "untrusted Host was not refused with an explanatory page"
+    return ""
+
+
+def find_browser() -> str:
+    configured = os.environ.get("CHROME_BIN", "").strip()
+    candidates = [configured] if configured else []
+    candidates += [
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
+        "/snap/bin/chromium",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return ""
+
+
+def browser_dom(browser: str, url: str, timeout: float = 30.0) -> str:
+    with tempfile.TemporaryDirectory(prefix="rhobuilder-browser-") as profile:
+        command = [
+            browser,
+            "--headless",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            f"--user-data-dir={profile}",
+            "--virtual-time-budget=4000",
+            "--dump-dom",
+            url,
+        ]
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return (proc.stdout or "") + "\n" + (proc.stderr or "")
+
+
+def check_browser_entry(browser: str, port: int, launch_url: str) -> str:
+    from urllib.parse import parse_qs, urlparse
+
+    token = (parse_qs(urlparse(launch_url).query).get("token") or [""])[0]
+    if not token:
+        return "browser launch URL has no token"
+    base = f"http://127.0.0.1:{port}"
+    for path in ("/", "/index.html"):
+        dom = browser_dom(browser, base + path)
+        if "Sign in required" not in dom or RAW_DSH_AUTH in dom:
+            return f"browser {path} did not show the actionable sign-in page"
+    dom = browser_dom(browser, f"{base}/?token=not-the-launch-token")
+    if "Sign in required" not in dom or RAW_DSH_AUTH in dom:
+        return "browser bad-token entry did not show the actionable sign-in page"
+    return ""
+
+
+def launch_local_instance(user: str, base: Path, port: int, binary: Path, environment: dict):
+    home = base / user / "dsh"
+    workspace = base / user / "workspace"
+    home.mkdir(parents=True, mode=0o700)
+    workspace.mkdir(parents=True, mode=0o700)
+    url_file = base / user / "url"
+    log_path = base / user / "instance.log"
+    env = dict(environment)
+    env["RHOBUILDER_URL_FILE"] = str(url_file)
+    command = [
+        str(ROOT / "deploy/hosting/run.sh"),
+        sys.executable,
+        str(ROOT / "tools/launch_dsh.py"),
+        "web",
+        "--dsh-home",
+        str(home),
+        "--workspace",
+        str(workspace),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--no-open",
+        "--no-docs-build",
+        "--rhobuilder",
+        str(binary),
+    ]
+    log = log_path.open("w", encoding="utf-8")
+    proc = subprocess.Popen(
+        command,
+        cwd=ROOT,
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return {
+        "proc": proc,
+        "log": log,
+        "log_path": log_path,
+        "home": home,
+        "workspace": workspace,
+        "url_file": url_file,
+        "port": port,
+        "env": env,
+    }
+
+
 def launch_instance(user: str, base: Path, port: int, binary: Path, environment: dict):
     home = base / user / "dsh"
     workspace = base / user / "workspace"
@@ -361,6 +511,7 @@ def not_run(reason: str) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--require", action="store_true", help="fail instead of not_run when DSH is unavailable")
+    parser.add_argument("--require-browser", action="store_true", help="fail when no Chromium/Chrome binary is available")
     args = parser.parse_args(argv)
 
     binary_value = os.environ.get("RHOBUILDER_REAL_CLI")
@@ -467,6 +618,32 @@ def main(argv=None) -> int:
                         file=sys.stderr,
                     )
                     return 1
+
+        for user in ("alice", "bob"):
+            problem = check_entry_auth(ports[user], launch_urls[user])
+            if problem:
+                print(f"public-host-smoke: fail: {user} auth entry: {problem}", file=sys.stderr)
+                return 1
+
+        browser = find_browser()
+        if not browser and args.require_browser:
+            print("public-host-smoke: fail: no Chromium/Chrome binary found", file=sys.stderr)
+            return 1
+        if browser:
+            browser_port = free_port()
+            browser_instance = launch_local_instance(
+                "browser", base, browser_port, binary, environment
+            )
+            processes.append(browser_instance["proc"])
+            logs.append(browser_instance["log_path"])
+            browser_url = wait_url(browser_instance)
+            if browser_url is None:
+                print("public-host-smoke: fail: browser DSH instance did not start", file=sys.stderr)
+                return 1
+            problem = check_browser_entry(browser, browser_port, browser_url)
+            if problem:
+                print(f"public-host-smoke: fail: browser {problem}", file=sys.stderr)
+                return 1
 
         control_dir = base / "control"
         control_dir.mkdir(mode=0o700)
@@ -645,6 +822,8 @@ def main(argv=None) -> int:
                         "two real public instances",
                         "server-wide keys scrubbed",
                         "oauth control plane login",
+                        "auth entry routes render actionable pages",
+                        "browser renders actionable auth pages",
                         "distinct homes and credential stores",
                         "sign-out isolation",
                     ],

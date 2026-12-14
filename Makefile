@@ -7,7 +7,7 @@ DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
 	wallet-integration studio-smoke access-intent-check access-render \
-	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci state-check access-test \
+	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci state-check auth-check access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
@@ -119,10 +119,16 @@ public-host-artifacts-check:
 public-host-smoke:
 	$(PY) tools/public_host_smoke.py
 
+public-host-smoke-browser:
+	$(PY) tools/public_host_smoke.py --require-browser
+
 public-host-ci: public-host-test public-host-artifacts-check state-check access-intent-check doc-claims-check
+
+auth-check: state-check
 
 state-check:
 	$(PY) tools/check_state_model.py
+	$(PY) tools/auth_model.py
 	node --test agents/deepseek/ui/test/wallet-session.test.mjs deploy/public-hosting/test/*.test.mjs
 
 access-test: access-intent-check agent-rules-check network-access-check template-test public-host-test

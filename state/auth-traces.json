@@ -1,0 +1,176 @@
+{
+  "schema": "rhobuilder.auth-traces/v1",
+  "allowed_observations": [
+    "authenticated",
+    "sign-in",
+    "host-refused",
+    "signed-out-json",
+    "busy-json",
+    "redirect-root"
+  ],
+  "traces": [
+    {
+      "id": "A-TRACE-001",
+      "name": "bare root without a cookie",
+      "actions": [
+        {
+          "op": "navigate",
+          "path": "/",
+          "auth": "none"
+        }
+      ],
+      "expect": [
+        "sign-in"
+      ]
+    },
+    {
+      "id": "A-TRACE-002",
+      "name": "index entry without a cookie",
+      "actions": [
+        {
+          "op": "navigate",
+          "path": "/index.html",
+          "auth": "none"
+        }
+      ],
+      "expect": [
+        "sign-in"
+      ]
+    },
+    {
+      "id": "A-TRACE-003",
+      "name": "valid token on a noncanonical index path",
+      "actions": [
+        {
+          "op": "navigate",
+          "path": "/index.html",
+          "token": "valid"
+        }
+      ],
+      "expect": [
+        "redirect-root"
+      ]
+    },
+    {
+      "id": "A-TRACE-004",
+      "name": "bad token on root",
+      "actions": [
+        {
+          "op": "navigate",
+          "path": "/",
+          "token": "bad"
+        }
+      ],
+      "expect": [
+        "sign-in"
+      ]
+    },
+    {
+      "id": "A-TRACE-005",
+      "name": "proxy retry exhausted with a second 401",
+      "actions": [
+        {
+          "op": "proxy",
+          "upstream": 401,
+          "attempts": 2
+        }
+      ],
+      "expect": [
+        "signed-out-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-006",
+      "name": "WebSocket upstream 401",
+      "actions": [
+        {
+          "op": "ws",
+          "upstream": 401
+        }
+      ],
+      "expect": [
+        "signed-out-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-007",
+      "name": "DSH restart rotates the launch token",
+      "actions": [
+        {
+          "op": "restart"
+        }
+      ],
+      "expect": [
+        "authenticated"
+      ]
+    },
+    {
+      "id": "A-TRACE-008",
+      "name": "remove and re-add the same user id",
+      "actions": [
+        {
+          "op": "remove_readd"
+        },
+        {
+          "op": "navigate",
+          "path": "/",
+          "auth": "valid"
+        }
+      ],
+      "expect": [
+        "signed-out-json",
+        "authenticated"
+      ]
+    },
+    {
+      "id": "A-TRACE-009",
+      "name": "admin disables a live user",
+      "actions": [
+        {
+          "op": "disable"
+        }
+      ],
+      "expect": [
+        "signed-out-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-010",
+      "name": "login wins a presence snapshot race",
+      "actions": [
+        {
+          "op": "presence_race"
+        }
+      ],
+      "expect": [
+        "authenticated"
+      ]
+    },
+    {
+      "id": "A-TRACE-011",
+      "name": "capacity busy is retryable, not a login loop",
+      "actions": [
+        {
+          "op": "busy"
+        }
+      ],
+      "expect": [
+        "busy-json"
+      ]
+    },
+    {
+      "id": "A-TRACE-012",
+      "name": "untrusted Host entry",
+      "actions": [
+        {
+          "op": "navigate",
+          "path": "/",
+          "host": "untrusted.test"
+        }
+      ],
+      "expect": [
+        "host-refused"
+      ]
+    }
+  ]
+}

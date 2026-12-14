@@ -589,6 +589,7 @@ test('health outcomes classify into the connection states', () => {
   assert.equal(classifyHealth(403).phase, 'signed-out')
   assert.equal(classifyHealth(403, true, 'untrusted-origin').phase, 'refused')
   assert.equal(classifyHealth(503).phase, 'asleep')
+  assert.equal(classifyHealth(503, true, 'busy').phase, 'busy')
   assert.equal(classifyHealth(500).phase, 'unreachable')
   assert.equal(classifyHealth(404).phase, 'legacy')
   assert.equal(classifyHealth(405).phase, 'legacy')
@@ -597,10 +598,19 @@ test('health outcomes classify into the connection states', () => {
 
 test('the connection reason blocks the composer only for unresolved states', () => {
   const { connectionBlockReason } = load().internals
-  for (const phase of ['checking', 'signed-out', 'asleep', 'offline', 'unreachable', 'refused']) {
-    assert.match(connectionBlockReason(phase), /reload|sign in|offline|unreachable|Reconnecting|refused/i)
+  for (const phase of ['checking', 'signed-out', 'asleep', 'busy', 'offline', 'unreachable', 'refused']) {
+    assert.match(connectionBlockReason(phase), /reload|sign in|offline|unreachable|Reconnecting|refused|busy/i)
   }
   assert.equal(connectionBlockReason('idle'), undefined)
+})
+
+// @state:SM-UI-001
+test('a capacity 503 is a retryable busy state, not a sign-in loop', () => {
+  const { noticeCopy } = load().internals
+  const busy = noticeCopy('busy', { accountUrl: '/login' })
+  assert.match(busy.title, /busy/i)
+  assert.equal(busy.actions.join(','), 'retry')
+  assert.doesNotMatch(busy.body, /sign in again/i)
 })
 
 test('the notice surface uses a modal only for signed-out and asleep', () => {

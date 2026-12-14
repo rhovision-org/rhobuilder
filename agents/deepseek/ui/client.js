@@ -1210,12 +1210,40 @@ function mergeStudioNotice(patch) {
   return studioNoticeState
 }
 
+let authChannel = null
+function broadcastAuthPhase(phase) {
+  try {
+    if (!authChannel && typeof globalThis.BroadcastChannel === 'function') {
+      authChannel = new globalThis.BroadcastChannel('rhobuilder.auth')
+    }
+    authChannel?.postMessage?.({ phase })
+  } catch {
+    // Cross-tab sync is best effort.
+  }
+}
+
+function subscribeAuthPhase(listener) {
+  try {
+    if (typeof globalThis.BroadcastChannel !== 'function') return () => {}
+    const channel = new globalThis.BroadcastChannel('rhobuilder.auth')
+    channel.onmessage = (event) => listener(event?.data?.phase)
+    return () => channel.close()
+  } catch {
+    return () => {}
+  }
+}
+
 function setStudioNoticePhase(phase) {
-  return mergeStudioNotice({ phase })
+  const next = mergeStudioNotice({ phase })
+  if (phase === 'signed-out' || phase === 'refused' || phase === 'idle') {
+    broadcastAuthPhase(phase)
+  }
+  return next
 }
 
 function noteUserSignOut(config) {
   studioEpoch += 1
+  broadcastAuthPhase('signed-out')
   return mergeStudioNotice({
     phase: 'signed-out',
     detail: 'user',
@@ -1244,6 +1272,7 @@ function clientHttpUrl(value) {
   }
 }
 
+// @state:SM-UI-001
 function classifyHealth(status, online = true, code = undefined) {
   if (online === false) return { phase: 'offline' }
   if (status === 200) return { phase: 'connected' }
@@ -1251,7 +1280,7 @@ function classifyHealth(status, online = true, code = undefined) {
   if (status === 403) {
     return { phase: code === 'untrusted-origin' ? 'refused' : 'signed-out' }
   }
-  if (status === 503) return { phase: 'asleep' }
+  if (status === 503) return { phase: code === 'busy' ? 'busy' : 'asleep' }
   if (status === 404 || status === 405) return { phase: 'legacy' }
   return { phase: 'unreachable', status }
 }
@@ -1264,6 +1293,8 @@ function connectionBlockReason(phase) {
       return 'You are signed out of this studio. Use Sign in again.'
     case 'asleep':
       return 'This hosted studio went to sleep. Sign in again to wake it.'
+    case 'busy':
+      return 'All studio slots are busy right now. Retry in a moment.'
     case 'offline':
       return 'You are offline. Your work is saved; reconnect to continue.'
     case 'unreachable':
@@ -1334,6 +1365,13 @@ function noticeCopy(phase, info = {}, detail = null) {
           'Nothing is lost; sign in again to wake it.',
         actions: [],
         signInMode,
+        accountUrl,
+      }
+    case 'busy':
+      return {
+        title: 'Studio is busy',
+        body: 'All studio slots are busy right now. Nothing was lost; retry in a moment.',
+        actions: ['retry'],
         accountUrl,
       }
     case 'offline':
@@ -1931,12 +1969,22 @@ function ConnectionNotice({ ctx }) {
       unsubscribe = stateSource.subscribe(check)
       check()
     }
+    const unsubscribeAuth = subscribeAuthPhase((phase) => {
+      if (phase === 'signed-out') {
+        studioEpoch += 1
+        mergeStudioNotice({ phase: 'signed-out', dismissedPhase: null })
+      } else if (phase === 'idle' && studioNoticeState.phase === 'signed-out') {
+        mergeStudioNotice({ phase: 'idle' })
+      }
+    })
     doc?.addEventListener?.('visibilitychange', onVisibility)
     win?.addEventListener?.('pageshow', onPageShow)
     win?.addEventListener?.('online', onOnline)
     win?.addEventListener?.('offline', onOffline)
     win?.addEventListener?.('focus', onFocus)
+    start()
     return () => {
+      unsubscribeAuth?.()
       unsubscribe?.()
       if (disconnectTimer !== undefined) clearTimeout(disconnectTimer)
       doc?.removeEventListener?.('visibilitychange', onVisibility)

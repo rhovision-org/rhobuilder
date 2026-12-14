@@ -21,7 +21,7 @@ import {
   randomToken,
 } from "./oauth.mjs";
 import { proxyHttp, proxyUpgrade } from "./proxy.mjs";
-import { createRegistryStore, findIdentity } from "./registry.mjs";
+import { createRegistryStore, findIdentity, userEpoch } from "./registry.mjs";
 import { createSessionStore, createStateCookie } from "./sessions.mjs";
 
 const PROVIDER_LABEL = { github: "GitHub", google: "Google" };
@@ -247,6 +247,27 @@ export function createPublicServer(options) {
     }
   }
 
+  function authFailureResponse(req, res, session) {
+    if (session) sessions.destroy(session.id);
+    const api = String(req.url || "").startsWith("/rhobuilder/api/") || acceptsJson(req);
+    if (!api && ["GET", "HEAD"].includes(req.method)) {
+      const next = sanitizeNext(req.url || "/");
+      redirect(res, `/login?next=${encodeURIComponent(next)}`);
+      return;
+    }
+    jsonResponse(res, 401, {
+      schema: "rhobuilder.session/v1",
+      ok: false,
+      signedIn: false,
+      code: "signed-out",
+      error: "Sign in again to continue.",
+      environment: "public",
+      signIn: "oauth",
+      accountUrl: `${config.origin}/login`,
+    });
+  }
+
+  // @state:SM-IDENT-001
   function sessionOrReject(req, res) {
     if (!originAllowed(req) && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       safeError(res, req, 403, "origin refused", "origin");
@@ -273,13 +294,33 @@ export function createPublicServer(options) {
       }
       return null;
     }
-    const user = registryStore.get().users?.[session.userId];
+    const registry = registryStore.get();
+    const user = registry.users?.[session.userId];
     if (!user || user.enabled === false) {
       sessions.destroy(session.id);
       safeError(res, req, 403, "this account is no longer active", "account");
       return null;
     }
-    return { session, user };
+    const epoch = userEpoch(registry, session.userId);
+    if (session.epoch !== epoch) {
+      sessions.destroy(session.id);
+      if (String(req.url || "").startsWith("/rhobuilder/api/") || acceptsJson(req)) {
+        jsonResponse(res, 401, {
+          schema: "rhobuilder.session/v1",
+          ok: false,
+          signedIn: false,
+          code: "signed-out",
+          error: "Sign in again to continue.",
+          environment: "public",
+          signIn: "oauth",
+          accountUrl: `${config.origin}/login`,
+        });
+      } else {
+        redirect(res, `/login?next=${encodeURIComponent(sanitizeNext(req.url || "/"))}`);
+      }
+      return null;
+    }
+    return { session, user: { ...user, epoch } };
   }
 
   async function handle(req, res) {
@@ -412,7 +453,10 @@ export function createPublicServer(options) {
           }
         }
         // @state:SM-OAUTH-002
-        const session = sessions.create(match.user.id);
+        const session = sessions.create(
+          match.user.id,
+          userEpoch(registryStore.get(), match.user.id),
+        );
         logger.info(`public sign-in accepted (user=${match.user.id}, provider=${providerName})`);
         redirect(res, pending.next, {
           "set-cookie": [
@@ -493,6 +537,9 @@ export function createPublicServer(options) {
         res,
         maxBodyBytes: config.maxBodyBytes,
         reauth: () => instances.reauth(user, lease),
+        onAuthFailure: (failureReq, failureRes) => {
+          authFailureResponse(failureReq, failureRes, context.session);
+        },
       });
     } finally {
       lease.release();
@@ -527,11 +574,19 @@ export function createPublicServer(options) {
         rawResponse(socket, 401, { ok: false, code: "signed-out" });
         return;
       }
-      const user = registryStore.get().users?.[session.userId];
+      const registry = registryStore.get();
+      const user = registry.users?.[session.userId];
       if (!user || user.enabled === false) {
+        sessions.destroy(session.id);
         rawResponse(socket, 403, { ok: false, error: "account inactive" });
         return;
       }
+      if (session.epoch !== userEpoch(registry, session.userId)) {
+        sessions.destroy(session.id);
+        rawResponse(socket, 401, { ok: false, code: "signed-out", error: "sign in again" });
+        return;
+      }
+      user.epoch = userEpoch(registry, session.userId);
       let lease;
       try {
         lease = await instances.acquire(user);
@@ -557,6 +612,9 @@ export function createPublicServer(options) {
           socket,
           head,
           onClose: release,
+          onAuthFailure: () => {
+            if (session) sessions.destroy(session.id);
+          },
         });
       } catch {
         release();
@@ -576,9 +634,21 @@ export function createPublicServer(options) {
 
   async function reconcilePresence() {
     await instances.sweep();
-    const activeUsers = sessions.activeUserIds();
+    const registry = registryStore.get();
+    for (const session of sessions.all()) {
+      const user = registry.users?.[session.userId];
+      if (
+        !user ||
+        user.enabled === false ||
+        session.epoch !== userEpoch(registry, session.userId)
+      ) {
+        sessions.destroy(session.id);
+      }
+    }
     for (const userId of instances.activeUserIds?.() || []) {
-      if (activeUsers.has(userId)) continue;
+      // Re-read presence immediately before marking the stop so a session created after a
+      // snapshot wins; requestStop marks the record synchronously.
+      if (sessions.activeUserIds().has(userId)) continue;
       await instances.stop(userId);
     }
   }
