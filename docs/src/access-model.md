@@ -36,24 +36,24 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 
 | Id | Surface | Items | Requires | Acceptance |
 |---|---|---|---|---|
-| A-STUDIO-HOST-READ | studio.host | /wallet, /wallet/balance, /network | network:read | AC48 |
-| A-STUDIO-HOST-READONLY-WALLET | studio.host | /wallet/connect, /wallet/fund-address | cap.wallet.injected:connected | AC60 |
-| A-STUDIO-HOST-WALLET-LIFECYCLE | studio.host | /wallet/create, /wallet/import, /wallet/import-incoming, /wallet/unlock, /wallet/lock, /wallet/export-keystore | cap.wallet.deploy | AC46 |
-| A-STUDIO-HOST-FUND | studio.host | /wallet/fund | cap.wallet.deploy:unlocked, network:faucet | AC48 |
-| A-STUDIO-HOST-DEPLOY | studio.host | /wallet/deploy-plan, /wallet/deploy | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
-| A-STUDIO-CLIENT-READ | studio.client | /wallet, /wallet/balance | network:read | AC48 |
-| A-STUDIO-CLIENT-READONLY-WALLET | studio.client | /wallet/connect, /wallet/fund-address | cap.wallet.injected:connected | AC60 |
-| A-STUDIO-CLIENT-WALLET-LIFECYCLE | studio.client | /wallet/create, /wallet/import, /wallet/import-incoming, /wallet/unlock, /wallet/lock, /wallet/export-keystore | cap.wallet.deploy | AC46 |
-| A-STUDIO-CLIENT-FUND | studio.client | /wallet/fund | cap.wallet.deploy:unlocked, network:faucet | AC48 |
-| A-STUDIO-CLIENT-DEPLOY | studio.client | /wallet/deploy-plan, /wallet/deploy | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
-| A-PLUGIN-READ-ONLY | plugin | rhobuilder_registry, rhobuilder_design, rhobuilder_scaffold, rhobuilder_check, rhobuilder_status, rhobuilder_review, rhobuilder_plan, rhobuilder_chain | cap.provider:routable | AC64 |
-| A-MCP-READ-ONLY | mcp | rhobuilder_registry_list, rhobuilder_registry_get, rhobuilder_registry_graph, rhobuilder_registry_drift, rhobuilder_design_check, rhobuilder_scaffold_plan, rhobuilder_chain_probe, rhobuilder_deploy_plan, rhobuilder_baseline_plan, rhobuilder_baseline_verify, rhobuilder_check, rhobuilder_formal_check, rhobuilder_review_show, rhobuilder_review_verify | cap.provider:routable | AC64 |
-| A-CLI-WALLET | cli | wallet create, wallet import, wallet status, wallet unlock, wallet balance, wallet fund, wallet address, wallet export-keystore | cap.wallet.deploy | AC50 |
-| A-CLI-DEPLOY | cli | deploy plan, deploy execute, baseline fund | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
-| A-TEMPLATE-READ | template | readBalance, revAddressOfEthAddress, isRevAddress, balanceTerm, requestAccounts, watchInjectedProvider | network:read | AC60 |
-| A-TEMPLATE-FAUCET | template | requestFaucet, runFaucetFlow, faucetCopy | network:faucet | AC61 |
-| A-TEMPLATE-SUPPORT | template | pickInjectedProvider, providerCandidates, providerKind, providerLabel, base58, unbase58, unhex, normalizeEthAddress, isEthAddress, NETWORKS, DEFAULT_NETWORK, MAINNET_DISABLED_REASON |  | AC60 |
-| A-PUBLIC-HOST-AUTH | public.host | /login, /oauth/<provider>/start, /oauth/<provider>/callback, /logout, /rhobuilder/api/session/sign-out, /healthz | cap.provider:routable | AC66 |
+| A-STUDIO-HOST-READ | studio.host | `/wallet`, `/wallet/balance`, `/network` | network:read | AC48 |
+| A-STUDIO-HOST-READONLY-WALLET | studio.host | `/wallet/connect`, `/wallet/fund-address` | cap.wallet.injected:connected | AC60 |
+| A-STUDIO-HOST-WALLET-LIFECYCLE | studio.host | `/wallet/create`, `/wallet/import`, `/wallet/import-incoming`, `/wallet/unlock`, `/wallet/lock`, `/wallet/export-keystore` | cap.wallet.deploy | AC46 |
+| A-STUDIO-HOST-FUND | studio.host | `/wallet/fund` | cap.wallet.deploy:unlocked, network:faucet | AC48 |
+| A-STUDIO-HOST-DEPLOY | studio.host | `/wallet/deploy-plan`, `/wallet/deploy` | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
+| A-STUDIO-CLIENT-READ | studio.client | `/wallet`, `/wallet/balance` | network:read | AC48 |
+| A-STUDIO-CLIENT-READONLY-WALLET | studio.client | `/wallet/connect`, `/wallet/fund-address` | cap.wallet.injected:connected | AC60 |
+| A-STUDIO-CLIENT-WALLET-LIFECYCLE | studio.client | `/wallet/create`, `/wallet/import`, `/wallet/import-incoming`, `/wallet/unlock`, `/wallet/lock`, `/wallet/export-keystore` | cap.wallet.deploy | AC46 |
+| A-STUDIO-CLIENT-FUND | studio.client | `/wallet/fund` | cap.wallet.deploy:unlocked, network:faucet | AC48 |
+| A-STUDIO-CLIENT-DEPLOY | studio.client | `/wallet/deploy-plan`, `/wallet/deploy` | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
+| A-PLUGIN-READ-ONLY | plugin | `rhobuilder_registry`, `rhobuilder_design`, `rhobuilder_scaffold`, `rhobuilder_check`, `rhobuilder_status`, `rhobuilder_review`, `rhobuilder_plan`, `rhobuilder_chain` | cap.provider:routable | AC64 |
+| A-MCP-READ-ONLY | mcp | `rhobuilder_registry_list`, `rhobuilder_registry_get`, `rhobuilder_registry_graph`, `rhobuilder_registry_drift`, `rhobuilder_design_check`, `rhobuilder_scaffold_plan`, `rhobuilder_chain_probe`, `rhobuilder_deploy_plan`, `rhobuilder_baseline_plan`, `rhobuilder_baseline_verify`, `rhobuilder_check`, `rhobuilder_formal_check`, `rhobuilder_review_show`, `rhobuilder_review_verify` | cap.provider:routable | AC64 |
+| A-CLI-WALLET | cli | `wallet create`, `wallet import`, `wallet status`, `wallet unlock`, `wallet balance`, `wallet fund`, `wallet address`, `wallet export-keystore` | cap.wallet.deploy | AC50 |
+| A-CLI-DEPLOY | cli | `deploy plan`, `deploy execute`, `baseline fund` | cap.wallet.deploy:unlocked, network:deploy-gate | AC49 |
+| A-TEMPLATE-READ | template | `readBalance`, `revAddressOfEthAddress`, `isRevAddress`, `balanceTerm`, `requestAccounts`, `watchInjectedProvider` | network:read | AC60 |
+| A-TEMPLATE-FAUCET | template | `requestFaucet`, `runFaucetFlow`, `faucetCopy` | network:faucet | AC61 |
+| A-TEMPLATE-SUPPORT | template | `pickInjectedProvider`, `providerCandidates`, `providerKind`, `providerLabel`, `base58`, `unbase58`, `unhex`, `normalizeEthAddress`, `isEthAddress`, `NETWORKS`, `DEFAULT_NETWORK`, `MAINNET_DISABLED_REASON` |  | AC60 |
+| A-PUBLIC-HOST-AUTH | public.host | `/login`, `/oauth/<provider>/start`, `/oauth/<provider>/callback`, `/logout`, `/rhobuilder/api/session/sign-out`, `/healthz` | cap.provider:routable | AC66 |
 
 ## Transitions
 

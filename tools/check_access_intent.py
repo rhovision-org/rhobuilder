@@ -393,7 +393,7 @@ def render(intent: dict) -> str:
     ]
     for action in intent["actions"]:
         lines.append(
-            f"| {action['id']} | {action['surface']} | {cell(', '.join(action['items']))} | "
+            f"| {action['id']} | {action['surface']} | {cell(', '.join(f'`{item}`' for item in action['items']))} | "
             f"{cell(', '.join(action.get('requires', [])))} | {action.get('acceptance', '')} |"
         )
     lines += [

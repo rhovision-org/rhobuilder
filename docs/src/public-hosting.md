@@ -70,7 +70,9 @@ Runtime environment values set by the launcher or control plane:
 ## Sign-in
 
 - `/` without a control-plane session redirects to `/login`; API requests receive `401`
-  with `code: "signed-out"` and `accountUrl: "<public origin>/login"`.
+  with `code: "signed-out"` and `accountUrl: "<public origin>/login"`. An unauthenticated
+  request that reaches a user instance directly renders the studio's branded **Sign in
+  required** page with a link to `/login` instead of a raw DSH error.
 - `/login` offers the configured providers (GitHub and/or Google). OAuth uses
   authorization-code + PKCE, a signed, short-lived state cookie (`Path=/oauth`) and a
   one-use server-side state record.
