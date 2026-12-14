@@ -163,7 +163,8 @@ label. It never contains a provider API key or OAuth secret.
   in again. Restarting a unit rotates its launch token, which the control plane re-reads and
   re-exchanges on the next request. Launch URLs are fresh per start: the launcher removes the
   previous URL and writes its own atomically at 0600, and the control plane rejects a URL
-  that did not change or is not on the user's allocated loopback port.
+  that did not change or whose host is neither the configured public authority nor a
+  loopback address on the user's allocated port.
 
 ## Operations
 

@@ -95,7 +95,7 @@ state and belongs to one launch only.
 |---|---|
 | **SM-LAUNCH-001** | A previous URL is removed before a new process can publish and is captured as the previous value before start. A launch URL equal to the previous value is not fresh and is not accepted. |
 | **SM-LAUNCH-002** | The URL is written to a temporary file at mode 0600 and renamed into place, so a reader sees either no URL or a complete one. |
-| **SM-LAUNCH-003** | The control plane accepts only an `http`/`https` loopback URL with a non-empty token on the user's allocated port. Anything else is discarded and the start times out. |
+| **SM-LAUNCH-003** | The control plane accepts only an `http`/`https` URL with a non-empty token whose host is either the configured public authority or a loopback address on the user's allocated port. The token is exchanged over the allocated loopback port; the advertised host is not connected to. Anything else is discarded and the start times out. |
 
 ### Wallet secret
 

@@ -272,6 +272,13 @@ test("a stale or wrong-port launch URL is never accepted", async () => {
     validateLaunchUrl("http://127.0.0.1:32000/?token=t", 32000),
     "http://127.0.0.1:32000/?token=t",
   );
+  assert.equal(
+    validateLaunchUrl("http://studio.test/?token=t", 32000, "studio.test"),
+    "http://studio.test/?token=t",
+    "a hosted launch URL advertises the configured public authority",
+  );
+  assert.equal(validateLaunchUrl("http://studio.test/?token=t", 32000, "other.test"), "");
+  assert.equal(validateLaunchUrl("https://studio.test/?token=t", 32000, "studio.test"), "https://studio.test/?token=t");
 });
 
 // @state:SM-INST-001

@@ -73,7 +73,7 @@ export function helperController({ command, timeoutMs = 20_000 }) {
 }
 
 // @state:SM-LAUNCH-003
-export function validateLaunchUrl(launchUrl, port) {
+export function validateLaunchUrl(launchUrl, port, authority = "") {
   let url;
   try {
     url = new URL(launchUrl);
@@ -81,8 +81,13 @@ export function validateLaunchUrl(launchUrl, port) {
     return "";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-  if (!LOOPBACK.has(url.hostname.toLowerCase())) return "";
-  if (!Number.isInteger(port) || Number(url.port) !== port) return "";
+  const launchesOnPublicAuthority =
+    Boolean(authority) && url.host.toLowerCase() === String(authority).toLowerCase();
+  const launchesOnAllocatedLoopback =
+    LOOPBACK.has(url.hostname.toLowerCase()) &&
+    Number.isInteger(port) &&
+    Number(url.port) === port;
+  if (!launchesOnPublicAuthority && !launchesOnAllocatedLoopback) return "";
   const token = url.searchParams.get("token") || "";
   if (!token) return "";
   return launchUrl;
@@ -282,7 +287,7 @@ export function createInstanceManager({
         if (
           candidate &&
           candidate !== previousUrl &&
-          validateLaunchUrl(candidate, user.port)
+          validateLaunchUrl(candidate, user.port, config.authority)
         ) {
           launchUrl = candidate;
           break;
