@@ -547,11 +547,7 @@ mod tests {
             let lean = project.path().join("spec/lean");
             std::fs::create_dir_all(&flows).expect("flows");
             std::fs::create_dir_all(&lean).expect("lean");
-            std::fs::write(
-                flows.join("core.yaml"),
-                case["flows"].to_string(),
-            )
-            .expect("flows file");
+            std::fs::write(flows.join("core.yaml"), case["flows"].to_string()).expect("flows file");
             for (file, text) in case["lean"].as_object().expect("lean files") {
                 std::fs::write(lean.join(file), text.as_str().expect("lean text"))
                     .expect("lean file");
