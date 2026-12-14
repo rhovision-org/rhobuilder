@@ -172,3 +172,11 @@ the rhobuilder skill set there and never copies credential values between homes.
 - [Public testnet](baseline.md) — approval checkpoints and blockers.
 - [Architecture](architecture.md) — trust boundaries.
 - [Troubleshooting](troubleshooting.md) — key and live-gate errors.
+
+## State ownership
+
+[The state model](state-model.md) names the owner, lifetime and reset rule for authoritative
+state. In public mode a sign-out stops the user's instance when their last session ends, and
+control-plane startup stops units left by a previous process; both actions clear the cached
+DSH auth cookie and the in-memory wallet unlock. The wallet unlock is held as a leased
+capability and is zeroed only after in-flight CLI leases drain.

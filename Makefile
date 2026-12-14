@@ -7,7 +7,7 @@ DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
 	wallet-integration studio-smoke access-intent-check access-render \
-	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci access-test \
+	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci state-check access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
 	vendor-install-check gates-check package-check chain-probe design-check design-refuse \
@@ -32,6 +32,7 @@ help:
 	@echo "  make public-host-artifacts-check  validate units, nginx, sudoers and the launcher"
 	@echo "  make public-host-smoke  opt-in real DSH two-user public smoke"
 	@echo "  make public-host-ci  public-host unit, artifact, intent and doc-claim checks"
+	@echo "  make state-check    state model registry plus concurrency and wallet-lease tests"
 	@echo "  make access-test    intent + agent rules + fake network + template + public-host tests"
 	@echo "  make sdk-signing-check list the pinned rcash-sdk signing tests"
 	@echo "  make sdk-signing-test  run the pinned rcash-sdk signing tests"
@@ -52,7 +53,7 @@ help:
 	@echo "  make devnet-status  read-only local devnet container/node status"
 	@echo "  make formal-check   P4: Lean RhoApp and per-dApp obligations"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check state-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -118,7 +119,11 @@ public-host-artifacts-check:
 public-host-smoke:
 	$(PY) tools/public_host_smoke.py
 
-public-host-ci: public-host-test public-host-artifacts-check access-intent-check doc-claims-check
+public-host-ci: public-host-test public-host-artifacts-check state-check access-intent-check doc-claims-check
+
+state-check:
+	$(PY) tools/check_state_model.py
+	node --test agents/deepseek/ui/test/wallet-session.test.mjs deploy/public-hosting/test/*.test.mjs
 
 access-test: access-intent-check agent-rules-check network-access-check template-test public-host-test
 

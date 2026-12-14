@@ -46,6 +46,8 @@
 # Understand
 
 - [Architecture](architecture.md)
+- [State model](state-model.md)
+- [State audit and improvement plan](state-audit.md)
 - [Security model](security.md)
 - [Canonical gates](gates.md)
 - [Evidence](evidence.md)

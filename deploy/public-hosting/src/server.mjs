@@ -197,6 +197,7 @@ export function createPublicServer(options) {
     });
   const fetchImpl = options.fetchImpl || fetch;
   const logger = options.logger || console;
+  // @state:SM-OAUTH-001
   const oauthStates = new Map();
   const loginHits = new Map();
 
@@ -410,6 +411,7 @@ export function createPublicServer(options) {
             return;
           }
         }
+        // @state:SM-OAUTH-002
         const session = sessions.create(match.user.id);
         logger.info(`public sign-in accepted (user=${match.user.id}, provider=${providerName})`);
         redirect(res, pending.next, {
@@ -435,7 +437,15 @@ export function createPublicServer(options) {
         return;
       }
       if (typeof req.resume === "function") req.resume();
-      sessions.destroyRequest(req);
+      const session = sessions.read(req);
+      if (session) sessions.destroy(session.id);
+      else sessions.destroyRequest(req);
+      // @state:SM-SESS-002
+      if (session && sessions.countForUser(session.userId) === 0) {
+        void Promise.resolve(instances.stop(session.userId)).catch((failure) => {
+          logger.error(`public instance stop after sign-out failed: ${failure?.message || failure}`);
+        });
+      }
       const clear = sessions.clearCookie({ secure: config.secureCookies });
       if (pathname === "/rhobuilder/api/session/sign-out" && acceptsJson(req)) {
         jsonResponse(
@@ -461,9 +471,9 @@ export function createPublicServer(options) {
     if (!context) return;
     const { user } = context;
 
-    let state;
+    let lease;
     try {
-      state = await instances.ensure(user);
+      lease = await instances.acquire(user);
     } catch (failure) {
       if (failure instanceof BusyError) {
         safeError(res, req, 503, failure.message, "busy");
@@ -474,19 +484,18 @@ export function createPublicServer(options) {
       }
       return;
     }
-    instances.connectionOpen(user.id);
     try {
       await proxyHttp({
-        port: state.port,
-        cookie: state.cookie,
+        port: lease.port,
+        cookie: lease.cookie,
         authority: config.authority,
         req,
         res,
         maxBodyBytes: config.maxBodyBytes,
-        reauth: () => instances.reauth(user),
+        reauth: () => instances.reauth(user, lease),
       });
     } finally {
-      instances.connectionClose(user.id);
+      lease.release();
     }
   }
 
@@ -523,9 +532,9 @@ export function createPublicServer(options) {
         rawResponse(socket, 403, { ok: false, error: "account inactive" });
         return;
       }
-      let state;
+      let lease;
       try {
-        state = await instances.ensure(user);
+        lease = await instances.acquire(user);
       } catch (failure) {
         rawResponse(socket, failure instanceof BusyError ? 503 : 502, {
           ok: false,
@@ -533,22 +542,52 @@ export function createPublicServer(options) {
         });
         return;
       }
-      instances.connectionOpen(user.id);
-      proxyUpgrade({
-        port: state.port,
-        cookie: state.cookie,
-        authority: config.authority,
-        req,
-        socket,
-        head,
-        onClose: () => instances.connectionClose(user.id),
-      });
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        lease.release();
+      };
+      try {
+        proxyUpgrade({
+          port: lease.port,
+          cookie: lease.cookie,
+          authority: config.authority,
+          req,
+          socket,
+          head,
+          onClose: release,
+        });
+      } catch {
+        release();
+        socket.destroy();
+      }
     })().catch(() => socket.destroy());
   });
 
+  // @state:SM-SESS-003
+  // @state:SM-SESS-004
+  async function reconcileStartup() {
+    for (const user of Object.values(registryStore.get().users || {})) {
+      if (instances.stopDetached) await instances.stopDetached(user.id);
+      else if (instances.stop) await instances.stop(user.id);
+    }
+  }
+
+  async function reconcilePresence() {
+    await instances.sweep();
+    const activeUsers = sessions.activeUserIds();
+    for (const userId of instances.activeUserIds?.() || []) {
+      if (activeUsers.has(userId)) continue;
+      await instances.stop(userId);
+    }
+  }
+
   const sweepMs = 30_000;
   const timer = setInterval(() => {
-    void instances.sweep();
+    void reconcilePresence().catch((failure) => {
+      logger.error(`public instance sweep failed: ${failure?.message || failure}`);
+    });
   }, sweepMs);
   timer.unref?.();
 
@@ -558,6 +597,8 @@ export function createPublicServer(options) {
     sessions,
     instances,
     registryStore,
+    reconcileStartup,
+    reconcilePresence,
     async close() {
       clearInterval(timer);
       for (const socket of sockets) socket.destroy();
@@ -571,6 +612,7 @@ export async function startFromConfig(path, env = process.env) {
   const raw = JSON.parse(readFileSync(path, "utf8"));
   const config = normalizeConfig(raw, env);
   const app = createPublicServer({ config });
+  await app.reconcileStartup();
   await new Promise((resolve, reject) => {
     app.server.once("error", reject);
     app.server.listen(config.listen.port, config.listen.host, resolve);

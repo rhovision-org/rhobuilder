@@ -199,3 +199,8 @@ can regenerate it. The live authority remains a signed Root resolve
 A stored manifest or suite record is evidence of what ran. The live authority is a signed
 Root resolve (`baseline verify --deep`) and the finalized chain. Testnet resets invalidate
 prior roots.
+
+`make state-check` validates the state model registry and runs the deferred-controller
+lifecycle, launch artifact and wallet secret lease tests. The specification is
+[State model](state-model.md); the motivating findings are in
+[State audit](state-audit.md).

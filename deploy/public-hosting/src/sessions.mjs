@@ -125,6 +125,19 @@ export function createSessionStore({
       prune();
       return sessions.size;
     },
+    // @state:SM-SESS-001
+    countForUser(userId) {
+      prune();
+      let count = 0;
+      for (const session of sessions.values()) {
+        if (session.userId === userId) count += 1;
+      }
+      return count;
+    },
+    activeUserIds() {
+      prune();
+      return new Set([...sessions.values()].map((session) => session.userId));
+    },
     clear() {
       sessions.clear();
     },

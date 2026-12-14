@@ -73,6 +73,7 @@ test("an unauthenticated browser is redirected to login; API requests get 401", 
 
 // @access:T-HOST-1
 // @access:I-HOST-2
+// @state:SM-OAUTH-002
 test("OAuth login binds the subject, issues a session and proxies only that user's instance", async () => {
   const env = await environment();
   try {
@@ -124,6 +125,7 @@ test("OAuth login binds the subject, issues a session and proxies only that user
 });
 
 // @access:T-HOST-2
+// @state:SM-OAUTH-001
 test("Host, Origin, OAuth state and the invite boundary are enforced", async () => {
   const env = await environment();
   try {
@@ -218,6 +220,84 @@ test("the studio sign-out route clears the control-plane session; upstream 401 r
       headers: { origin: "http://evil.test" },
     });
     assert.equal(crossSiteLogout.status, 403);
+  } finally {
+    await env.close();
+  }
+});
+
+// @state:SM-SESS-002
+test("signing out the last session stops the user's instance; another session keeps it", async () => {
+  const env = await environment();
+  try {
+    const first = await sessionCookieFor(env.control, env.idp, env.alice, "github");
+    const second = await sessionCookieFor(env.control, env.idp, env.alice, "github");
+    for (const session of [first, second]) {
+      const health = await request(env.control.port, "/rhobuilder/api/health", {
+        headers: { cookie: session.cookie, accept: "application/json" },
+      });
+      assert.equal(health.status, 200);
+    }
+    assert.equal(env.control.app.instances.state("alice").phase, "ready");
+
+    const signOutFirst = await request(env.control.port, "/rhobuilder/api/session/sign-out", {
+      method: "POST",
+      headers: { cookie: first.cookie, origin: ORIGIN, accept: "application/json" },
+    });
+    assert.equal(signOutFirst.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(
+      env.control.app.instances.state("alice")?.phase,
+      "ready",
+      "the remaining session keeps the instance and its wallet session alive",
+    );
+
+    const signOutSecond = await request(env.control.port, "/rhobuilder/api/session/sign-out", {
+      method: "POST",
+      headers: { cookie: second.cookie, origin: ORIGIN, accept: "application/json" },
+    });
+    assert.equal(signOutSecond.status, 200);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (env.control.app.instances.state("alice") === null) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(env.control.app.instances.state("alice"), null);
+    assert.ok(env.control.controller.calls.some(([action, id]) => action === "stop" && id === "alice"));
+  } finally {
+    await env.close();
+  }
+});
+
+// @state:SM-SESS-004
+test("control-plane startup stops units left running by a previous process", async () => {
+  const env = await environment();
+  try {
+    await env.control.app.reconcileStartup();
+    const stopped = env.control.controller.calls
+      .filter(([action]) => action === "stop")
+      .map(([, id]) => id);
+    assert.ok(stopped.includes("alice"));
+    assert.ok(stopped.includes("bob"));
+  } finally {
+    await env.close();
+  }
+});
+
+// @state:SM-SESS-003
+test("an expired session is reconciled by stopping the instance with no remaining session", async () => {
+  const env = await environment({ sessionTtlHours: 0.00001 });
+  try {
+    const alice = await sessionCookieFor(env.control, env.idp, env.alice, "github");
+    const health = await request(env.control.port, "/rhobuilder/api/health", {
+      headers: { cookie: alice.cookie, accept: "application/json" },
+    });
+    assert.equal(health.status, 200);
+    assert.equal(env.control.app.instances.state("alice")?.phase, "ready");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await env.control.app.reconcilePresence();
+    assert.equal(env.control.app.instances.state("alice"), null);
+    assert.ok(
+      env.control.controller.calls.some(([action, id]) => action === "stop" && id === "alice"),
+    );
   } finally {
     await env.close();
   }

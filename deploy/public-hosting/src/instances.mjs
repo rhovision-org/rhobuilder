@@ -1,13 +1,19 @@
 // Per-user DSH instance lifecycle. The control plane starts an isolated instance, reads its
 // launch URL, exchanges the one-time token for a DSH auth cookie server-side, and proxies
 // with that cookie injected. The browser never sees either credential.
+//
+// Lifecycle state lives in `records` as pure datums (see instance-state.mjs). Physical
+// controller calls are serialized per user, every command advances the generation, and a
+// completion may only publish if its generation is still current.
 import { execFile } from "node:child_process";
 import http from "node:http";
 import { promisify } from "node:util";
 
+import { reduceInstance, isCurrent } from "./instance-state.mjs";
 import { validateUserId } from "./registry.mjs";
 
 const execFileAsync = promisify(execFile);
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 export class BusyError extends Error {
   constructor(message = "all studio slots are busy; try again shortly") {
@@ -64,6 +70,27 @@ export function helperController({ command, timeoutMs = 20_000 }) {
       }
     },
   };
+}
+
+// @state:SM-LAUNCH-003
+export function validateLaunchUrl(launchUrl, port, authority = "") {
+  let url;
+  try {
+    url = new URL(launchUrl);
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+  const launchesOnPublicAuthority =
+    Boolean(authority) && url.host.toLowerCase() === String(authority).toLowerCase();
+  const launchesOnAllocatedLoopback =
+    LOOPBACK.has(url.hostname.toLowerCase()) &&
+    Number.isInteger(port) &&
+    Number(url.port) === port;
+  if (!launchesOnPublicAuthority && !launchesOnAllocatedLoopback) return "";
+  const token = url.searchParams.get("token") || "";
+  if (!token) return "";
+  return launchUrl;
 }
 
 export function exchangeLaunchCookie({
@@ -139,6 +166,16 @@ export function probeInstance({ port, authority, timeoutMs = 1000 }) {
   });
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 export function createInstanceManager({
   config,
   controller,
@@ -149,58 +186,116 @@ export function createInstanceManager({
 }) {
   const idleMs = config.idleMinutes * 60 * 1000;
   const pollMs = config.pollMs ?? 100;
-  const states = new Map();
-  const starting = new Map();
+  const records = new Map();
+  const generations = new Map();
+  const chains = new Map();
+  const attempts = new Map();
+  const reauths = new Map();
+  const stops = new Map();
+  const changeWaiters = new Map();
 
-  function touch(id) {
-    const state = states.get(id);
-    if (state) state.lastActivity = now();
+  function notify(id) {
+    const waiters = changeWaiters.get(id);
+    if (!waiters) return;
+    changeWaiters.delete(id);
+    for (const wake of waiters) wake();
   }
 
-  function activeCount() {
-    return states.size + [...starting.keys()].filter((id) => !states.has(id)).length;
+  function waitForChange(id) {
+    return new Promise((resolve) => {
+      const waiters = changeWaiters.get(id) || new Set();
+      waiters.add(resolve);
+      changeWaiters.set(id, waiters);
+    });
   }
 
-  function idleVictim(excludeId) {
-    let victim = null;
-    for (const [id, state] of states) {
-      if (id === excludeId) continue;
-      if (state.activeConnections > 0) continue;
-      if (!victim || state.lastActivity < victim.state.lastActivity) {
-        victim = { id, state };
-      }
+  function nextGeneration(id) {
+    const current = records.get(id)?.generation ?? 0;
+    const previous = generations.get(id) ?? 0;
+    const generation = Math.max(current, previous) + 1;
+    generations.set(id, generation);
+    return generation;
+  }
+
+  function apply(id, event) {
+    const before = records.get(id) || null;
+    const input =
+      event.type === "start.requested" || event.type === "stop.requested"
+        ? { ...event, generation: event.generation ?? nextGeneration(id) }
+        : event;
+    const result = reduceInstance(before, input);
+    if (result.record === null) records.delete(id);
+    else {
+      records.set(id, result.record);
+      generations.set(id, Math.max(generations.get(id) ?? 0, result.record.generation));
     }
-    return victim;
+    if (result.record !== before) notify(id);
+    return result;
   }
 
-  async function stopAndClear(id) {
-    const state = states.get(id);
-    if (state) state.stopping = true;
+  // Serialize physical controller work per user. A stop command can advance the logical
+  // generation immediately while its controller call waits behind an in-flight start.
+  function enqueue(id, task) {
+    const previous = chains.get(id) || Promise.resolve();
+    const next = previous.catch(() => {}).then(task);
+    const settled = next.catch(() => {}).finally(() => {
+      if (chains.get(id) === settled) chains.delete(id);
+    });
+    chains.set(id, settled);
+    return next;
+  }
+
+  function makeLease(record) {
+    let released = false;
+    return {
+      id: record.id,
+      port: record.port,
+      generation: record.generation,
+      get cookie() {
+        const current = records.get(record.id);
+        return isCurrent(current, record.generation, "ready") ? current.cookie : "";
+      },
+      release() {
+        if (released) return;
+        released = true;
+        apply(record.id, {
+          type: "lease.released",
+          generation: record.generation,
+          at: now(),
+        });
+      },
+    };
+  }
+
+  // @state:SM-EVT-001
+  // @state:SM-EVT-002
+  // @state:SM-INST-003
+  async function runStart(user, generation, attempt) {
+    const id = user.id;
+    let previousUrl = "";
     try {
-      await controller.stop(id);
-    } finally {
-      states.delete(id);
+      previousUrl = await controller.url(id);
+    } catch {
+      previousUrl = "";
     }
-  }
-
-  async function startUser(user) {
-    if (states.size >= config.maxActive) {
-      const victim = idleVictim(user.id);
-      if (!victim || !config.maxActiveEvict) throw new BusyError();
-      await stopAndClear(victim.id);
-    }
-    let launchUrl = "";
-    let cookie = "";
     try {
-      await controller.start(user.id);
+      await controller.start(id);
       const deadline = now() + config.startTimeoutMs;
+      let launchUrl = "";
       while (now() < deadline) {
-        launchUrl = await controller.url(user.id);
-        if (launchUrl) break;
+        const candidate = await controller.url(id);
+        if (
+          candidate &&
+          candidate !== previousUrl &&
+          validateLaunchUrl(candidate, user.port, config.authority)
+        ) {
+          launchUrl = candidate;
+          break;
+        }
         await sleep(pollMs);
       }
       if (!launchUrl) {
-        throw new StartError("the instance did not publish a launch URL in time");
+        throw new StartError("the instance did not publish a fresh launch URL in time");
       }
       let ready = false;
       while (now() < deadline) {
@@ -211,97 +306,265 @@ export function createInstanceManager({
         await sleep(pollMs);
       }
       if (!ready) throw new StartError("the instance did not start listening in time");
-      cookie = await exchange({
+      const cookie = await exchange({
         port: user.port,
         launchUrl,
         authority: config.authority,
       });
-      const state = {
-        port: user.port,
-        launchUrl,
-        cookie,
-        lastActivity: now(),
-        activeConnections: 0,
-      };
-      states.set(user.id, state);
-      return state;
-    } catch (error) {
-      try {
-        await controller.stop(user.id);
-      } catch {
-        // The instance may not have started.
+      const current = records.get(id);
+      if (!isCurrent(current, generation, "starting")) {
+        attempt.resolve(false);
+        return;
       }
-      states.delete(user.id);
-      if (error instanceof StartError || error instanceof BusyError) throw error;
-      throw new StartError(error?.message || "the instance could not start");
+      apply(id, {
+        type: "start.ready",
+        generation,
+        cookie,
+        launchUrl,
+        at: now(),
+      });
+      attempt.resolve(true);
+    } catch (error) {
+      const failed = apply(id, {
+        type: "start.failed",
+        generation,
+        at: now(),
+      });
+      let stopped = true;
+      try {
+        await controller.stop(id);
+      } catch {
+        stopped = false;
+      }
+      const failedGeneration = failed.record?.generation;
+      if (
+        stopped &&
+        failedGeneration &&
+        records.get(id)?.generation === failedGeneration
+      ) {
+        apply(id, {
+          type: "stop.completed",
+          generation: failedGeneration,
+          at: now(),
+        });
+      }
+      const normalized =
+        error instanceof StartError || error instanceof BusyError
+          ? error
+          : new StartError(error?.message || "the instance could not start");
+      attempt.reject(normalized);
+    } finally {
+      if (attempts.get(id)?.generation === generation) attempts.delete(id);
+      notify(id);
     }
   }
 
-  return {
-    async ensure(user) {
-      const existing = states.get(user.id);
-      if (existing) {
-        existing.lastActivity = now();
-        return existing;
+  function beginAttempt(user) {
+    const id = user.id;
+    const current = records.get(id);
+    if (current && current.phase !== "stopping") return null;
+    const result = apply(id, {
+      type: "start.requested",
+      id,
+      port: user.port,
+      at: now(),
+    });
+    const generation = result.record.generation;
+    const attempt = deferred();
+    attempts.set(id, { generation, promise: attempt.promise });
+    enqueue(id, () => runStart(user, generation, attempt)).catch(() => {});
+    return { promise: attempt.promise };
+  }
+
+  // @state:SM-INST-002
+  // @state:SM-INST-004
+  function beginStart(user) {
+    const id = user.id;
+    const current = records.get(id);
+    if (current?.phase === "stopping") {
+      // A new session may arrive while a stop is draining. The start is queued behind the
+      // stop and uses a new generation; the stop completion cannot delete it.
+      return beginAttempt(user);
+    }
+    if (current) return null;
+    if (records.size >= config.maxActive) {
+      let victim = null;
+      for (const candidate of records.values()) {
+        if (candidate.phase !== "ready" || candidate.leases > 0) continue;
+        if (candidate.id === id) continue;
+        if (!victim || candidate.lastActivity < victim.lastActivity) victim = candidate;
       }
-      if (starting.has(user.id)) return starting.get(user.id);
-      const promise = startUser(user).finally(() => starting.delete(user.id));
-      starting.set(user.id, promise);
-      return promise;
-    },
-    async reauth(user) {
-      const state = states.get(user.id);
-      if (!state) return (await this.ensure(user)).cookie;
-      state.cookie = await exchange({
-        port: state.port,
-        launchUrl: state.launchUrl,
+      if (!victim || !config.maxActiveEvict) throw new BusyError();
+      const stopPromise = requestStop(victim.id);
+      return { wait: stopPromise };
+    }
+    return beginAttempt(user);
+  }
+
+  function requestStop(id, at = now()) {
+    const current = records.get(id) || null;
+    if (!current) return Promise.resolve();
+    if (current.phase === "stopping" && stops.has(id)) {
+      return stops.get(id).promise;
+    }
+    const result = apply(id, { type: "stop.requested", id, at });
+    const generation = result.record.generation;
+    const stop = deferred();
+    stops.set(id, { generation, ...stop });
+    const removeStop = () => {
+      if (stops.get(id)?.generation === generation) stops.delete(id);
+    };
+    enqueue(id, async () => {
+      try {
+        await controller.stop(id);
+      } catch (error) {
+        // The process may still be running, so the record stays stopping and keeps its
+        // capacity slot. A later stop/sweep retries it.
+        removeStop();
+        stop.reject(error);
+        notify(id);
+        return;
+      }
+      const retained = apply(id, {
+        type: "stop.completed",
+        generation,
+        at: now(),
+      });
+      removeStop();
+      stop.resolve(Boolean(retained));
+      notify(id);
+    }).catch(() => {});
+    return stop.promise;
+  }
+
+  async function acquire(user) {
+    const id = user.id;
+    for (;;) {
+      const current = records.get(id);
+      if (current?.phase === "ready") {
+        apply(id, { type: "lease.acquired", generation: current.generation, at: now() });
+        const leased = records.get(id);
+        if (isCurrent(leased, current.generation, "ready") && leased.leases > 0) {
+          return makeLease(leased);
+        }
+        continue;
+      }
+      if (current?.phase === "starting") {
+        const attempt = attempts.get(id);
+        if (attempt && attempt.generation === current.generation) {
+          await attempt.promise;
+        } else {
+          await waitForChange(id);
+        }
+        continue;
+      }
+      if (current?.phase === "stopping") {
+        await waitForChange(id);
+        continue;
+      }
+      const started = beginStart(user);
+      if (started?.wait) {
+        try {
+          await started.wait;
+        } catch {
+          throw new StartError("an idle instance could not be retired to make room");
+        }
+        continue;
+      }
+      if (started?.promise) {
+        await started.promise;
+        continue;
+      }
+      await waitForChange(id);
+    }
+  }
+
+  // @state:SM-INST-006
+  async function reauth(user, lease = null) {
+    const id = user.id;
+    const current = records.get(id);
+    if (!current || current.phase !== "ready") {
+      throw new StartError("the studio instance is not ready");
+    }
+    const expected = lease?.generation ?? current.generation;
+    if (current.generation !== expected) return "";
+    const existing = reauths.get(id);
+    if (existing && existing.generation === expected) return existing.promise;
+    const generation = current.generation;
+    const promise = (async () => {
+      const cookie = await exchange({
+        port: current.port,
+        launchUrl: current.launchUrl,
         authority: config.authority,
       });
-      return state.cookie;
-    },
-    async stop(userId) {
-      if (states.has(userId) || (await controller.status(userId)) === "active") {
-        await stopAndClear(userId);
+      const result = apply(id, {
+        type: "reauth.committed",
+        generation,
+        cookie,
+      });
+      if (!result.record || result.record.phase !== "ready" || result.record.generation !== generation) {
+        return "";
       }
+      return cookie;
+    })().finally(() => {
+      if (reauths.get(id)?.generation === generation) reauths.delete(id);
+    });
+    reauths.set(id, { generation, promise });
+    return promise;
+  }
+
+  return {
+    acquire,
+    async ensure(user) {
+      const lease = await acquire(user);
+      return lease;
+    },
+    reauth,
+    async stop(userId) {
+      return requestStop(userId);
+    },
+    // Startup reconciliation: sessions do not survive a restart, so any unit left running
+    // by a previous control-plane process is stopped before the listener opens. Calls go
+    // through the same per-user chain as later starts.
+    stopDetached(userId) {
+      validateUserId(userId);
+      return enqueue(userId, () => controller.stop(userId));
     },
     async stopAll() {
-      const ids = [...states.keys()];
-      for (const id of ids) {
-        try {
-          await stopAndClear(id);
-        } catch {
-          // Best-effort shutdown.
-        }
-      }
-    },
-    touch,
-    connectionOpen(id) {
-      const state = states.get(id);
-      if (!state) return;
-      state.activeConnections += 1;
-      state.lastActivity = now();
-    },
-    connectionClose(id) {
-      const state = states.get(id);
-      if (!state) return;
-      state.activeConnections = Math.max(0, state.activeConnections - 1);
-      state.lastActivity = now();
+      await Promise.all([...records.keys()].map((id) => requestStop(id)));
     },
     state(userId) {
-      return states.get(userId) || null;
+      const record = records.get(userId);
+      return record ? { ...record, activeConnections: record.leases } : null;
     },
-    activeCount,
+    activeCount() {
+      return records.size;
+    },
+    activeUserIds() {
+      return [...records.keys()];
+    },
+    // @state:SM-INST-005
     async sweep() {
       const at = now();
-      for (const [id, state] of [...states]) {
-        if (state.activeConnections > 0) continue;
-        if (at - state.lastActivity < idleMs) continue;
-        try {
-          await stopAndClear(id);
-        } catch {
-          // Retry on the next sweep.
+      const candidates = [...records.values()].filter(
+        (record) =>
+          record.phase === "ready" &&
+          record.leases === 0 &&
+          at - record.lastActivity >= idleMs,
+      );
+      const stopping = [];
+      for (const record of candidates) {
+        const current = records.get(record.id);
+        if (
+          !isCurrent(current, record.generation, "ready") ||
+          current.leases > 0 ||
+          now() - current.lastActivity < idleMs
+        ) {
+          continue;
         }
+        stopping.push(requestStop(current.id));
       }
+      await Promise.allSettled(stopping);
     },
   };
 }
