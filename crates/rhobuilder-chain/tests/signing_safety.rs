@@ -1,5 +1,6 @@
 //! Fault-injection tests for the pinned SDK's cached-deploy safety rules, exercised
 //! through rhobuilder's own dependency graph rather than only inside the dependency.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::{Arc, Mutex};
 
@@ -10,10 +11,11 @@ use rcash_sdk::rcash_chain::{ChainError, KeyPair};
 use rcash_sdk::Client;
 
 type Log = Arc<Mutex<Vec<(String, String)>>>;
+type Handler = Box<dyn Fn(&HttpRequest) -> Result<HttpResponse, ChainError> + Send + Sync>;
 
 struct Scripted {
     log: Log,
-    handler: Box<dyn Fn(&HttpRequest) -> Result<HttpResponse, ChainError> + Send + Sync>,
+    handler: Handler,
 }
 
 #[async_trait(?Send)]
