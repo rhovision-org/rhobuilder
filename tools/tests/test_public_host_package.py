@@ -10,6 +10,9 @@ sys.path.insert(0, str(TOOLS))
 import package_release  # noqa: E402
 
 REQUIRED = [
+    "launch-local.sh",
+    "deploy-public.sh",
+    "deploy/public-hosting/run-control-plane.sh",
     "launch-rhobuilder-public.sh",
     "deploy/hosting/run.sh",
     "deploy/public-hosting/src/server.mjs",
@@ -35,6 +38,9 @@ class PublicHostingPackageTests(unittest.TestCase):
         for name in REQUIRED:
             self.assertIn(name, included, f"{name} is missing from the release package")
         for name in [
+            "launch-local.sh",
+            "deploy-public.sh",
+            "deploy/public-hosting/run-control-plane.sh",
             "launch-rhobuilder-public.sh",
             "deploy/public-hosting/install.sh",
             "deploy/public-hosting/instancectl.py",
@@ -44,7 +50,8 @@ class PublicHostingPackageTests(unittest.TestCase):
             path = root / name
             self.assertTrue(path.is_file(), f"{name} is missing")
             self.assertNotEqual(path.stat().st_mode & 0o111, 0, f"{name} is not executable")
-        self.assertIn("launch-rhobuilder-public.sh", package_release.FILES)
+        self.assertIn("launch-local.sh", package_release.FILES)
+        self.assertIn("deploy-public.sh", package_release.FILES)
 
 
 if __name__ == "__main__":

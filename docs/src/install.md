@@ -24,7 +24,7 @@ dependent checks report `not_run`.
 ## Check first
 
 ```sh
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 ```
 
 Read `setupRequired`, `degraded`, `modeWarnings` and each `hint`. A `setup` item is not a
@@ -47,9 +47,9 @@ Typical results:
 See [Troubleshooting](troubleshooting.md) for each setup item.
 
 ```sh
-python3 tools/launch_dsh.py --check --work-mode vibe
-python3 tools/launch_dsh.py --check --work-mode sysdev
-python3 tools/launch_dsh.py --check --work-mode end-to-end
+./launch-local.sh --check --work-mode vibe
+./launch-local.sh --check --work-mode sysdev
+./launch-local.sh --check --work-mode end-to-end
 ```
 
 The studio builds this book at launch when mdBook is available and serves it at `/docs`.
@@ -62,12 +62,12 @@ git clone https://github.com/rhovision-org/rhobuilder
 cd rhobuilder
 cargo build -p rhobuilder-cli
 ./target/debug/rhobuilder version --json
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 ```
 
 A source build is the fastest way to work on the builder itself. The CLI defaults to
 `registry/` and `templates/dapp/` in the current checkout. Start the studio with
-`python3 tools/launch_dsh.py` and no mode argument; the first start asks for a provider and
+`./launch-local.sh` and no mode argument; the first start asks for a provider and
 API key if none is configured.
 
 ## Complete release tarball
@@ -80,10 +80,11 @@ python3 tools/package_release.py --check --build --self-test --json
 ```
 
 The artifact is `dist/rhobuilder-<version>-linux-<arch>.tar.gz` plus a `.sha256` file. It
-contains the binary, `launch-rhobuilder.sh`, `launch-rhobuilder-public.sh`, the
+contains the binary, `launch-local.sh`, `deploy-public.sh`, the
 `deploy/public-hosting` control plane/helper/units/examples, registry, templates, formal
 library, DSH plugin/UI, skills, tools, MCP server, gates, fixtures and docs. The package
-self-test checks the public launcher and runs the offline public-hosting suite.
+self-test checks the public deployment entry points and runs the offline public-hosting
+suite.
 
 ```sh
 cd dist
@@ -91,13 +92,17 @@ sha256sum -c rhobuilder-0.1.0-linux-x86_64.tar.gz.sha256
 tar xzf rhobuilder-0.1.0-linux-x86_64.tar.gz
 cd rhobuilder-0.1.0-linux-x86_64
 ./bin/rhobuilder version --json
-./launch-rhobuilder.sh --check --json
-./launch-rhobuilder-public.sh --help
+./launch-local.sh --check --json
+./deploy-public.sh --help
 ```
 
-The packaged launcher is the top-level `launch-rhobuilder.sh`, not the source
-`tools/launch_dsh.py`. It sets `RHOBUILDER_REGISTRY` and `RHOBUILDER_TEMPLATES` to the
-package contents before starting the launcher. Run it with no arguments to open the studio.
+`./launch-local.sh` is the one local studio command for a package or source checkout. It
+sets `RHOBUILDER_REGISTRY` and `RHOBUILDER_TEMPLATES` to the package contents when packaged,
+and forwards flags to `tools/launch_dsh.py`. The old packaged `launch-rhobuilder.sh` name
+is a compatibility alias. Run it with no arguments to open the
+studio locally. Public servers do not use this launcher: deploy with `sudo
+./deploy-public.sh` from `/opt/rhobuilder` as described in [Public multi-user
+hosting](public-hosting.md).
 
 ## Environment variables
 

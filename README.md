@@ -118,7 +118,7 @@ missing before you spend time on the rest.
 git clone https://github.com/rhovision-org/rhobuilder
 cd rhobuilder
 
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 ```
 
 `setupRequired` is honest. The default check selects End-to-end; a machine without Lean,
@@ -146,7 +146,7 @@ cargo build -p rhobuilder-cli
 Launch the studio:
 
 ```sh
-python3 tools/launch_dsh.py
+./launch-local.sh
 ```
 
 Open the printed token URL. On first start the studio asks for a provider and API key with
@@ -203,8 +203,8 @@ python3 tools/package_release.py --check --build --self-test --json
 ```
 
 The artifact is `dist/rhobuilder-<version>-linux-<arch>.tar.gz` plus `.sha256`. It contains
-the binary, `launch-rhobuilder.sh`, registry, templates, formal library, DSH plugin/UI,
-skills, tools, MCP server, gates, fixtures and docs.
+the binary, `launch-local.sh`, `deploy-public.sh`, registry, templates, formal library,
+DSH plugin/UI, skills, tools, MCP server, gates, fixtures and docs.
 
 ```sh
 cd dist
@@ -212,12 +212,13 @@ sha256sum -c rhobuilder-0.1.0-linux-x86_64.tar.gz.sha256
 tar xzf rhobuilder-0.1.0-linux-x86_64.tar.gz
 cd rhobuilder-0.1.0-linux-x86_64
 ./bin/rhobuilder version --json
-./launch-rhobuilder.sh --check --json
+./launch-local.sh --check --json
 ```
 
-The packaged launcher is the top-level `launch-rhobuilder.sh`, not the source
-`tools/launch_dsh.py`. See [Install](docs/src/install.md) for environment variables,
-upgrade and uninstall.
+`./launch-local.sh` is the local studio command in both a source checkout and a package;
+the old packaged `launch-rhobuilder.sh` name is a compatibility alias. A public server is
+deployed with `sudo ./deploy-public.sh` from `/opt/rhobuilder`; it is not a local launcher.
+See [Install](docs/src/install.md) for environment variables, upgrade and uninstall.
 
 ## Command overview
 

@@ -128,6 +128,6 @@ password from stdin. Use `--json` for envelopes. See
 [Command reference](command-reference.md).
 
 The studio host calls the binary the launcher selects. If
-`python3 tools/launch_dsh.py --check --json` warns that `target/release/rhobuilder` is stale,
+`./launch-local.sh --check --json` warns that `target/release/rhobuilder` is stale,
 rebuild it with `cargo build --release -p rhobuilder-cli`, or pass a fresh
 `--rhobuilder target/debug/rhobuilder`. Never commit a binary.

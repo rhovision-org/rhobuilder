@@ -5,11 +5,14 @@ many DSH processes run. Choose by who will use the server:
 
 | Environment | Entry point | Sign-in | Keys and isolation | Suits |
 |---|---|---|---|---|
-| `local` | `./launch-rhobuilder.sh` or `tools/launch_dsh.py` | launcher URL on loopback | one process, one `DSH_HOME`, one key | a workstation, demos |
+| `local` | `./launch-local.sh` | launcher URL on loopback | one process, one `DSH_HOME`, one key | a workstation, demos |
 | `private-hosted` | `tools/launch_dsh.py --hosted` (or the systemd template in `deploy/hosting`) | launch-token URL (optionally behind basic auth/OIDC) | one Unix user, one process, one `DSH_HOME` per person | one remote user or a small trusted group |
-| `public` | `./launch-rhobuilder-public.sh` | OAuth (GitHub/Google) at one control-plane origin | one isolated DSH instance per user, private `DSH_HOME` and workspace, no server-wide key | a public or shared server with multiple simultaneous users |
+| `public` | `sudo ./deploy-public.sh` (from `/opt/rhobuilder`) | OAuth (GitHub/Google) at one control-plane origin | one isolated DSH instance per user, private `DSH_HOME` and workspace, no server-wide key | a public or shared server with multiple simultaneous users |
 
-The launcher exports `RHOBUILDER_ENVIRONMENT` (`local`, `private-hosted` or `public`), and
+`./launch-local.sh` is the local studio command for a source checkout or package; it
+refuses server-only options. `./deploy-public.sh` is the public-server deployment command;
+it never launches a studio in the foreground. The launcher exports
+`RHOBUILDER_ENVIRONMENT` (`local`, `private-hosted` or `public`), and
 the studio API reports it with the sign-in mode (`launch-link` or `oauth`). Public mode is
 the only environment that accepts many simultaneous users with different provider keys;
 see [Public multi-user hosting](public-hosting.md). DSH has one owner identity and one
@@ -85,7 +88,8 @@ encryption or omit `.credentials.yaml` and have the user re-enter the key after 
 ## Public multi-user hosting
 
 For a public server where several people use the studio at the same time with different
-keys, run `./launch-rhobuilder-public.sh` instead of exposing individual per-user units.
+keys, deploy the control plane with `sudo ./deploy-public.sh` instead of exposing
+individual per-user units. Do not use `./launch-local.sh` on a server.
 A small OAuth control plane at one origin signs users in, starts/stops one isolated
 `rhobuilder-public-instance@<user>.service` per authenticated user, and reverse-proxies the
 same SPA to that instance. Each user still has a private `DSH_HOME`, workspace and key

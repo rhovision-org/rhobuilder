@@ -1298,7 +1298,7 @@
       "fails_if": "The launcher, config loader, helper execution or proxy path fails at process level.",
       "test": {
         "file": "deploy/public-hosting/test/process.test.mjs",
-        "name": "the public launch script starts the control plane and routes real OAuth sessions"
+        "name": "the public control-plane runtime starts the service and routes real OAuth sessions"
       },
       "acceptance": "AC66"
     },

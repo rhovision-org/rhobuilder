@@ -721,7 +721,7 @@ def main(argv=None) -> int:
             control_proc = subprocess.Popen(
                 [
                     "/bin/bash",
-                    str(ROOT / "launch-rhobuilder-public.sh"),
+                    str(ROOT / "deploy/public-hosting/run-control-plane.sh"),
                     "--config",
                     str(config_path),
                 ],

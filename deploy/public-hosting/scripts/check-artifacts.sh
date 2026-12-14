@@ -27,13 +27,19 @@ need_tool() {
   return 1
 }
 
-bash -n "$ROOT/launch-rhobuilder-public.sh" \
+bash -n "$ROOT/launch-local.sh" \
+  "$ROOT/deploy-public.sh" \
+  "$ROOT/launch-rhobuilder-public.sh" \
+  "$ROOT/deploy/public-hosting/run-control-plane.sh" \
   "$ROOT/deploy/public-hosting/install.sh" \
   "$ROOT/deploy/hosting/run.sh"
 
 if need_tool shellcheck "shell script lint"; then
   shellcheck -S warning \
+    "$ROOT/launch-local.sh" \
+    "$ROOT/deploy-public.sh" \
     "$ROOT/launch-rhobuilder-public.sh" \
+    "$ROOT/deploy/public-hosting/run-control-plane.sh" \
     "$ROOT/deploy/public-hosting/install.sh" \
     "$ROOT/deploy/hosting/run.sh"
 fi
@@ -46,6 +52,7 @@ if need_tool systemd-analyze "systemd unit verification"; then
   stage="$TMP/systemd"
   mkdir -p \
     "$stage/opt/rhobuilder/deploy/hosting" \
+    "$stage/opt/rhobuilder/deploy/public-hosting" \
     "$stage/opt/rhobuilder/tools" \
     "$stage/opt/rhobuilder/docs/book" \
     "$stage/etc/rhobuilder/public-users" \
@@ -55,7 +62,7 @@ if need_tool systemd-analyze "systemd unit verification"; then
     "$stage/home/.npm" \
     "$stage/home/.cache"
   for exe in \
-    "$stage/opt/rhobuilder/launch-rhobuilder-public.sh" \
+    "$stage/opt/rhobuilder/deploy/public-hosting/run-control-plane.sh" \
     "$stage/opt/rhobuilder/deploy/hosting/run.sh" \
     "$stage/opt/rhobuilder/tools/launch-rhobuilder.sh"; do
     printf '#!/bin/sh\nexit 0\n' >"$exe"
@@ -119,19 +126,22 @@ EOF
   fi
 fi
 
-# Launcher --check and error paths.
-if ! bash "$ROOT/launch-rhobuilder-public.sh" --help | grep -q '^Usage:'; then
-  fail "launcher --help did not print usage"
+# Internal runtime --check and error paths; operator deploy command help.
+if ! bash "$ROOT/deploy-public.sh" --help | grep -q '^Usage:'; then
+  fail "deploy-public --help did not print usage"
+fi
+if ! bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --help | grep -q '^Usage:'; then
+  fail "control-plane runtime --help did not print usage"
 fi
 set +e
 RHOBUILDER_PUBLIC_CONFIG="$TMP/missing.json" \
-  bash "$ROOT/launch-rhobuilder-public.sh" --check >/dev/null 2>&1
+  bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --check >/dev/null 2>&1
 status=$?
 set -e
 [[ $status -eq 2 ]] || fail "missing config should exit 2, got $status"
 
 set +e
-bash "$ROOT/launch-rhobuilder-public.sh" --bogus >/dev/null 2>&1
+bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --bogus >/dev/null 2>&1
 status=$?
 set -e
 [[ $status -eq 2 ]] || fail "unknown argument should exit 2, got $status"
@@ -164,10 +174,10 @@ printf '%s' "c$(openssl rand -hex 16)" >"$client_secret"
 chmod 0600 "$secret" "$client_secret"
 valid="$TMP/valid.json"
 write_config "$valid" "$secret" "$client_secret" "https://studio.example.com"
-bash "$ROOT/launch-rhobuilder-public.sh" --check --config "$valid" >/dev/null
+bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --check --config "$valid" >/dev/null
 
 chmod 0644 "$secret"
-if bash "$ROOT/launch-rhobuilder-public.sh" --check --config "$valid" >"$TMP/bad.out" 2>&1; then
+if bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --check --config "$valid" >"$TMP/bad.out" 2>&1; then
   fail "world-readable secret should fail --check"
 fi
 grep -q "0600" "$TMP/bad.out" || fail "world-readable secret failure did not name 0600"
@@ -190,6 +200,6 @@ for name, row in data.get("oauth", {}).items():
     row["clientSecretFile"] = client
 Path(target).write_text(json.dumps(data), encoding="utf-8")
 PY
-bash "$ROOT/launch-rhobuilder-public.sh" --check --config "$TMP/example.json" >/dev/null
+bash "$ROOT/deploy/public-hosting/run-control-plane.sh" --check --config "$TMP/example.json" >/dev/null
 
 echo "check-artifacts: ok"

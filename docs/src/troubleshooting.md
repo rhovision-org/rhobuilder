@@ -3,7 +3,7 @@
 Start with the read-only checks:
 
 ```sh
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 python3 tools/devnet.py status --json
 ./target/debug/rhobuilder --json project status --project <dir>
 ```
@@ -89,7 +89,7 @@ check did not execute.
 | Studio returns 502/503 after login | The user's instance did not start or all active instances have live connections. | Check `systemctl status 'rhobuilder-public-instance@<user>'` and its journal; `maxActive` busy is a retry-later condition. |
 | Every user is signed out after a control-plane restart | Sessions and cached DSH cookies are in memory by design. | Sign in again; instances and per-user files are untouched. |
 | User's provider key works only for them | Provider keys live only in each user's private `DSH_HOME`; there is no server-wide key. | That is the isolation boundary; each user enters their own key in Studio → Providers. |
-| `--environment public` refuses to start | Public mode only runs inside the control plane, which sets `RHOBUILDER_PUBLIC_INSTANCE=1`. | Launch through `./launch-rhobuilder-public.sh`; use `local` or `private-hosted` elsewhere. |
+| `--environment public` refuses to start | Public mode only runs inside the control plane, which sets `RHOBUILDER_PUBLIC_INSTANCE=1`. | Public instances are started by the `rhobuilder-public` control plane deployed with `sudo ./deploy-public.sh`; use `./launch-local.sh` for local or the hosted launcher for `private-hosted`. |
 
 ## Keys and live gates
 
@@ -129,7 +129,7 @@ check did not execute.
 | A skill toggle did not take effect | Skills apply from the next turn, and only to a session created from the Studio. | Send the next turn, or start a Studio session; an old session keeps its preset. |
 | Changing the agent family is refused | DSH locks a preset after the first turn. | Use **Rebranch**; the studio starts a new session with a continuity brief. |
 | Studio says the skill catalog is shared | The runtime could not register a token-scoped preset. | Expected fallback: concurrent sessions in the same family share the active set. |
-| `wallet command did not return JSON` | The studio host called a stale `rhobuilder` binary that lacks the wallet subcommands. | Rebuild with `cargo build --release -p rhobuilder-cli`, or launch with `--rhobuilder target/debug/rhobuilder`. `python3 tools/launch_dsh.py --check --json` warns when the release binary is stale and names the missing features. |
+| `wallet command did not return JSON` | The studio host called a stale `rhobuilder` binary that lacks the wallet subcommands. | Rebuild with `cargo build --release -p rhobuilder-cli`, or launch with `--rhobuilder target/debug/rhobuilder`. `./launch-local.sh --check --json` warns when the release binary is stale and names the missing features. |
 | Keystore backup says "download requested", not "saved" | The browser used the anchor fallback, which cannot confirm a blocked download. | Use **Download encrypted keystore** and confirm the file appears. Browsers with the File System Access API use a save dialog and report a verified save. |
 
 ## Docs and release

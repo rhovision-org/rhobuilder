@@ -31,20 +31,41 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   const instanceUnit = read(
     "deploy/public-hosting/systemd/rhobuilder-public-instance@.service",
   );
-  const launcher = read("launch-rhobuilder-public.sh");
+  const launcher = read("deploy/public-hosting/run-control-plane.sh");
+  const deploy = read("deploy-public.sh");
+  const shim = read("launch-rhobuilder-public.sh");
   const install = read("deploy/public-hosting/install.sh");
   const sudoers = read("deploy/public-hosting/sudoers.example");
   const nginx = read("deploy/public-hosting/nginx.conf.example");
   const helper = read("deploy/public-hosting/instancectl.py");
   const example = JSON.parse(read("deploy/public-hosting/public.json.example"));
 
-  // Entry script and installer.
+  // Internal runtime, operator deploy script and installer.
   assert.match(launcher, /^#!\/bin\/bash/);
   assert.match(launcher, /set -euo pipefail/);
   assert.match(launcher, /NODE_MAJOR.*-lt 24/);
   assert.match(launcher, /launch-check\.mjs" --config "\$CONFIG"/);
   assert.match(launcher, /server\.mjs" --config "\$CONFIG"/);
   assert.match(launcher, /--check/);
+  assert.match(deploy, /^#!\/bin\/bash/);
+  assert.match(deploy, /EUID -ne 0/);
+  assert.match(deploy, /INSTALL_ROOT=\/opt\/rhobuilder/);
+  assert.match(deploy, /deploy\/public-hosting\/install\.sh/);
+  assert.match(deploy, /systemctl restart rhobuilder-public/);
+  assert.match(deploy, /health-wait\.mjs/);
+  assert.doesNotMatch(deploy, /server\.mjs/);
+  assert.ok(
+    deploy.lastIndexOf('"$ROOT/deploy/public-hosting/install.sh"') <
+      deploy.lastIndexOf("systemctl restart rhobuilder-public"),
+    "deployment installs units before restarting the service",
+  );
+  assert.ok(
+    deploy.lastIndexOf("systemctl restart rhobuilder-public") <
+      deploy.lastIndexOf("health-wait.mjs"),
+    "deployment checks health after restarting the service",
+  );
+  assert.match(shim, /run-control-plane\.sh/);
+  assert.match(shim, /compatibility shim/i);
   assert.match(install, /^#!\/bin\/bash/);
   assert.match(install, /EUID -ne 0/);
   assert.match(install, /rhobuilder-instancectl/);
@@ -54,6 +75,9 @@ test("public hosting artifacts match the launcher, config and helper contract", 
     assert.match(install, new RegExp(unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   for (const file of [
+    "launch-local.sh",
+    "deploy-public.sh",
+    "deploy/public-hosting/run-control-plane.sh",
     "launch-rhobuilder-public.sh",
     "deploy/public-hosting/install.sh",
     "deploy/public-hosting/instancectl.py",
@@ -67,7 +91,7 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(publicUnit, /^Group=rhobuilder-public$/m);
   assert.match(
     publicUnit,
-    /^ExecStart=\/opt\/rhobuilder\/launch-rhobuilder-public\.sh --config \/etc\/rhobuilder\/public\.json$/m,
+    /^ExecStart=\/opt\/rhobuilder\/deploy\/public-hosting\/run-control-plane\.sh --config \/etc\/rhobuilder\/public\.json$/m,
   );
   assert.match(publicUnit, /^ProtectSystem=strict$/m);
   assert.match(publicUnit, /^ProtectHome=read-only$/m);

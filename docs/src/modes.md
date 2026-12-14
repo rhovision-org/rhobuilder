@@ -49,7 +49,7 @@ SysDev is selectable without the full stack. The launcher names every missing to
 warning; the session can start and the missing checks stay `not_run`:
 
 ```sh
-python3 tools/launch_dsh.py --check --work-mode sysdev --json
+./launch-local.sh --check --work-mode sysdev --json
 ```
 
 Lean 4 and lake:
@@ -110,8 +110,8 @@ The launcher already uses `mode` for the launch lane (`web`/`headless`). The use
 concept is called **Mode**, but the CLI flag is `--work-mode` to keep the two separate:
 
 ```sh
-python3 tools/launch_dsh.py --check --work-mode vibe
-python3 tools/launch_dsh.py --check --work-mode sysdev
-python3 tools/launch_dsh.py --check --work-mode end-to-end
-python3 tools/launch_dsh.py --work-mode vibe
+./launch-local.sh --check --work-mode vibe
+./launch-local.sh --check --work-mode sysdev
+./launch-local.sh --check --work-mode end-to-end
+./launch-local.sh --work-mode vibe
 ```

@@ -39,17 +39,21 @@ The control plane never reads provider API keys or wallet passwords. OAuth sign-
 model-provider key are independent paths: signing in with GitHub or Google does not provide
 a model key, and each user enters their own key in the Studio provider dialog.
 
-## Environments and launch scripts
+## Environments and entry points
 
-| Environment | Launch script | Sign-in | Key store | Isolation |
+| Environment | Entry point | Sign-in | Key store | Isolation |
 |---|---|---|---|---|
-| `local` | `./launch-rhobuilder.sh` or `tools/launch_dsh.py` | launch-token link on loopback | launcher's DSH home | one process on your machine |
+| `local` | `./launch-local.sh` | launch-token link on loopback | launcher's DSH home | one process on your machine |
 | `private-hosted` | `tools/launch_dsh.py --hosted` / per-user systemd unit | launch-token link behind the proxy | that user's `~/.dsh` | one Unix user, one process |
-| `public` | `./launch-rhobuilder-public.sh` | OAuth at the control plane | each user's private `~/.dsh` | one Unix user + one systemd unit per user |
+| `public` | `sudo ./deploy-public.sh` (from `/opt/rhobuilder`) | OAuth at the control plane | each user's private `~/.dsh` | one Unix user + one systemd unit per user |
 
-`./launch-rhobuilder-public.sh` is the only supported public entry point. It validates the
-config and secret-file modes, then runs the control plane in the foreground; the
-`rhobuilder-public.service` unit runs the same script.
+`./launch-local.sh` is only for a studio on this machine. `./deploy-public.sh` is only for
+a prepared public server: it installs/updates the systemd units and helper, validates the
+config and secret-file modes, enables and restarts `rhobuilder-public`, and checks
+`/healthz`. It never runs a studio in the foreground. The `rhobuilder-public.service` unit
+runs the internal `deploy/public-hosting/run-control-plane.sh`; the old top-level
+`launch-rhobuilder-public.sh` name is only a compatibility shim for units installed before
+this split and is not an operator entry point.
 
 Runtime environment values set by the launcher or control plane:
 
@@ -119,20 +123,21 @@ logs or another user.
 
 1. Build the CLI in the checkout (`cargo build --release -p rhobuilder-cli`) and install the
    checkout at `/opt/rhobuilder`.
-2. Run `sudo deploy/public-hosting/install.sh`. It creates the `rhobuilder-public` service
-   user and directories, installs the root-owned `rhobuilder-instancectl` helper and the
-   sudoers allowlist, and installs both systemd units.
-3. Write `/etc/rhobuilder/public.json` and the 0600 secret files; register the OAuth apps
+2. Write `/etc/rhobuilder/public.json` and the 0600 secret files; register the OAuth apps
    with callbacks `https://<host>/oauth/github/callback` and
    `https://<host>/oauth/google/callback`.
-4. Validate and start:
+3. Deploy from the checkout at `/opt/rhobuilder`:
    ```sh
-   ./launch-rhobuilder-public.sh --check --config /etc/rhobuilder/public.json
-   sudo systemctl enable --now rhobuilder-public
+   sudo ./deploy-public.sh --check
+   sudo ./deploy-public.sh
    ```
-5. Install the TLS proxy from `deploy/public-hosting/nginx.conf.example`. Only 443 is
+   The deploy command creates the `rhobuilder-public` service user and directories,
+   installs the root-owned `rhobuilder-instancectl` helper, sudoers allowlist and both
+   systemd units via `deploy/public-hosting/install.sh`, re-validates the config, and
+   enables, restarts and health-checks `rhobuilder-public`. It is also the upgrade path.
+4. Install the TLS proxy from `deploy/public-hosting/nginx.conf.example`. Only 443 is
    public; the control plane and all instances bind loopback.
-6. Provision each user as root:
+5. Provision each user as root:
    ```sh
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json \
      user add alice --email alice@example.com --provider github --create-user
@@ -173,8 +178,9 @@ label. It never contains a provider API key or OAuth secret.
 - **Backups:** back up `/var/lib/rhobuilder-public/users.json` and each user's home
   (`/home/<user>/.dsh`, `/home/<user>/rhobuilder-workspace`, including the encrypted
   wallet). A `.dsh` backup includes the 0600 provider key; protect it accordingly.
-- **Upgrades:** update `/opt/rhobuilder`, rebuild the CLI, then restart the control plane
-  and per-user units. Re-run `npm --prefix deploy/public-hosting test` when DSH is upgraded;
+- **Upgrades:** update `/opt/rhobuilder`, rebuild the CLI, then run `sudo ./deploy-public.sh`
+  to reinstall/restart and health-check the control plane; restart per-user units as needed.
+  Re-run `npm --prefix deploy/public-hosting test` when DSH is upgraded;
   the launch-token/cookie adapter is isolated in `deploy/public-hosting/src/instances.mjs`
   and fails closed if the DSH flow changes.
 - **Recovery:** if a unit fails, inspect its status and journal. The control plane returns
@@ -200,7 +206,7 @@ label. It never contains a provider API key or OAuth secret.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `58` tests.
+- The offline public-hosting suite has `63` tests.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the artifact contract test, the instance-helper tests, Node syntax checks and shell syntax
   checks.

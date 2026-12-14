@@ -84,8 +84,7 @@ repository or a generated contract.
 ## Launch model
 
 ```text
-launch-rhobuilder.sh          (packaged)
-python3 tools/launch_dsh.py   (source checkout)
+launch-local.sh                (local: package or source)
               │
               ▼
         DSH web profile + rhobuilder overlay
@@ -95,7 +94,7 @@ python3 tools/launch_dsh.py   (source checkout)
               └── all agent families and the full skill catalog mounted
 ```
 
-Both commands MUST start the web studio when given no mode argument. The launcher MUST pin
+The launcher MUST start the web studio when given no mode argument. It MUST pin
 the checkout as the DSH workspace so that `AGENTS.md` and `.dsh/skills` are discovered.
 It MUST use one authoritative DSH home: `--dsh-home`, else `DSH_HOME`, else the stable
 user-level `~/.dsh`. A checkout-local `.dsh-home` from an earlier release MAY be used for
@@ -590,7 +589,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC62 | `access/intent.json` is the single source of truth for capabilities, transitions, invariants, the network matrix and agent rules. Every route, wallet endpoint and plugin/MCP tool is declared; every claim is bound to exactly one named test by an adjacent `@access` tag; the rendered `docs/src/access-model.md` is current; a zero count fails. | `make access-intent-check` + checker tests. |
 | AC63 | The network matrix is executable: devnet allows local validator funding and deploy, testnet reads and address-only faucet need no deploy key while its deploy is gated, and mainnet is refused before HTTP. An unreachable node is `not_run` exit 2, never a pass. | CLI/UI/network-harness tests. |
 | AC64 | The agent boundary is machine-checked: generated `AGENTS.md` carries the read-only and no-signing rules, the plugin/MCP surfaces expose no wallet, funding, signing or execute tool, and template sources contain no signing/transaction RPC outside the read-only allowlist. | Agent-rule checker tests. |
-| AC65 | Public mode has its own launch script (`launch-rhobuilder-public.sh`), OAuth sign-in at one origin, and one isolated DSH instance per authenticated user with its own DSH home, workspace, wallet and provider key. No server-wide provider key and no shared DSH process are used. | Public-hosting tests + manual VPS check. |
+| AC65 | Public mode has its own deployment command (`deploy-public.sh`), OAuth sign-in at one origin, and one isolated DSH instance per authenticated user with its own DSH home, workspace, wallet and provider key. No server-wide provider key and no shared DSH process are used. | Public-hosting tests + manual VPS check. |
 | AC66 | The public control plane enforces Host/Origin, OAuth state and PKCE, provisioned-identity and subject binding, signed session cookies, per-user routing with no cross-user access, server-side DSH cookie injection, single re-auth on upstream 401, WebSocket admission, idle stop/max-active, and 0600 secret validation. | Public-hosting tests bound in the access intent. |
 | AC67 | `local`, `private-hosted` and `public` environments are reported by the launcher and studio API and documented with the launch script, auth, key location, isolation and hosting shape that suits each. | Launcher/host/client tests + docs check. |
 
@@ -618,7 +617,7 @@ rm -rf "$DSH_HOME"
 unset DEEPSEEK_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY MOONSHOT_API_KEY MINIMAX_API_KEY
 
 # 1. One-command, no-key launch
-python3 tools/launch_dsh.py --dsh-home "$DSH_HOME" --no-open
+./launch-local.sh --dsh-home "$DSH_HOME" --no-open
 
 # 2. Connect a provider; expect the endpoint prefilled and the composer unblocked.
 # 3. Start a team session with the core pack.
@@ -628,8 +627,8 @@ python3 tools/launch_dsh.py --dsh-home "$DSH_HOME" --no-open
 # 7. Rebranch to pair; the new session carries the brief; the old session remains.
 # 8. Relaunch with the same DSH_HOME; provider, model and workspace persist.
 # 9. Automation:
-python3 tools/launch_dsh.py --check --json
-python3 tools/launch_dsh.py --headless --provider deepseek --model deepseek-flash \
+./launch-local.sh --check --json
+./launch-local.sh --headless --provider deepseek --model deepseek-flash \
   --dsh-home "$DSH_HOME" "Probe the devnet and summarize readiness"
 
 # 10. Studio -> Providers shows the stored key; Connect or replace key reopens the dialog;

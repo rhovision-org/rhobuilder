@@ -40,11 +40,9 @@ user's DSH process memory.
 
 ## Install
 
-```sh
-sudo deploy/public-hosting/install.sh
-```
-
-Then:
+The checkout must be at `/opt/rhobuilder`. Prepare the config and secrets first, then
+deploy with `deploy-public.sh`; it installs the units and helper, validates the config,
+restarts the control plane and checks `/healthz`.
 
 1. Copy `public.json.example` to `/etc/rhobuilder/public.json` and set `publicUrl`, your
    host, OAuth client IDs and secret-file paths. Keep the config readable by root and the
@@ -55,19 +53,14 @@ Then:
    sudo sh -c 'printf %s "github-client-secret" > /etc/rhobuilder/github-client-secret'
    sudo chmod 0600 /etc/rhobuilder/public-session-secret /etc/rhobuilder/github-client-secret
    ```
-3. Validate before starting:
+3. Validate and deploy:
    ```sh
-   ./launch-rhobuilder-public.sh --check --config /etc/rhobuilder/public.json
+   ./deploy-public.sh --check
+   sudo ./deploy-public.sh
    ```
 4. Install the TLS proxy from `nginx.conf.example` (preserve `Host`, forward WebSocket and
    long timeouts). Only 443 is public; the control plane and every instance bind loopback.
-5. Start and check:
-   ```sh
-   sudo systemctl enable --now rhobuilder-public
-   sudo journalctl -u rhobuilder-public -f
-   curl -H 'Host: studio.example.com' http://127.0.0.1:3090/healthz
-   ```
-6. Provision each invited user (the Unix account and home are created once):
+5. Provision each invited user (the Unix account and home are created once):
    ```sh
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json \
      user add alice --email alice@example.com --provider github --create-user
@@ -86,8 +79,8 @@ Then:
 - **Backups:** back up `/var/lib/rhobuilder-public/users.json` and each user's home
   (`/home/<user>/.dsh`, `/home/<user>/rhobuilder-workspace`, including the encrypted
   wallet). Never back up plaintext provider keys off the server unencrypted.
-- **Upgrade:** update `/opt/rhobuilder`, rebuild the CLI, restart `rhobuilder-public` and
-  stop idle instances (or restart each `rhobuilder-public-instance@<user>`).
+- **Upgrade:** update `/opt/rhobuilder`, rebuild the CLI, run `sudo ./deploy-public.sh`,
+  and stop idle instances (or restart each `rhobuilder-public-instance@<user>`).
 - **Sign-out:** the studio's Sign out action clears the control-plane session. Restarting
   the control plane invalidates in-memory sessions and cached DSH cookies; users sign in
   again.

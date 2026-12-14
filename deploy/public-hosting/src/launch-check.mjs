@@ -1,4 +1,4 @@
-// Pre-start validation for the public launch script. Never prints secret values.
+// Pre-start validation for the public control plane. Never prints secret values.
 import { readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 

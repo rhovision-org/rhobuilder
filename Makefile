@@ -111,7 +111,7 @@ public-host-test:
 	for f in deploy/public-hosting/src/*.mjs deploy/public-hosting/admin.mjs; do node --check "$$f"; done
 	$(PY) -m unittest tools.tests.test_instancectl tools.tests.test_public_host_package -v
 	$(PY) -m py_compile deploy/public-hosting/instancectl.py
-	bash -n launch-rhobuilder-public.sh deploy/public-hosting/install.sh deploy/public-hosting/scripts/check-artifacts.sh deploy/hosting/run.sh
+	bash -n launch-local.sh deploy-public.sh launch-rhobuilder-public.sh deploy/public-hosting/run-control-plane.sh deploy/public-hosting/install.sh deploy/public-hosting/scripts/check-artifacts.sh deploy/hosting/run.sh
 
 public-host-artifacts-check:
 	bash deploy/public-hosting/scripts/check-artifacts.sh

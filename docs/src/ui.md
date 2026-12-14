@@ -7,8 +7,7 @@ family and skills per session. The normative contract is [Studio contract](studi
 ## Launch
 
 ```sh
-./launch-rhobuilder.sh                 # packaged install
-python3 tools/launch_dsh.py            # source checkout
+./launch-local.sh            # local studio (package or source checkout)
 ```
 
 There is no `web`/`headless` choice and no required mode flag. The launcher pins the

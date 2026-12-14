@@ -7,7 +7,7 @@ and tarball installation, see [Install](install.md).
 ## 1. Check the machine
 
 ```sh
-python3 tools/launch_dsh.py --check --json
+./launch-local.sh --check --json
 ```
 
 Read `setupRequired`, `modes` and each `hint`. A `setup` item is not a pass. The default
@@ -21,7 +21,7 @@ studio: the setup dialog will ask for one. See [Modes](modes.md) and
 
 ```sh
 cargo build -p rhobuilder-cli
-python3 tools/launch_dsh.py
+./launch-local.sh
 ```
 
 Open the printed token URL. On first start the studio asks for a provider API key (endpoint
