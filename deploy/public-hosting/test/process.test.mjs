@@ -76,7 +76,9 @@ async function waitHealthy(port, child, output) {
 // @access:T-HOST-9
 test("the public control-plane runtime starts the service and routes real OAuth sessions", async () => {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-process-"));
-  const idp = await startMockIdp();
+  const idp = await startMockIdp({
+    clients: { "github-client": "c".repeat(32), "google-client": "c".repeat(32) },
+  });
   const dshAlice = await startFakeDsh("alice");
   const dshBob = await startFakeDsh("bob");
   const alice = tempUser("alice", dshAlice.port, { provider: "github" });
@@ -213,12 +215,14 @@ test("the public control-plane runtime starts the service and routes real OAuth 
     const echo = await request(port, "/echo", {
       method: "POST",
       headers: { cookie: aliceSession.cookie, origin: ORIGIN, accept: "application/json" },
-      body: { via: "process" },
+      body: { via: "process", apiKey: "sk-control-plane-canary" },
     });
     assert.equal(echo.status, 200);
     assert.equal(echo.json.upstream, "alice");
     assert.equal(echo.json.host, HOST);
     assert.equal(echo.json.sawPublicCookie, false);
+    assert.doesNotMatch(output.text, /sk-control-plane-canary/);
+    assert.doesNotMatch(output.text, /c{32}|s{64}/);
 
     const map = JSON.parse(readFileSync(mapPath, "utf8"));
     assert.equal(map.alice.active, true);

@@ -100,7 +100,8 @@ register it, the studio falls back to a shared family root and says so.
 list and billing/docs URLs for DeepSeek, OpenAI, Anthropic, Kimi, MiniMax and a custom
 gateway. A web launch leaves the provider rows unconfigured so the setup dialog and
 `Settings → Models` own the user settings layer. The studio API returns declarations only;
-the key is written through the DSH credential store and never logged or returned. See
+the interactive key is held in the studio process memory through the DSH credential seam and
+never written to disk or browser storage. See
 [Studio tour](ui.md).
 
 The manual is served at `/docs` by a fenced `kind: 'prefix'` handler, with traversal and

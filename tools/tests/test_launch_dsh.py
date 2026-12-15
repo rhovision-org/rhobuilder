@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -438,7 +439,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(web.status, "warn")
         self.assertEqual(headless.status, "setup")
 
-    def test_probe_key_reads_the_store(self) -> None:
+    def test_headless_probe_refuses_implicit_file_keys(self) -> None:
         (self.home / ".credentials.yaml").write_text(
             "refs:\n  DEEPSEEK_API_KEY:\n    kind: api-key\n", encoding="utf-8"
         )
@@ -446,17 +447,30 @@ class ProviderTests(unittest.TestCase):
             check = launch_dsh._probe_key(
                 args_for(mode="headless", provider="deepseek"), self.config, self.home
             )
-        self.assertEqual(check.status, "ok")
+        self.assertEqual(check.status, "setup")
+        self.assertIn("--provider-key-source", check.hint or "")
 
-    def test_dotenv_names_count_as_present_without_reading_values(self) -> None:
+    def test_dotenv_names_are_not_implicit_key_sources(self) -> None:
         (self.home / ".env").write_text("export DEEPSEEK_API_KEY=sk-test-value\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIn("deepseek", launch_dsh.available_providers(self.config, self.home))
-            check = launch_dsh._probe_key(
+            implicit = launch_dsh._probe_key(
                 args_for(mode="headless", provider="deepseek"), self.config, self.home
             )
-        self.assertEqual(check.status, "ok")
-        self.assertNotIn("sk-test-value", check.detail)
+        self.assertEqual(implicit.status, "setup")
+        self.assertNotIn("sk-test-value", implicit.detail)
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test-value"}, clear=True):
+            explicit = launch_dsh._probe_key(
+                args_for(
+                    mode="headless",
+                    provider="deepseek",
+                    provider_key_source="env:DEEPSEEK_API_KEY",
+                ),
+                self.config,
+                self.home,
+            )
+        self.assertEqual(explicit.status, "ok")
+        self.assertNotIn("sk-test-value", explicit.detail)
 
     def test_billing_urls_reject_credentials_and_query_strings(self) -> None:
         self.assertEqual(
@@ -689,6 +703,134 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(home, self.user_home)
         self.assertIsNone(note)
 
+    def test_purge_provider_refs_preserves_other_refs_and_records(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            path = home / ".credentials.yaml"
+            path.write_text(
+                "version: 1\nrefs:\n  DEEPSEEK_API_KEY: sk-canary\n  OTHER_REF: keep\n"
+                "records:\n  llm/route:\n    kind: token\n    value: record\n",
+                encoding="utf-8",
+            )
+            removed = launch_dsh.purge_provider_refs(home, {"DEEPSEEK_API_KEY"})
+            text = path.read_text(encoding="utf-8")
+            mode = path.stat().st_mode & 0o077
+        self.assertEqual(removed, ["DEEPSEEK_API_KEY"])
+        self.assertNotIn("sk-canary", text)
+        self.assertIn("OTHER_REF: keep", text)
+        self.assertIn("records:", text)
+        self.assertIn("value: record", text)
+        self.assertEqual(mode, 0)
+
+    def test_purge_provider_refs_removes_empty_refs_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            path = home / ".credentials.yaml"
+            path.write_text(
+                "version: 1\nrefs:\n  DEEPSEEK_API_KEY: sk-canary\nrecords: {}\n",
+                encoding="utf-8",
+            )
+            removed = launch_dsh.purge_provider_refs(home, {"DEEPSEEK_API_KEY"})
+            text = path.read_text(encoding="utf-8")
+        self.assertEqual(removed, ["DEEPSEEK_API_KEY"])
+        self.assertNotIn("refs:", text)
+        self.assertIn("records: {}", text)
+
+    def test_explicit_launch_key_source_uses_a_one_shot_descriptor(self) -> None:
+        with mock.patch.dict(
+            os.environ, {"DEEPSEEK_API_KEY": "launch-canary"}, clear=False
+        ):
+            args = args_for(
+                mode="headless",
+                provider="deepseek",
+                provider_key_source="env:DEEPSEEK_API_KEY",
+            )
+            ref, channel, error = launch_dsh.prepare_provider_key_source(args, self.config)
+            assert error is None and channel is not None
+            self.assertEqual(ref, "DEEPSEEK_API_KEY")
+            self.assertNotIn("DEEPSEEK_API_KEY", os.environ)
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(channel["path"])
+            chunks = []
+            while True:
+                chunk = client.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            client.close()
+            value = b"".join(chunks).decode("utf-8").strip()
+            channel["thread"].join(timeout=2)
+            launch_dsh.close_credential_channel(channel)
+        self.assertEqual(value, "launch-canary")
+        _ref, channel, error = launch_dsh.prepare_provider_key_source(
+            args_for(mode="headless", provider="deepseek"), self.config
+        )
+        self.assertIsNone(channel)
+        self.assertIn("--provider-key-source", error or "")
+
+    def test_hosted_persistent_source_requires_an_approval_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "record.md"
+            record.write_text(
+                "\n".join(
+                    [
+                        "Change ID: SEC-TEST",
+                        "Risk class: Credential-affecting",
+                        "KS invariants: KS-4",
+                        "Rollout flag: none",
+                        "Evidence: tests",
+                        "Rollback: lock keys",
+                        "Residual risk: none",
+                        "Owners and roles: sponsor, security, release",
+                        "Security approval: reviewer",
+                        "Release approval: reviewer",
+                        "Review date: 2027-01-01",
+                        "Expiry: 2027-02-01",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ, {"DEEPSEEK_API_KEY": "hosted-canary"}, clear=False
+            ):
+                args = args_for(
+                    mode="web",
+                    hosted=True,
+                    provider="deepseek",
+                    provider_key_source="env:DEEPSEEK_API_KEY",
+                )
+                _ref, channel, error = launch_dsh.prepare_provider_key_source(args, self.config)
+                self.assertIsNone(channel)
+                self.assertIn("--provider-key-approval", error or "")
+                args.provider_key_approval = str(record)
+                os.environ["DEEPSEEK_API_KEY"] = "hosted-canary"
+                ref, channel, error = launch_dsh.prepare_provider_key_source(args, self.config)
+                self.assertIsNone(error)
+                self.assertEqual(ref, "DEEPSEEK_API_KEY")
+                assert channel is not None
+                launch_dsh.close_credential_channel(channel)
+
+    def test_web_child_env_scrubs_declared_provider_keys(self) -> None:
+        with mock.patch.dict(
+            os.environ, {"DEEPSEEK_API_KEY": "sk-web-canary", "KEEP_ME": "yes"}, clear=True
+        ):
+            args = args_for(dsh_home=str(self.user_home))
+            args.provider_env_refs = ["DEEPSEEK_API_KEY"]
+            env = launch_dsh.child_env(args, "web")
+        self.assertNotIn("DEEPSEEK_API_KEY", env)
+        self.assertEqual(env["KEEP_ME"], "yes")
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-headless"}, clear=True):
+            env = launch_dsh.child_env(args_for(dsh_home=str(self.user_home)), "headless")
+        self.assertEqual(env["DEEPSEEK_API_KEY"], "sk-headless")
+
+    def test_web_ui_config_marks_keys_memory_only(self) -> None:
+        row = launch_dsh._ui_row(
+            args_for(mode="web", provider="deepseek", dsh_home=str(self.user_home)),
+            mock.Mock(argv=["rhobuilder"]),
+            self.config,
+        )
+        self.assertTrue(row["config"]["memoryCredentials"])
+
     def test_child_env_always_exports_the_resolved_home(self) -> None:
         with mock.patch.dict(os.environ, {"DSH_HOME": str(self.user_home)}, clear=True):
             env = launch_dsh.child_env(args_for(dsh_home=str(self.explicit)), "web")
@@ -696,14 +838,15 @@ class HomeTests(unittest.TestCase):
 
     def test_legacy_hint_names_the_other_home_without_values(self) -> None:
         self._store_key(self.legacy, "OPENAI_API_KEY")
-        args = args_for(dsh_home=str(self.user_home), provider="openai")
+        args = args_for(mode="web", dsh_home=str(self.user_home), provider="openai")
         hint = launch_dsh.legacy_key_hint(args, self.config, self.user_home)
         self.assertIn("OPENAI_API_KEY", hint or "")
         self.assertIn("legacy-home", hint or "")
         self.assertNotIn("sk-", hint or "")
         with mock.patch.dict(os.environ, {}, clear=True):
             check = launch_dsh._probe_key(args, self.config, self.user_home)
-        self.assertIn("legacy-home", check.hint or "")
+        self.assertEqual(check.status, "warn")
+        self.assertIn("process memory", check.hint or "")
         self.assertNotIn("sk-", check.hint or "")
 
     def test_check_json_reports_the_home_and_ref_names(self) -> None:

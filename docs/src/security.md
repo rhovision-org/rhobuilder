@@ -34,13 +34,14 @@ The main risks are:
 ## Keys
 
 - CLI signing/funding keystores stay under the working directory, mode 0600, gitignored and
-  untracked.
+  untracked. `--keys`/baseline keygen files are plaintext JSON for disposable devnet/testnet
+  work and are never used as interactive provider credentials.
 - The deploy wallet is a password-encrypted V3-style bundle at
   `<workspace>/.ops/wallet/wallet.json`, mode 0600. The plaintext key is never written; the
-  public deployer address is stored beside the ciphertext. The wallet password is held only
-  in the studio host process memory and is never logged, returned, placed in a URL or
-  persisted. The host passes it to the fixed CLI on stdin and never decrypts the key. See
-  [Wallet and deploys](wallet.md).
+  public deployer address is stored beside the ciphertext. The wallet password exists only
+  transiently in the browser input, studio host memory and the fixed CLI child; it is never
+  logged, returned, placed in a URL or persisted. The host passes it to the CLI on stdin and
+  never decrypts the key. Memory zeroization is best effort. See [Wallet and deploys](wallet.md).
 - A read-only EIP-1193 connection is allowed: the studio calls `eth_requestAccounts`,
   derives the matching REV address, reads the balance and requests the testnet faucet. It
   never asks the extension to sign a deploy, a challenge or a transaction. Deploy signing
@@ -49,11 +50,12 @@ The main risks are:
 - An explicit, user-initiated `wallet export-keystore` may return the deployer key's
   standard V3 ciphertext (encrypted with the wallet password) with `no-store`; it is never
   logged, never included in general wallet state, and the host never decrypts the key.
-- Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
-  `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
-  path, never the key or a masked preview.
-- A hosted deployment is one user per process and `DSH_HOME`, with the key only in that
-  user's own `0600` store. Hosted mode removes every declared provider key ref from the
+- Interactive provider model keys are **memory-only** in the trusted studio process. They
+  are entered through the password field and never written to `.credentials.yaml`, any
+  other file, browser storage, a URL, logs or child environments. Restart, lock or leaving
+  the studio requires re-entry. See [User key security](key-security.md).
+- A hosted deployment is one user per process and `DSH_HOME`, with provider keys held in
+  that process memory only. Hosted mode removes every declared provider key ref from the
   child environment, so a server-wide key cannot serve every user. Private single-user
   hosting uses one launch-token process per person; public hosting layers an OAuth control
   plane over one isolated instance per user (see [Hosting on a server](hosting.md) and
@@ -62,9 +64,10 @@ The main risks are:
 - In public mode the OAuth control plane holds the signed `rb_public_session` cookie and
   injects the per-user DSH auth cookie server-side; the browser never receives the DSH
   launch token or cookie. The control plane validates Host/Origin, checks the
-  provisioned-identity allowlist and OAuth state/PKCE, and keeps provider keys, wallet
-  passwords and per-user homes out of its own state. OAuth client secrets and the session
-  secret are 0600 server files and never sent to the browser.
+  provisioned-identity allowlist, OAuth state/PKCE and client credentials. Proxy request
+  bodies transit the control plane in memory but are never persisted or logged; OAuth
+  client secrets and the session secret are owner-only server files (or 0600 config
+  inline data), not environment-file fallbacks, and never sent to the browser.
 - No command prints, logs or serialises a secret; `baseline keygen` prints only public
   addresses.
 - Live key loads are contained under the working directory. Devnet-named keys are refused
@@ -147,12 +150,13 @@ SysDev/End-to-end verification. See [Studio tour](ui.md) and
 
 ## Provider credentials
 
-A model-provider key is written through the DSH credential store, not the repository. The
-studio API returns provider declarations only (label, route, endpoint, model list, billing
-and docs URLs, and the credential ref name), plus a home-relative credential-store path and
-the stored ref names. It never returns the key, an environment value or a masked preview.
-The key input is a password field, is cleared on success, and is never logged, placed in a
-URL or persisted in browser storage. A missing key is a setup state, not a failed check.
+Interactive model-provider keys are held only in the studio process memory through the
+DSH credential seam. The studio API returns provider declarations only (label, route,
+endpoint, model list, billing and docs URLs, and the credential ref name) and configured
+state; it never returns the key, an environment value or a masked preview. The key input is
+a password field, is cleared on success, and is never logged, placed in a URL, persisted in
+browser storage or written to a key file. A missing key is a setup state, not a failed
+check.
 
 The same setup dialog is always reachable from **Studio → Providers**, the readiness card
 and **Rhobuilder settings**, so a key can be replaced after first run. Billing links are

@@ -55,3 +55,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 rcash-sdk = { git = "https://github.com/rhovision-org/r-cash", rev = "a27e3a8227767cab2237c778aa59c4aa3c94b8cc", default-features = false, features = ["native"] }
+
+[profile.dev.package.scrypt]
+opt-level = 3

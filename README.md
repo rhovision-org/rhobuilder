@@ -256,9 +256,10 @@ Every command supports `--json`; flags and exit codes are in
   banner, `make demo-check` fails on an unlabelled file, and `deploy plan`/`deploy
   execute` refuse it. The demo marker is a guardrail, not a security control; it is
   removable only after SysDev/End-to-end verification.
-- Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
-  default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
-  under the working directory. Devnet-named keys are refused on live networks.
+- Interactive provider model keys are memory-only in the studio process; they are never
+  written to disk or browser storage and are never printed or returned. CLI
+  signing/funding keys stay under the working directory. Devnet-named keys are refused on
+  live networks.
 - The deploy wallet is an encrypted V3-style bundle at `<workspace>/.ops/wallet/wallet.json`
   (0600). The password is memory-only and the CLI decrypts the key in its own process;
   deploys need a read-only plan plus a separate confirmation. See

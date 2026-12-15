@@ -4,6 +4,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+LimitCORE=0
+ProtectProc=invisible
+ProcSubset=pid
 Type=simple
 User=rhobuilder-public
 Group=rhobuilder-public

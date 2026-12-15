@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Close the remaining key-security gaps. Agent file/search tools now run behind a
+  fail-closed workspace read guard; units and wrappers disable core dumps and hide process
+  metadata; a real-DSH key-boundary canary checks memory-only launch keys and the bash PID
+  namespace. Headless/hosted provider keys require an explicit
+  `--provider-key-source env|fd|stdin`, are delivered once over a private Unix socket into
+  DSH memory, and hosted persistent sources require an approved `changes/security/` record
+  and a validated systemd-stdin root-only secret file. `spec/security.json` now has zero
+  owned gaps.
+- Harden user key security and add a management-of-change gate. Interactive provider
+  keys are now held only in studio process memory through the DSH credential seam, legacy
+  provider refs are purged with a rotation warning, browser storage is forbidden, and
+  interactive web launches scrub provider refs from child environments and ignore
+  `.env`/environment key sources. Wallet scrypt cost rises to `N=2^17`, with bounded
+  parameters, weak-password rejection on every import, atomic migration and tested KDF
+  vectors. `admin remove --delete-home` now deletes validated home/state paths; OAuth mock
+  and smoke IdPs validate client credentials; env secret fallbacks and the decorative
+  nonce are removed; per-user units no longer write shared docs; the instance helper
+  checks env-file ownership/mode. Added `docs/src/key-security.md`,
+  `docs/src/key-security-audit.md`, `docs/src/security-change-process.md`,
+  `spec/security.json`, `changes/security/`, CODEOWNERS path scopes and
+  `make security-change-check`/`security-check` with CI enforcement.
 - Add a repository-wide specification audit and assurance ledger. `spec/sources.json`
   classifies every tracked file as a governing specification, code surface or explicit
   exclusion; interface and protocol ledgers bind claims to owners, tests and owned gaps;

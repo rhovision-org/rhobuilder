@@ -21,7 +21,7 @@ export function pkcePair() {
   return { verifier, challenge };
 }
 
-export function authorizationUrl(provider, { state, challenge, nonce }) {
+export function authorizationUrl(provider, { state, challenge }) {
   const url = new URL(provider.authorizeUrl);
   url.searchParams.set("client_id", provider.clientId);
   url.searchParams.set("redirect_uri", provider.redirectUri);
@@ -30,7 +30,6 @@ export function authorizationUrl(provider, { state, challenge, nonce }) {
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
-  if (provider.name === "google" && nonce) url.searchParams.set("nonce", nonce);
   return url.toString();
 }
 

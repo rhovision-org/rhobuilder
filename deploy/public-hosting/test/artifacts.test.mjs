@@ -98,6 +98,9 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(publicUnit, /^ReadWritePaths=\/var\/lib\/rhobuilder-public$/m);
   assert.match(publicUnit, /^ReadOnlyPaths=\/etc\/rhobuilder$/m);
   assert.match(publicUnit, /^PrivateTmp=true$/m);
+  assert.match(publicUnit, /^LimitCORE=0$/m);
+  assert.match(publicUnit, /^ProtectProc=invisible$/m);
+  assert.match(publicUnit, /^ProcSubset=pid$/m);
   assert.match(publicUnit, /^Restart=on-failure$/m);
 
   // Per-user instance unit.
@@ -115,9 +118,13 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(instanceUnit, /^TasksMax=256$/m);
   assert.match(instanceUnit, /^CPUQuota=100%$/m);
   assert.match(instanceUnit, /^NoNewPrivileges=true$/m);
+  assert.match(instanceUnit, /^LimitCORE=0$/m);
+  assert.match(instanceUnit, /^ProtectProc=invisible$/m);
+  assert.match(instanceUnit, /^ProcSubset=pid$/m);
   assert.match(instanceUnit, /^ProtectSystem=strict$/m);
   assert.match(instanceUnit, /^ProtectHome=read-only$/m);
   assert.match(instanceUnit, /^ReadWritePaths=%h\/\.dsh %h\/rhobuilder-workspace %h\/\.rhobuilder /m);
+  assert.doesNotMatch(instanceUnit, /ReadWritePaths=.*\/opt\/rhobuilder\/docs\/book/);
   assert.match(instanceUnit, /^CapabilityBoundingSet=$/m);
   assert.doesNotMatch(instanceUnit, /DEEPSEEK_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY/);
   assert.doesNotMatch(instanceUnit, /--host (0\.0\.0\.0|::)/);

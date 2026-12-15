@@ -57,6 +57,14 @@ def run(
     env_file = base / f"{user}.env"
     if env_file.is_symlink() or not env_file.is_file():
         return 3
+    try:
+        env_stat = env_file.stat()
+    except OSError:
+        return 3
+    if env_stat.st_mode & 0o077:
+        return 3
+    if env_dir is None and env_stat.st_uid != 0:
+        return 3
     binary = systemctl or SYSTEMCTL
     unit = f"rhobuilder-public-instance@{user}.service"
     if action == "start":

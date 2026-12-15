@@ -25,6 +25,7 @@ test('apply registers the eight rhobuilder tools', () => {
     'rhobuilder_chain',
   ])
   for (const tool of tools.values()) {
+    assert.doesNotMatch(tool.name, /credential|provider|settings|wallet|\bsign\b|\bexecute\b/i)
     assert.equal(tool.parameters.type, 'object')
     assert.equal(tool.parameters.additionalProperties, false)
     assert.equal(tool.output.schema.type, 'object')

@@ -23,11 +23,12 @@ This directory is the **public** environment. It is not the single-user hosting 
 - `admin.mjs`: root-run provisioning of the registry, Unix account, directories and
   instance env file.
 
-Provider API keys never pass through the control plane. Each user enters their own key in
-the Studio provider dialog; it goes to that user's `~/.dsh/.credentials.yaml` (0600). The
-hosted launcher strips every server-wide key ref from the child environment. Users have
-separate workspaces and encrypted deploy wallets; the wallet password stays only in that
-user's DSH process memory.
+The control plane does not persist or log provider keys or wallet passwords; proxied
+request bodies transit it in memory. Each user enters their own provider key in the Studio
+dialog; it is held only in that user's studio process memory and is never written to
+`.credentials.yaml` or browser storage. The hosted launcher strips every server-wide key
+ref from the child environment. Users have separate workspaces and encrypted deploy
+wallets; the wallet password stays only in that user's DSH process memory.
 
 ## Requirements
 
@@ -92,12 +93,12 @@ restarts the control plane and checks `/healthz`.
 
 - OAuth signs the person in; it does not provide a model key. The provider key and wallet
   remain independent, per-user capabilities.
-- Each user is a distinct Unix account with a private `0700` home, `0600` DSH credential
-  store and systemd sandbox. The control plane never reads provider keys or wallet
-  passwords.
-- Per-user DSH credential stores are plaintext YAML at rest (0600), matching the existing
-  hosted contract. Root or raw disk access can read them; encrypted-at-rest and ephemeral
-  key storage are out of scope for this version.
+- Each user is a distinct Unix account with a private `0700` home, memory-only interactive
+  provider keys and systemd sandbox. The control plane never persists or logs provider
+  keys or wallet passwords; proxied request bodies transit its memory.
+- Remaining DSH credential records and encrypted wallet files are per-user under the home
+  and protected by Unix ownership/modes. Root or raw disk access can read them; interactive
+  provider keys are not stored there.
 - OAuth client secrets, the session secret and server config are root/group read-only and
   never sent to the browser. The browser does not receive the DSH launch token or DSH auth
   cookie.

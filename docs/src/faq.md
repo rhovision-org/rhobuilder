@@ -72,7 +72,7 @@ and deep verify remain CLI-only with explicit gates. The UI writes one validated
 DSH is the chat/agent shell. The pinned DSH `0.2.2-rc.5` requires Node 24.9 or later
 (`engines.node`); the launcher reports an older Node as a setup item. The CLI, checks, docs
 and devnet tool work without an API key. The studio starts without one and opens a provider
-setup dialog; the endpoint is prefilled and the key goes to the DSH credential store. A
+setup dialog; the endpoint is prefilled and the interactive key is held in process memory only. A
 headless run needs a provider key before it starts.
 
 ## Where do I update or replace my API key?

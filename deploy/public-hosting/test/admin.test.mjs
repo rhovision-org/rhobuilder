@@ -125,6 +125,34 @@ test("admin list/disable/enable/remove updates the registry and env file", () =>
   assert.equal(Object.keys(store.get().users).length, 0);
 });
 
+test("admin remove --delete-home deletes only the user's home and state", () => {
+  const env = fixture();
+  const store = createRegistryStore(env.raw.usersFile);
+  const { user } = provisionUser({
+    config: env.config,
+    registryStore: store,
+    id: "alice",
+    email: "alice@example.com",
+    provider: "github",
+    unix: fakeUnix,
+  });
+  assert.ok(existsSync(user.home));
+  assert.ok(existsSync(user.stateDir));
+  const removed = runAdmin([
+    "--config",
+    env.configPath,
+    "user",
+    "remove",
+    "alice",
+    "--delete-home",
+  ]);
+  assert.equal(removed.action, "remove");
+  assert.equal(existsSync(user.home), false);
+  assert.equal(existsSync(user.stateDir), false);
+  assert.equal(existsSync(join(env.config.instance.envFileDir, "alice.env")), false);
+  assert.equal(Object.keys(store.get().users).length, 0);
+})
+
 // @access:I-HOST-1
 test("instance env text carries only non-secret public facts", () => {
   const env = fixture();

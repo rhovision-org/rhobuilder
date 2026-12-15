@@ -19,17 +19,20 @@ Open the startup dialog or **Studio → Deploy wallet**:
 - **Create**: choose a password of at least 8 characters. The wallet is generated locally
   and stored at `<workspace>/.ops/wallet/wallet.json` with mode 0600.
 - **Import**: load an RWallet/MetaMask Web3 v3 keystore plus its password, or paste a
-  32-byte private key and choose a new password. The keystore password protects the local
-  wallet after import; for a raw key choose at least 8 characters. The imported key becomes
-  the deployer; the remaining ops roles a deploy needs are generated locally.
+  32-byte private key and choose a new password. Every import path requires a password of
+  at least 8 characters. The imported key becomes the deployer; the remaining ops roles a
+  deploy needs are generated locally.
 
 The private key is never written in plaintext. The wallet file is a scrypt/AES-128-CTR
-encrypted bundle with a keccak MAC. The address stored beside the ciphertext is only
-displayed after an unlock verifies the password; treat a locked wallet's sidecar as a hint.
+encrypted bundle with a keccak MAC. New wallets use scrypt `N=2^17, r=8, p=1`; lower-cost
+legacy wallets remain readable and are re-encrypted atomically with the stronger parameters
+after a successful unlock. The address stored beside the ciphertext is only displayed after
+an unlock verifies the password; treat a locked wallet's sidecar as a hint.
 
 The password is held only in the studio host process for the session. It is never written
 to disk, logged, returned in a response or placed in a URL. **Lock** clears it; restarting
-the studio asks for it again. Back up the encrypted wallet file; a backup without the
+the studio asks for it again. Memory zeroization is best effort in the Node and browser
+runtimes; short-lived decrypted buffers are cleared after use where the runtime permits. Back up the encrypted wallet file; a backup without the
 password is useless, and a backup with the password is a live secret.
 
 ## Connect MetaMask or Brave (read-only)
@@ -45,8 +48,9 @@ The connection is **read-only**. rholo's D-1 deploy signature is DER secp256k1 o
 BLAKE2b-256 of a genesis-bound preimage; MetaMask and Brave produce EIP-191/712 signatures
 instead, so they cannot sign a rholo deploy or move REV. Deploying still requires the
 encrypted local wallet. If you want the connected account to deploy, export its private
-key from the extension once and import it; the import verifies that the key derives the
-connected address before it replaces the wallet.
+key from the extension once and import it; the sign-in handoff verifies that the key derives
+the tenant address before it replaces the wallet. A manual `/import` does not compare the
+key against a separately connected browser account.
 
 ## Generated test wallet and backup
 

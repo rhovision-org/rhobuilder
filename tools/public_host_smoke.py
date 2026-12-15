@@ -124,6 +124,7 @@ def environ_has_sentinel(pid: int) -> str | None:
 
 class MockIdp(http.server.BaseHTTPRequestHandler):
     identities: dict[str, dict] = {}
+    clients: dict[str, str] = {}
 
     def log_message(self, *_args):  # noqa: D401
         return
@@ -146,6 +147,15 @@ class MockIdp(http.server.BaseHTTPRequestHandler):
             return
         if not (params.get("code_verifier") or [""])[0]:
             self.reply(400, {"error": "missing_verifier"})
+            return
+        client_id = (params.get("client_id") or [""])[0]
+        client_secret = (params.get("client_secret") or [""])[0]
+        redirect_uri = (params.get("redirect_uri") or [""])[0]
+        if not client_id or not client_secret or not redirect_uri:
+            self.reply(400, {"error": "invalid_client"})
+            return
+        if self.clients.get(client_id) != client_secret:
+            self.reply(401, {"error": "invalid_client"})
             return
         self.reply(200, {"access_token": code, "token_type": "bearer"})
 
@@ -391,6 +401,12 @@ def launch_instance(user: str, base: Path, port: int, binary: Path, environment:
         }
     )
     env.update(SENTINEL_KEYS)
+    legacy = home / ".credentials.yaml"
+    legacy.write_text(
+        "version: 1\nrefs:\n  DEEPSEEK_API_KEY: smoke-legacy-provider-canary\nrecords: {}\n",
+        encoding="utf-8",
+    )
+    legacy.chmod(0o600)
     command = [
         str(ROOT / "deploy/hosting/run.sh"),
         sys.executable,
@@ -537,6 +553,7 @@ def main(argv=None) -> int:
     logs: list[Path] = []
     idp_server = None
     try:
+        MockIdp.clients = {"smoke-client": "c" * 32}
         MockIdp.identities = {
             "alice": {
                 "provider": "github",
@@ -579,6 +596,15 @@ def main(argv=None) -> int:
                 print(detail, file=sys.stderr)
                 return 1
             launch_urls[user] = url
+            credential_text = (instance["home"] / ".credentials.yaml").read_text(
+                encoding="utf-8", errors="replace"
+            )
+            if "smoke-legacy-provider-canary" in credential_text or "DEEPSEEK_API_KEY" in credential_text:
+                print(
+                    f"public-host-smoke: fail: {user} legacy provider key was not purged",
+                    file=sys.stderr,
+                )
+                return 1
             descendants_found = descendants(instance["proc"].pid)
             dsh_pids = []
             for pid in descendants_found:
@@ -767,15 +793,26 @@ def main(argv=None) -> int:
                         file=sys.stderr,
                     )
                     return 1
-            credential_store = str(document.get("credentialStore", ""))
-            if str(instances[user]["home"]) not in credential_store:
+            if document.get("memoryCredentials") is not True:
                 print(
-                    f"public-host-smoke: fail: {user} credentialStore {credential_store!r} is not in their home",
+                    f"public-host-smoke: fail: {user} catalog does not advertise memory-only provider credentials",
                     file=sys.stderr,
                 )
                 return 1
-        if catalogs["alice"].get("credentialStore") == catalogs["bob"].get("credentialStore"):
-            print("public-host-smoke: fail: users share a credential store", file=sys.stderr)
+            if document.get("credentialStore") != "process memory only":
+                print(
+                    f"public-host-smoke: fail: {user} credentialStore={document.get('credentialStore')!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            if document.get("storedKeyRefs") != []:
+                print(
+                    f"public-host-smoke: fail: {user} storedKeyRefs={document.get('storedKeyRefs')!r}",
+                    file=sys.stderr,
+                )
+                return 1
+        if catalogs["alice"].get("dshHome") == catalogs["bob"].get("dshHome"):
+            print("public-host-smoke: fail: users share a DSH home", file=sys.stderr)
             return 1
         if catalogs["alice"].get("workspace") == catalogs["bob"].get("workspace"):
             print("public-host-smoke: fail: users share a workspace", file=sys.stderr)
@@ -824,7 +861,7 @@ def main(argv=None) -> int:
                         "oauth control plane login",
                         "auth entry routes render actionable pages",
                         "browser renders actionable auth pages",
-                        "distinct homes and credential stores",
+                        "distinct homes and memory-only provider credentials",
                         "sign-out isolation",
                     ],
                 },

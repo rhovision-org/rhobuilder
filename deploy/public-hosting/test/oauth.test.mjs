@@ -31,6 +31,27 @@ test("config rejects unsafe public URLs, listeners, secrets and missing provider
   assert.throws(() => normalizeConfig(baseRaw({ oauth: {} })), /at least one OAuth/);
 });
 
+test("environment variables are not accepted as secret fallbacks", () => {
+  const raw = baseRaw({ sessionSecret: undefined });
+  delete raw.sessionSecret;
+  assert.throws(
+    () =>
+      normalizeConfig(raw, {
+        RHOBUILDER_PUBLIC_SESSION_SECRET: "x".repeat(64),
+        RHOBUILDER_PUBLIC_GITHUB_CLIENT_SECRET: "y".repeat(32),
+      }),
+    /missing sessionSecretFile/,
+  );
+  const secretless = baseRaw({ oauth: { github: { clientId: "gh-id" } } });
+  assert.throws(
+    () =>
+      normalizeConfig(secretless, {
+        RHOBUILDER_PUBLIC_GITHUB_CLIENT_SECRET: "y".repeat(32),
+      }),
+    /missing clientSecretFile/,
+  );
+})
+
 test("config normalizes public authority, secure cookies and OAuth defaults", () => {
   const config = normalizeConfig(baseRaw());
   assert.equal(config.authority, "studio.example.com");
@@ -50,7 +71,6 @@ test("PKCE and the authorization URL carry the required OAuth parameters", () =>
   const href = authorizationUrl(config.oauth.github, {
     state: "state-1",
     challenge,
-    nonce: "n",
   });
   const url = new URL(href);
   assert.equal(url.origin + url.pathname, "https://github.com/login/oauth/authorize");
@@ -64,7 +84,7 @@ test("PKCE and the authorization URL carry the required OAuth parameters", () =>
 });
 
 test("GitHub exchange verifies the code and requires a verified email", async () => {
-  const idp = await startMockIdp();
+  const idp = await startMockIdp({ clients: { "gh-id": "gh-secret" } });
   try {
     const config = normalizeConfig(
       baseRaw({
@@ -92,6 +112,10 @@ test("GitHub exchange verifies the code and requires a verified email", async ()
       exchangeCode(provider, { code: "bad", verifier: "verifier" }),
       (error) => error instanceof OAuthError && error.code === "token_exchange",
     );
+    await assert.rejects(
+      exchangeCode({ ...provider, clientSecret: "wrong-secret" }, { code: "good", verifier: "verifier" }),
+      (error) => error instanceof OAuthError && error.code === "token_exchange",
+    );
 
     idp.state.identity.emailVerified = false;
     await assert.rejects(
@@ -104,7 +128,7 @@ test("GitHub exchange verifies the code and requires a verified email", async ()
 });
 
 test("Google identity preserves the verified flag", async () => {
-  const idp = await startMockIdp();
+  const idp = await startMockIdp({ clients: { "g-id": "g-secret" } });
   try {
     const config = normalizeConfig(
       baseRaw({

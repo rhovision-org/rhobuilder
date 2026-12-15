@@ -96,7 +96,8 @@ not as the normal start path.
 ## Providers
 
 On first start, if no route can serve a request, the setup dialog opens. Choose a provider;
-its endpoint is prefilled. Paste the key; it goes to the DSH credential store. A key
+its endpoint is prefilled. Paste the key; it is held in process memory only and is not
+written to disk or browser storage. A key
 already stored may be left blank; the primary button then reads **Save … settings**. A
 successful save shows a notice, and if the wallet still needs a step the dialog says so
 instead of silently staying open. The composer stays blocked until a model is routable, and

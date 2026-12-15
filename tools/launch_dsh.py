@@ -27,10 +27,12 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import uuid
 from dataclasses import dataclass
@@ -329,11 +331,16 @@ def child_env(args: argparse.Namespace, mode: str) -> dict[str, str]:
         "RHOBUILDER_WORKSPACE",
         str(Path(workspace).expanduser().resolve()) if workspace else str(ROOT),
     )
-    if getattr(args, "hosted", False):
-        # A hosted instance reads keys only from its own per-user DSH home. Scrubbing here
-        # is defence in depth: prepare_hosted already removed them from this process.
-        for ref in getattr(args, "hosted_env_refs", HOSTED_ENV_REFS):
+    if getattr(args, "hosted", False) or mode == "web":
+        # Interactive web credentials resolve only from the in-process memory seam. Do not
+        # let provider refs linger in the DSH child environment (defence in depth for
+        # hosted, and the local interactive boundary as well).
+        refs = getattr(args, "hosted_env_refs", None) or getattr(
+            args, "provider_env_refs", HOSTED_ENV_REFS
+        )
+        for ref in refs:
             env.pop(ref, None)
+    if getattr(args, "hosted", False):
         env["RHOBUILDER_HOSTED"] = "1"
     env["RHOBUILDER_ENVIRONMENT"] = environment_of(args)
     return env
@@ -584,6 +591,74 @@ def stored_key_refs(home: Path) -> set[str]:
             if name:
                 refs.add(name)
     return refs
+
+
+def purge_provider_refs(home: Path, refs: set[str]) -> list[str]:
+    """Remove provider refs from the DSH credential file without reading their values.
+
+    Preserves the version, unrelated refs and record entries. Returns the ref names removed.
+    """
+    path = home / ".credentials.yaml"
+    if not path.is_file() or not refs:
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except OSError:
+        return []
+    out: list[str] = []
+    removed: list[str] = []
+    in_refs = False
+    refs_entries = 0
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if stripped and not stripped.startswith("#") and indent == 0:
+            key = line.split(":", 1)[0].strip()
+            in_refs = key == "refs"
+            if in_refs:
+                refs_section_index = len(out)
+            out.append(line)
+            index += 1
+            continue
+        if in_refs and stripped and indent == 2:
+            name = line.split(":", 1)[0].strip().strip("\"'")
+            if name in refs:
+                removed.append(name)
+                index += 1
+                while index < len(lines):
+                    nxt = lines[index]
+                    if not nxt.strip() or nxt.lstrip().startswith("#"):
+                        index += 1
+                        continue
+                    next_indent = len(nxt) - len(nxt.lstrip(" "))
+                    if next_indent <= 2:
+                        break
+                    index += 1
+                continue
+            refs_entries += 1
+        out.append(line)
+        index += 1
+    if not removed:
+        return []
+    if refs_entries == 0:
+        for i in range(len(out) - 1, -1, -1):
+            if out[i].split(":", 1)[0].strip() == "refs" and not out[i].startswith((" ", "\t")):
+                del out[i]
+                break
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    try:
+        temporary.write_text("".join(out), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        return []
+    return sorted(removed)
 
 
 def dotenv_refs(*paths: Path) -> set[str]:
@@ -916,6 +991,16 @@ def key_warning(
                 "start (the endpoint is filled in automatically)"
             )
         key_env = args.api_key_env or str(meta["api_key_env"])
+    if not headless:
+        return (
+            "provider keys are entered in the studio and held in process memory only; "
+            "the setup dialog will ask for a key on start"
+        )
+    if not getattr(args, "provider_key_source", None):
+        return (
+            "headless launches require an explicit --provider-key-source env:NAME, fd:N or "
+            "stdin; implicit env/.env/credential-file keys are not used"
+        )
     if key_present(key_env, home) if home is not None else bool(os.environ.get(key_env)):
         return None
     if headless:
@@ -1209,8 +1294,11 @@ def _hierarchy_presets(
     return [planner_row, *lead_rows, *specialist_rows]
 
 
-def _plugin_row(rhobuilder: Command, config: dict[str, Any]) -> dict[str, Any]:
+def _plugin_row(
+    args: argparse.Namespace, rhobuilder: Command, config: dict[str, Any]
+) -> dict[str, Any]:
     index = ROOT / "agents" / "deepseek" / "plugin" / "index.js"
+    workspace = workspace_path(args)
     return {
         "id": "rhobuilder-tools",
         "name": str(index.resolve()),
@@ -1221,6 +1309,15 @@ def _plugin_row(rhobuilder: Command, config: dict[str, Any]) -> dict[str, Any]:
             "timeoutMs": int(config["plugin"]["timeout_ms"]),
             "maxOutputBytes": int(config["plugin"]["max_output_bytes"]),
             "registry": str((ROOT / "registry").resolve()),
+            "workspace": str(workspace if workspace else ROOT),
+            "dshHome": str(home_path(args)),
+            "providerRefs": sorted(
+                _provider_key_refs(config)
+                | ({getattr(args, "credential_ref")} if getattr(args, "credential_ref", None) else set())
+            ),
+            "memoryCredentials": True,
+            "credentialRef": getattr(args, "credential_ref", None),
+            "credentialSocket": getattr(args, "credential_socket", None),
         },
     }
 
@@ -1474,6 +1571,7 @@ def _ui_row(
             "dshHomePath": str(home),
             "credentialStore": display_path(home / ".credentials.yaml"),
             "storedKeyRefs": sorted(stored_key_refs(home)),
+            "memoryCredentials": getattr(args, "mode", "web") == "web",
             "wallet": {
                 "path": display_path(wallet),
                 "pathAbsolute": str(wallet),
@@ -1540,7 +1638,7 @@ def build_overlay(
     rhobuilder: Command,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    inserts: list[dict[str, Any]] = [_plugin_row(rhobuilder, config)]
+    inserts: list[dict[str, Any]] = [_plugin_row(args, rhobuilder, config)]
     ui_enabled = args.mode == "web" and not getattr(args, "no_ui", False)
     if ui_enabled:
         inserts.append(_ui_row(args, rhobuilder, config))
@@ -2263,10 +2361,19 @@ def _probe_mcp(args: argparse.Namespace, config: dict[str, Any]) -> Check | None
     return Check("mcp", "ok", f"{tools} tools")
 
 
-def _probe_providers(config: dict[str, Any], home: Path | None = None) -> Check:
+def _probe_providers(
+    config: dict[str, Any], home: Path | None = None, memory_only: bool = False
+) -> Check:
     providers = config.get("providers", {})
     if not isinstance(providers, dict) or not providers:
         return Check("providers", "warn", "no [providers.*] table in harness.toml")
+    if memory_only:
+        return Check(
+            "providers",
+            "warn",
+            f"{len(providers)} declared; interactive keys are held in process memory only",
+            "Enter the key in the studio setup dialog; it is cleared on restart, lock, or leaving the studio",
+        )
     available = available_providers(config, home)
     if available:
         return Check(
@@ -2304,29 +2411,32 @@ def _probe_key(
             if isinstance(meta, dict):
                 key_env = key_env or str(meta["api_key_env"])
         key_env = key_env or "DEEPSEEK_API_KEY"
-    if key_present(key_env, home) if home is not None else bool(os.environ.get(key_env)):
-        return Check("api-key", "ok", f"{key_env} is set")
-    others = other_key_homes(args, config, home) if home is not None and config else []
-    legacy_hint = (
-        f"a key is stored in {display_path(others[0])}; re-enter it in Studio -> Providers "
-        f"or relaunch with --dsh-home {others[0]}"
-        if others
-        else ""
-    )
     if getattr(args, "mode", "web") == "web":
         return Check(
             "api-key",
             "warn",
-            f"{key_env} is not set; the studio setup dialog will ask",
-            legacy_hint
-            or "Choose a provider and paste its key on start, or use Studio -> Providers; read-only checks still work",
+            f"{key_env} is not loaded; the studio setup dialog will ask",
+            "Provider keys are held in process memory only for an interactive studio; enter one in Studio -> Providers",
         )
-    return Check(
-        "api-key",
-        "setup",
-        f"{key_env} is not set; {provider_hint}",
-        legacy_hint or f"Export {key_env} or use Studio -> Providers to save it",
-    )
+    source = getattr(args, "provider_key_source", None)
+    if not source:
+        return Check(
+            "api-key",
+            "setup",
+            f"{key_env} needs an explicit launch source",
+            "Use --provider-key-source env:NAME, fd:N or stdin; implicit env/.env/credential-file keys are refused",
+        )
+    if source.startswith("env:"):
+        name = source[4:].strip()
+        if not name or not os.environ.get(name):
+            return Check(
+                "api-key",
+                "setup",
+                f"{name or 'the selected variable'} is not set for --provider-key-source",
+                "Export the named key for this command or use --provider-key-source fd:N/stdin",
+            )
+        return Check("api-key", "ok", f"{name} will be read once at launch")
+    return Check("api-key", "ok", f"provider key will be read at launch from {source}")
 
 
 def _probe_wallet(args: argparse.Namespace) -> Check:
@@ -2354,7 +2464,7 @@ def run_checks(args: argparse.Namespace, config: dict[str, Any]) -> list[Check]:
     checks.append(Check("skills", status, detail, "A launch exports the curated skills"))
     checks.append(_probe_registry(args))
     checks.append(_probe_templates(args))
-    checks.append(_probe_providers(config, home))
+    checks.append(_probe_providers(config, home, getattr(args, "mode", "web") == "web"))
     checks.append(
         _probe_tool(
             "cargo",
@@ -2548,6 +2658,160 @@ def _ensure_docs(args: argparse.Namespace) -> None:
         print(f"launch_dsh: docs build failed; the Docs fallback stays active: {detail}", file=sys.stderr)
 
 
+def _provider_key_ref_for_source(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> str | None:
+    if getattr(args, "base_url", None):
+        return str(args.api_key_env or "RHOBUILDER_DSH_API_KEY")
+    _, ref = selected_key_ref(args, config)
+    return ref
+
+
+def start_credential_socket(secret: str) -> dict[str, Any]:
+    """Serve one secret over a private Unix socket until the DSH plugin connects."""
+    directory = tempfile.mkdtemp(prefix="rhobuilder-cred-")
+    os.chmod(directory, 0o700)
+    path = os.path.join(directory, "credential.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    os.chmod(path, 0o600)
+    server.listen(1)
+    server.settimeout(120)
+
+    def serve() -> None:
+        try:
+            connection, _ = server.accept()
+            try:
+                connection.sendall((secret + "\n").encode("utf-8"))
+            finally:
+                connection.close()
+        except OSError:
+            pass
+        finally:
+            try:
+                server.close()
+            except OSError:
+                pass
+            shutil.rmtree(directory, ignore_errors=True)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return {"path": path, "thread": thread, "directory": directory, "server": server}
+
+
+def close_credential_channel(channel: dict[str, Any] | None) -> None:
+    if not channel:
+        return
+    try:
+        channel["server"].close()
+    except OSError:
+        pass
+    shutil.rmtree(channel["directory"], ignore_errors=True)
+
+
+APPROVAL_FIELDS = (
+    "Change ID",
+    "Risk class",
+    "KS invariants",
+    "Rollout flag",
+    "Evidence",
+    "Rollback",
+    "Residual risk",
+    "Owners and roles",
+    "Security approval",
+    "Release approval",
+    "Review date",
+    "Expiry",
+)
+
+
+def validate_provider_key_approval(path_value: str | None) -> str | None:
+    if not path_value:
+        return "hosted provider-key sources require --provider-key-approval <record>"
+    path = Path(path_value).expanduser()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"cannot read provider-key approval record: {exc}"
+    missing = [field for field in APPROVAL_FIELDS if f"{field}:" not in text]
+    if missing:
+        return "provider-key approval record is missing: " + ", ".join(missing)
+    if "Credential-affecting" not in text and "Invariant-weakening" not in text:
+        return "provider-key approval record needs a credential-affecting or invariant-weakening risk class"
+    return None
+
+
+def prepare_provider_key_source(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
+    """Read an explicitly requested launch-time provider key into a one-shot socket.
+
+    Returns (ref, channel, error). The secret is never placed in argv, environment or files.
+    """
+    source = getattr(args, "provider_key_source", None)
+    if not source:
+        if getattr(args, "mode", "web") == "headless":
+            return None, None, "--headless requires --provider-key-source env:NAME|fd:N|stdin"
+        return None, None, None
+    ref = _provider_key_ref_for_source(args, config)
+    if not ref:
+        return None, None, "no provider key ref is configured for this launch"
+    secret = ""
+    try:
+        if source.startswith("env:"):
+            name = source[4:].strip()
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                return None, None, "--provider-key-source env:NAME needs a valid environment name"
+            secret = os.environ.get(name, "")
+            os.environ.pop(name, None)
+        elif source.startswith("fd:"):
+            try:
+                fd = int(source[3:])
+            except ValueError:
+                return None, None, "--provider-key-source fd:N needs an integer descriptor"
+            if fd < 0:
+                return None, None, "--provider-key-source fd:N needs a non-negative descriptor"
+            chunks: list[bytes] = []
+            total = 0
+            try:
+                while total <= 65_536:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                secret = b"".join(chunks).decode("utf-8", "replace")
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                for chunk in chunks:
+                    # Python bytes are immutable; drop references promptly.
+                    pass
+        elif source == "stdin":
+            secret = sys.stdin.readline(65_537)
+        else:
+            return None, None, "--provider-key-source must be env:NAME, fd:N or stdin"
+    except OSError as exc:
+        return None, None, f"cannot read provider key source: {exc}"
+    secret = secret.strip("\r\n")
+    if not secret:
+        return None, None, "provider key source returned an empty value"
+    if len(secret) > 65_536:
+        return None, None, "provider key source value is too large"
+    if getattr(args, "hosted", False) or environment_of(args) != "local":
+        approval_error = validate_provider_key_approval(
+            getattr(args, "provider_key_approval", None)
+        )
+        if approval_error:
+            return None, None, approval_error
+    channel = start_credential_socket(secret)
+    args.credential_ref = ref
+    args.credential_socket = channel["path"]
+    return ref, channel, None
+
+
 def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     path_error = explicit_path_error(args)
     if path_error:
@@ -2600,6 +2864,13 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     if workspace.changed:
         print(f"launch_dsh: {workspace.detail}")
     _ensure_docs(args)
+    credential_channel: dict[str, Any] | None = None
+    if not getattr(args, "dry_run", False):
+        _, credential_channel, source_error = prepare_provider_key_source(args, config)
+        if source_error:
+            close_credential_channel(credential_channel)
+            print(f"launch_dsh: {source_error}", file=sys.stderr)
+            return 2
 
     try:
         overlay = build_overlay(args, config, rhobuilder)
@@ -2626,6 +2897,24 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
         print(f"# argv: {argv}", file=sys.stderr)
         print(f"# skills: {written}", file=sys.stderr)
         return 0
+    if args.mode == "web":
+        refs = set(getattr(args, "provider_env_refs", []))
+        removed = purge_provider_refs(home, refs)
+        if removed:
+            print(
+                "launch_dsh: removed legacy provider keys from the DSH credential file ("
+                + ", ".join(removed)
+                + "); rotate them at the provider and re-enter the new key in the studio",
+                file=sys.stderr,
+            )
+        env_refs = sorted(refs & dotenv_refs(Path.cwd() / ".env", home / ".env"))
+        if env_refs:
+            print(
+                "launch_dsh: interactive studio ignores provider keys in .env ("
+                + ", ".join(env_refs)
+                + "); remove them from .env and rotate if they were exposed",
+                file=sys.stderr,
+            )
     # A hosted instance runs from its own workspace so DSH's project `.env` fallback can
     # never pick up a key from the shared checkout.
     cwd = (
@@ -2638,6 +2927,10 @@ def _launch(args: argparse.Namespace, config: dict[str, Any]) -> int:
     except OSError as exc:
         print(f"launch_dsh: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if credential_channel is not None:
+            credential_channel["thread"].join(timeout=2)
+            close_credential_channel(credential_channel)
     return proc.returncode
 
 
@@ -2679,6 +2972,19 @@ def parser() -> argparse.ArgumentParser:
         default="openai-completions",
     )
     p.add_argument("--api-key-env", default=None)
+    p.add_argument(
+        "--provider-key-source",
+        default=os.environ.get("RHOBUILDER_PROVIDER_KEY_SOURCE") or None,
+        help=(
+            "explicit launch-time provider key source for headless or policy-gated hosted "
+            "launches: env:NAME, fd:N or stdin (never argv/env in the DSH child)"
+        ),
+    )
+    p.add_argument(
+        "--provider-key-approval",
+        default=os.environ.get("RHOBUILDER_PROVIDER_KEY_APPROVAL") or None,
+        help="changes/security record approving a hosted persistent provider-key source",
+    )
     p.add_argument("--reasoning-effort", choices=["off", "low", "high", "max"], default=None)
     p.add_argument(
         "--skills",
@@ -2780,6 +3086,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         args.mode = "web"
     config = load_config()
+    args.provider_env_refs = sorted(_provider_key_refs(config))
     if args.skills is None:
         default_mode = _default_work_mode(args, config)
         mode_meta = config.get("modes", {}).get(default_mode, {})

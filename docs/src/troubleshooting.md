@@ -65,7 +65,7 @@ check did not execute.
 | `/docs` shows “The manual is not built” | `docs/book/index.html` is missing and mdBook was unavailable at launch. | Run `make docs` (requires mdBook) or use a release tarball, which ships the built book. |
 | `/docs` asks you to reopen from the studio | The docs route is behind the studio browser token. | Use the **Docs** button or the launch URL; the page is not public. |
 | Hosted launch exits 2 | `--hosted` was used without explicit `--dsh-home`/`--workspace`, a path is owned by another user, or a wildcard `--host` was requested. | Pass the user's own home and workspace, bind `127.0.0.1`, and let the TLS proxy listen publicly. See [Hosting on a server](hosting.md). |
-| Hosted instance says no key although a server key is exported | Hosted mode strips declared provider key refs from the child environment. | Enter the key in that user's setup dialog; it is stored only in their own 0600 credential store. |
+| Hosted instance says no key although a server key is exported | Hosted mode strips declared provider key refs from the child environment. | Enter the key in that user's setup dialog; it is held only in their studio process memory and requires re-entry after a restart. |
 | Proxy returns 403/401 after login | The proxy rewrote `Host`/`Origin`, or the authority is missing from `--trusted-host`. | Preserve the browser-visible `Host` and pass the same authority as `--trusted-host`. |
 
 ## Studio session and connection

@@ -20,16 +20,13 @@ const PROVIDER_DEFAULTS = {
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function secretValue(raw, inlineKey, fileKey, envKey, env) {
+function secretValue(raw, inlineKey, fileKey) {
   if (typeof raw[inlineKey] === "string" && raw[inlineKey].length > 0) {
     return raw[inlineKey];
   }
   const file = raw[fileKey];
   if (typeof file === "string" && file.length > 0) {
     return readFileSync(file, "utf8").trim();
-  }
-  if (envKey && typeof env[envKey] === "string" && env[envKey].length > 0) {
-    return env[envKey].trim();
   }
   throw new Error(`public config: missing ${fileKey} or ${inlineKey}`);
 }
@@ -78,13 +75,7 @@ export function normalizeConfig(raw, env = process.env) {
     throw new Error("public config: publicUrl must be an origin without a path prefix");
   }
   const listen = parseListen(raw.listen);
-  const sessionSecret = secretValue(
-    raw,
-    "sessionSecret",
-    "sessionSecretFile",
-    "RHOBUILDER_PUBLIC_SESSION_SECRET",
-    env,
-  );
+  const sessionSecret = secretValue(raw, "sessionSecret", "sessionSecretFile");
   if (sessionSecret.length < 32) {
     throw new Error("public config: session secret must be at least 32 characters");
   }
@@ -93,13 +84,7 @@ export function normalizeConfig(raw, env = process.env) {
   for (const [name, defaults] of Object.entries(PROVIDER_DEFAULTS)) {
     const row = raw.oauth?.[name];
     if (!row || typeof row !== "object" || !row.clientId) continue;
-    const clientSecret = secretValue(
-      row,
-      "clientSecret",
-      "clientSecretFile",
-      `RHOBUILDER_PUBLIC_${name.toUpperCase()}_CLIENT_SECRET`,
-      env,
-    );
+    const clientSecret = secretValue(row, "clientSecret", "clientSecretFile");
     oauth[name] = {
       name,
       clientId: String(row.clientId),

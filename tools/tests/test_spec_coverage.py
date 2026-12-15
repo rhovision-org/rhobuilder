@@ -65,11 +65,13 @@ class SpecCoverageTests(unittest.TestCase):
             ],
         }
         protocols = {"schema": "rhobuilder.spec-ledger/v1", "domain": "protocols", "claims": []}
+        security = {"schema": "rhobuilder.spec-ledger/v1", "domain": "security", "claims": []}
         for name, value in (
             ("sources.json", sources),
             ("checks.json", checks),
             ("interfaces.json", interfaces),
             ("protocols.json", protocols),
+            ("security.json", security),
         ):
             (base / "spec" / name).write_text(json.dumps(value, indent=2), encoding="utf-8")
         self.write_page(base)

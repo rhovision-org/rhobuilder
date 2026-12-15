@@ -33,6 +33,7 @@ DIRS = [
     "fixtures",
     "deploy",
     "state",
+    "changes",
     "docs/src",
     "docs/book",
 ]

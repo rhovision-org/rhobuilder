@@ -2,6 +2,7 @@
 # Internal public-hosting runtime: validate the prepared config and run the control plane.
 # Invoked by rhobuilder-public.service and the deploy-public.sh health path, not by operators.
 set -euo pipefail
+ulimit -c 0 2>/dev/null || true
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 CONFIG=${RHOBUILDER_PUBLIC_CONFIG:-/etc/rhobuilder/public.json}

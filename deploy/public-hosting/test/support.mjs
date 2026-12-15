@@ -67,7 +67,7 @@ export function setCookieHeader(setCookie, name) {
   return list.find((raw) => String(raw).startsWith(`${name}=`)) || "";
 }
 
-export async function startMockIdp() {
+export async function startMockIdp({ clients = { "github-client": "github-secret", "google-client": "google-secret" } } = {}) {
   const state = {
     identity: {
       provider: "github",
@@ -95,10 +95,16 @@ export async function startMockIdp() {
       if (state.tokenError || params.get("code") === "bad") {
         return reply(400, { error: "invalid_grant", error_description: "bad code" });
       }
-      if (!params.get("code_verifier") || params.get("code_challenge_method")) {
-        // The token request never carries code_challenge_method; verifier must be present.
-      }
       if (!params.get("code_verifier")) return reply(400, { error: "no_verifier" });
+      const clientId = params.get("client_id") || "";
+      const clientSecret = params.get("client_secret") || "";
+      const redirectUri = params.get("redirect_uri") || "";
+      if (!clientId || !clientSecret || !redirectUri) {
+        return reply(400, { error: "invalid_client", error_description: "missing client details" });
+      }
+      if (clients[clientId] !== clientSecret) {
+        return reply(401, { error: "invalid_client", error_description: "wrong client secret" });
+      }
       return reply(200, { access_token: "test-access-token", token_type: "bearer" });
     }
     if (req.url === "/user") {

@@ -2,6 +2,7 @@
 # Start a local, single-user rhobuilder studio on this machine. This command is
 # foreground-only and unprivileged; public servers use deploy-public.sh instead.
 set -euo pipefail
+ulimit -c 0 2>/dev/null || true
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

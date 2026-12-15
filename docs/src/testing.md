@@ -15,6 +15,8 @@ the generated project also runs.
 | Studio UI | `make ui-test` | host routes, save containment, slots and vm-rendered components |
 | Access intent | `make access-intent-check` | schema, every studio route and CLI command surface, `@access` bindings, rendered page and nonzero counts |
 | Specification coverage | `make spec-check` | file classification, claim-to-owner/test/gap bindings, check catalog and generated coverage page |
+| Security change control | `make security-change-check` | sensitive-path diffs require a `changes/security/` record with roles, risk, evidence, rollback and residual risk |
+| Key boundary (real DSH) | `make security-real` / `key-boundary-smoke` | real pinned DSH memory-only launch key, no canary in files/env/logs/catalog and bash sandbox hides the parent process |
 | Public hosting | `make public-host-ci` | OAuth control-plane unit/process/artifact contracts, helper and launcher checks, access intent and doc claims |
 | Public hosting (real DSH) | `make public-host-smoke` (`--require` in CI) | two real hosted instances + control plane: launch, cookie exchange, env fields, isolation, scrubbed keys |
 | Access suites | `make access-test` | intent + agent rules + fake network matrix + generated template + public-host tests |

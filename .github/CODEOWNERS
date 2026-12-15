@@ -1,2 +1,15 @@
 # Default owner and originator.
 * @PatrickMockridge
+
+# Security-sensitive user-key and trust-boundary surfaces. Changes need a
+# changes/security/ record and independent security/release approval.
+/agents/deepseek/ui/ @PatrickMockridge
+/tools/launch_dsh.py @PatrickMockridge
+/deploy/ @PatrickMockridge
+/crates/rhobuilder-chain/ @PatrickMockridge
+/crates/rhobuilder-cli/ @PatrickMockridge
+/spec/ @PatrickMockridge
+/state/ @PatrickMockridge
+/access/ @PatrickMockridge
+/gates/ @PatrickMockridge
+/.github/workflows/ @PatrickMockridge
