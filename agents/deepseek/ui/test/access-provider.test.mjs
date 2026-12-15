@@ -78,7 +78,7 @@ function remote({ saved, mutations, credentials, groupsAfterSave = true }) {
   }
 }
 
-function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAfterSave = true } = {}) {
+function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAfterSave = true, memoryCredentials = false } = {}) {
   const mutations = []
   const credentials = []
   let catalogAttempts = 0
@@ -90,7 +90,7 @@ function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAf
       if (catalogAttempts === 1 && catalogOk === 'retry-once') {
         return response({ error: 'declarations unavailable' }, 500)
       }
-      return response({ providers: [PROVIDER] })
+      return response({ providers: [PROVIDER], memoryCredentials })
     }
     if (text.includes('/rhobuilder/api/wallet?')) {
       return saved.value
@@ -152,6 +152,26 @@ test('setup gate saves a provider key and closes when both paths are ready', asy
   assert.equal(env.mutations.length, 1, 'settings.mutate must run exactly once')
   assert.deepEqual(env.credentials, [['DEEPSEEK_API_KEY', 'sk-test-key']])
   assert.equal(dialog(root), null, 'setup must close once the provider and wallet are ready')
+})
+
+test('memory credential mode explains process-only storage and never uses browser storage', async () => {
+  const env = setupEnvironment({ memoryCredentials: true })
+  const root = env.client.render(env.setup.component)
+  await settle(root)
+  assert.match(root.text(), /held only in this studio process/i)
+  assert.match(root.text(), /never written to disk or browser storage/i)
+  const key = input(root, (props) => String(props.placeholder || '').includes('Paste the provider key'))
+  assert.ok(key, 'the API key field must render')
+  await root.act(async () => {
+    key.props.onChange({ target: { value: 'sk-memory-key' } })
+  })
+  const submit = root.button('Connect DeepSeek')
+  assert.ok(submit, 'the provider save action must render')
+  await root.act(async () => {
+    submit.props.onClick()
+  })
+  assert.deepEqual(env.credentials, [['DEEPSEEK_API_KEY', 'sk-memory-key']])
+  assert.equal(typeof globalThis.localStorage, 'undefined')
 })
 
 // @access:T-PROV-2

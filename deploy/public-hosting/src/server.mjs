@@ -1,6 +1,7 @@
 // rhobuilder-public control plane: OAuth sign-in at one origin, per-user isolated DSH
-// instances, same-origin HTTP/WebSocket proxying. No provider keys or wallet passwords pass
-// through this process; each user's DSH instance owns its own home and workspace.
+// instances, same-origin HTTP/WebSocket proxying. Provider keys and wallet passwords
+// transit proxied request bodies in memory but are never persisted, logged or retained;
+// each user's DSH instance owns its own home and workspace.
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
@@ -364,17 +365,15 @@ export function createPublicServer(options) {
           return;
         }
         const state = randomToken(24);
-        const nonce = randomToken(16);
         const { verifier, challenge } = pkcePair();
         const next = sanitizeNext(url.searchParams.get("next"));
         oauthStates.set(state, {
           provider: providerName,
           verifier,
-          nonce,
           next,
           expiresAt: now() + config.oauthStateTtlMs,
         });
-        const href = authorizationUrl(provider, { state, challenge, nonce });
+        const href = authorizationUrl(provider, { state, challenge });
         redirect(res, href, {
           "set-cookie": stateCookie.issue(`${providerName}:${state}`, {
             secure: config.secureCookies,

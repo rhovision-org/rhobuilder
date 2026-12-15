@@ -25,6 +25,11 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { runBridge } from '../plugin/bridge.js'
+import {
+  clearMemoryCredentials,
+  installMemoryCredentials,
+  memoryCredentialState,
+} from '../plugin/credentials.js'
 import { createWalletSession } from './wallet-session.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -34,7 +39,7 @@ const API = '/rhobuilder/api'
 const execFileAsync = promisify(execFile)
 
 export const name = 'rhobuilder-ui'
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'connection', 'credentials']
 
 let readinessCache = { at: 0, key: '', value: null }
 let readinessInFlight = null
@@ -464,6 +469,8 @@ function studioCapabilities(ctx, config) {
 }
 
 function studioCatalog(ctx, config) {
+  const memory = memoryCredentialState()
+  const memoryStore = memory.enabled === true
   return {
     schema: 'rhobuilder.studio-catalog/v1',
     workspace: config?.workspace || ROOT,
@@ -479,8 +486,18 @@ function studioCatalog(ctx, config) {
     wallet: walletPublic(config),
     ...(config?.tenant ? { tenant: config.tenant } : {}),
     dshHome: config?.dshHome || '',
-    credentialStore: config?.credentialStore || '',
-    storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
+    credentialStore: memoryStore
+      ? 'process memory only'
+      : config?.credentialStore || '',
+    storedKeyRefs: memoryStore ? memory.configuredRefs : Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
+    memoryCredentials: memoryStore,
+    ...(memory.purgedRefs.length
+      ? {
+          legacyProviderKeysPurged: memory.purgedRefs,
+          legacyProviderKeyNotice:
+            'Legacy provider keys were removed from the DSH credential file; rotate them at the provider and re-enter the new key.',
+        }
+      : {}),
     ...(config?.legacyKeyHome ? { legacyKeyHome: config.legacyKeyHome } : {}),
     capabilities: studioCapabilities(ctx, config),
   }
@@ -1717,6 +1734,7 @@ async function apiHandler(req, res, ctx, config) {
     '/studio/skills',
     '/studio/bind',
     '/studio/devnet',
+    '/studio/credentials/lock',
     '/wallet/create',
     '/wallet/import',
     '/wallet/import-incoming',
@@ -1757,6 +1775,16 @@ async function apiHandler(req, res, ctx, config) {
     return
   }
   try {
+    if (path === '/studio/credentials/lock') {
+      const cleared = clearMemoryCredentials()
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-credentials/v1',
+        ok: true,
+        cleared,
+        locked: true,
+      })
+      return
+    }
     if (path === '/wallet') {
       const network = target.searchParams.get('network') || 'testnet'
       let status = { ok: true, configured: false }
@@ -2493,7 +2521,11 @@ async function apiHandler(req, res, ctx, config) {
     }
     if (path === '/studio/providers') {
       const providers = Array.isArray(config?.providers) ? config.providers : []
-      sendJson(res, 200, { schema: 'rhobuilder.studio-providers/v1', providers })
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-providers/v1',
+        providers,
+        memoryCredentials: memoryCredentialState().enabled,
+      })
       return
     }
     if (path === '/studio/catalog') {
@@ -3048,6 +3080,7 @@ function wrapAuthorizeIndex(ctx, config) {
 
 export function apply(ctx, config = {}) {
   wrapAuthorizeIndex(ctx, config)
+  installMemoryCredentials(ctx, config)
   if (typeof ctx.on === 'function') {
     ctx.on('api-session/removed', (sessionId) => {
       for (const [token, entry] of sessionPresets) {

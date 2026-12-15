@@ -1,5 +1,15 @@
 ## Summary
 
+## Security impact
+
+- Sensitive paths touched? [ ] no [ ] yes
+- Risk class (Routine / Boundary-adjacent / Credential-affecting / Invariant-weakening):
+- KS invariants affected:
+- Change record (`changes/security/...`):
+- Security reviewer:
+- Release approver:
+- Rollback and residual risk:
+
 ## Gates
 
 - [ ] `make check`
@@ -14,6 +24,7 @@
 - [ ] No live testnet deploy, or an approved campaign is linked, or the action is a
       rate-limited public-faucet request (`wallet fund --address`) with no deploy
 - [ ] No secret, keystore or funded address in the diff
+- [ ] `make security-change-check` for sensitive paths and a linked `changes/security/` record
 - [ ] No sibling repository modified
 
 ## Notes

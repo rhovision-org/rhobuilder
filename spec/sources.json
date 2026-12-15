@@ -322,6 +322,30 @@
         "interfaces"
       ],
       "generator": "tools/check_spec_coverage.py"
+    },
+    {
+      "pattern": "docs/src/key-security.md",
+      "role": "normative",
+      "domains": [
+        "security"
+      ]
+    },
+    {
+      "pattern": "docs/src/key-security-audit.md",
+      "role": "descriptive",
+      "reason": "audit record"
+    },
+    {
+      "pattern": "docs/src/security-change-process.md",
+      "role": "normative",
+      "domains": [
+        "security"
+      ]
+    },
+    {
+      "pattern": "changes/security/*.md",
+      "role": "descriptive",
+      "reason": "security change record"
     }
   ],
   "code_surfaces": [

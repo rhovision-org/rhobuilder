@@ -17,15 +17,17 @@ it never launches a studio in the foreground. The launcher exports
 the studio API reports it with the sign-in mode (`launch-link` or `oauth`). Public mode is
 the only environment that accepts many simultaneous users with different provider keys;
 see [Public multi-user hosting](public-hosting.md). DSH has one owner identity and one
-credential store per process, so all environments still isolate users by process; there is
-never a shared multi-tenant DSH process.
+credential seam per process, so all environments still isolate users by process; there is
+never a shared multi-tenant DSH process. Interactive provider keys are memory-only since
+v0.1; see [User key security](key-security.md).
 
 ## Private single-user hosting
 
 The rest of this page describes `private-hosted` mode: **one user, one process, one key**.
 Each person gets a Unix account, a dedicated rhobuilder/DSH process, a dedicated `DSH_HOME`
-and a dedicated workspace. Their provider key is stored only in their own
-`~/.dsh/.credentials.yaml` (mode 0600), exactly as it is on a laptop.
+and a dedicated workspace. Their provider key is held only in that user's studio process
+memory; the interactive studio does not write provider keys to
+`~/.dsh/.credentials.yaml`.
 
 ## Topology
 
@@ -38,7 +40,7 @@ browser --https--> nginx/Caddy (TLS, Host preserved)
              workspace=/home/alice/rhobuilder-workspace
              bind 127.0.0.1:<per-user port>
                         |
-                        +-- key entered at first run -> ~/.dsh/.credentials.yaml (0600)
+                        +-- interactive key entered at first run -> process memory only
 ```
 
 Each DSH instance binds loopback only. The reverse proxy is the public listener. DSH's
@@ -77,14 +79,18 @@ the shared checkout's `.dsh/` tree or read its `.env`. Keep the shared checkout 
 
 ## First run and the key
 
-The instance starts without a key. The setup dialog asks for a provider and key; DSH writes
-it to that user's `~/.dsh/.credentials.yaml` with mode 0600. The key is never logged,
-returned by a host route, placed in a URL or stored in the browser. Other users cannot read
-it, and their instances never use it.
+The instance starts without a key. The setup dialog asks for a provider and key; the key is
+held only in that user's studio process memory and is never logged, returned by a host
+route, written to `.credentials.yaml`, placed in a URL or stored in the browser. A restart,
+idle stop or leaving the studio requires re-entry. Other users cannot read it, and their
+instances never use it.
 
 The Studio panel marks hosted instances and names the per-instance credential-store path.
-A backup of a user's `~/.dsh` includes the 0600 key file; either back it up with per-user
-encryption or omit `.credentials.yaml` and have the user re-enter the key after restore.
+Interactive provider keys are not in `~/.dsh`; a backup contains DSH records and workspace
+data, not provider keys. Headless automation keys require an explicit
+`--provider-key-source env:NAME|fd:N|stdin`, and hosted persistent keys require a
+management-of-change approval record plus a root-owned systemd-stdin secret file; see
+[User key security](key-security.md#launch-secret-delivery-and-hosted-persistent-backend).
 
 ## Public multi-user hosting
 

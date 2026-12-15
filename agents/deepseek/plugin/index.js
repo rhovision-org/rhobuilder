@@ -6,9 +6,10 @@
 // validates the model's arguments and renders the envelope.
 
 import { runBridge } from './bridge.js'
+import { installCredentialGuard, installMemoryCredentials } from './credentials.js'
 
 export const name = 'rhobuilder-tools'
-export const inject = ['tools']
+export const inject = ['tools', 'credentials']
 
 const MAX_RENDER_BYTES = 65_536
 const OUTPUT_SCHEMA = { type: 'object', additionalProperties: true }
@@ -210,6 +211,8 @@ export function apply(ctx, config = {}) {
   if (typeof config.command !== 'string' || config.command.length === 0) {
     throw new Error('rhobuilder-tools: config.command is required')
   }
+  installCredentialGuard(ctx, config)
+  installMemoryCredentials(ctx, config)
   const cfg = {
     command: config.command,
     args: Array.isArray(config.args) ? config.args : [],

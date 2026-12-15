@@ -49,12 +49,18 @@ class InstancectlTests(unittest.TestCase):
             f"RHOBUILDER_PORT=32000\nRHOBUILDER_DSH_HOME={self.home}/.dsh\n",
             encoding="utf-8",
         )
+        self.env_file.chmod(0o600)
         self.systemctl = fake_systemctl(self.base)
         self.log = self.base / "systemctl.log"
         self.active = self.base / "active"
         self.original = dict(__import__("os").environ)
         __import__("os").environ["SYSTEMCTL_LOG"] = str(self.log)
         __import__("os").environ["SYSTEMCTL_ACTIVE"] = str(self.active)
+
+    def test_env_file_group_readable_is_refused(self) -> None:
+        self.env_file.chmod(0o644)
+        code = instancectl.run(["start", "alice"], env_dir=self.env_dir, systemctl=self.systemctl)
+        self.assertEqual(code, 3)
 
     def tearDown(self) -> None:
         import os

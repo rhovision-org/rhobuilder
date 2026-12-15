@@ -23,6 +23,10 @@ help:
 	@echo "  make wallet-integration  run the studio wallet routes against the real CLI"
 	@echo "  make studio-smoke   opt-in: launch the studio and hit the wallet API"
 	@echo "  make spec-check     classify specs/code and verify assurance claims and checks"
+	@echo "  make security-change-check  require a change record for sensitive diffs"
+	@echo "  make security-check spec-check + key-security MoC check"
+	@echo "  make key-boundary-smoke real-DSH memory-only key and sandbox canary"
+	@echo "  make security-real public-hosting real smoke + key boundary canary"
 	@echo "  make spec-render    regenerate docs/src/spec-coverage.md from the ledgers"
 	@echo "  make access-intent-check  bind access/intent.json to its tests and docs"
 	@echo "  make access-render  regenerate docs/src/access-model.md from the intent"
@@ -59,7 +63,7 @@ help:
 	@echo "  make stages-check   verify readable stage TOMLs match the Rust definitions"
 	@echo "  make evidence-check historical evidence records are not live authority"
 
-check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check state-check stages-check evidence-check spec-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
+check: rust-check plugin-test ui-test mcp-test launcher-test wallet-integration access-test sdk-signing-check state-check stages-check evidence-check spec-check security-change-check registry-check vendor-install-check gates-check package-check design-check docs-check doc-claims-check
 
 rust-check: fmt clippy test
 
@@ -137,6 +141,16 @@ spec-check:
 
 spec-render:
 	$(PY) tools/check_spec_coverage.py --render --write
+
+security-change-check:
+	$(PY) tools/check_security_change.py --working-tree
+
+security-check: spec-check security-change-check
+
+key-boundary-smoke:
+	$(PY) tools/key_boundary_smoke.py
+
+security-real: public-host-smoke key-boundary-smoke
 
 state-check:
 	$(PY) tools/check_state_model.py

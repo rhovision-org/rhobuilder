@@ -4,6 +4,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+LimitCORE=0
+ProtectProc=invisible
+ProcSubset=pid
 Type=simple
 User=%i
 Group=%i
@@ -27,7 +30,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%h/.dsh %h/rhobuilder-workspace %h/.rhobuilder -%h/.npm -%h/.cache /opt/rhobuilder/docs/book
+ReadWritePaths=%h/.dsh %h/rhobuilder-workspace %h/.rhobuilder -%h/.npm -%h/.cache
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

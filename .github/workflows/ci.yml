@@ -42,12 +42,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+      - name: Security change record
+        if: github.event_name == 'pull_request'
+        run: python3 tools/check_security_change.py --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
       - run: python3 -m unittest discover -s tools/tests -v
       - run: python3 tools/check_registry.py --json
       - run: python3 tools/vendor_install.py --check
@@ -106,6 +111,10 @@ jobs:
       - name: Warm pinned DSH
         run: npx --yes @deepseek-ai/dsh@${{ steps.dsh.outputs.version }} --version
       - run: cargo build -p rhobuilder-cli
+      - name: Install bubblewrap for the bash sandbox boundary
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Real DSH key boundary canary
+        run: python3 tools/key_boundary_smoke.py --require
       - name: Check browser available for auth acceptance
         run: command -v google-chrome || command -v chromium || command -v chromium-browser
       - name: Real two-user public hosting smoke

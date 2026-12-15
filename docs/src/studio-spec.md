@@ -77,7 +77,8 @@ repository or a generated contract.
   one intact. Skill and model changes are reversible.
 - **Contained writes.** Every write has a named root and an explicit refusal path. The
   studio never writes a signing key, a contract, a scaffold or a deploy; a provider key goes
-  only through the DSH credential store.
+  only through the DSH credential seam; interactive provider keys are memory-only and are
+  never written to disk or browser storage ([User key security](key-security.md)).
 - **Honest labels.** A control that applies from the next turn says so. A preset that
   cannot be swapped says so and offers the rebranch instead.
 
@@ -252,18 +253,20 @@ On a web launch:
   or **Settings → General → Open configuration file** controls are rhobuilder features.
   `Open configuration file` edits the DSH settings document; it is not the key store.
 - A user-level `~/.dsh` home is shared with other DSH apps. The studio MUST document that
-  provider credentials and exported skills in that home are visible to those sessions.
+  exported skills and non-provider records in that home are visible to those sessions;
+  interactive provider keys are not stored there.
 - A hosted launch MUST use one process and one `DSH_HOME` per user. `--hosted` MUST require
   explicit `--dsh-home` and `--workspace`, MUST remove every declared provider key ref from
-  the child environment, and MUST NOT inspect another user's home. The key is persisted
-  only in that user's own `0600` credential store.
+  the child environment, and MUST NOT inspect another user's home. Interactive provider keys
+  are memory-only in that user's process and are not persisted to a file or browser store.
 
 Secrets:
 
-- The key MUST be written through the DSH credential store, never to the repository or a
-  design file.
-- The key MUST NOT be logged, returned by a host route, placed in a URL, or persisted in
-  browser storage.
+- The key MUST be provided through the DSH credential seam and held in process memory for
+  interactive use, never written to the repository, a design file or `.credentials.yaml`.
+- The key MUST NOT be logged, returned by a host route, placed in a URL, placed in a child
+  environment, or persisted in browser storage. Legacy file-backed provider refs are
+  purged with a rotation warning.
 - `credentials.describe` returns configured/unconfigured state, never values.
 - The key input MUST be a password field and MUST be cleared on success.
 
@@ -567,7 +570,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC39 | The skill-pack term is consistent in the UI, docs and API alias; always-included procedures appear in the skill count. | Client test + docs check. |
 | AC40 | The UX red-team report is published, linked from the README and studio spec, and its fixes map to code/tests. | Docs check. |
 | AC41 | A hosted launch uses one user, one process and one `DSH_HOME`; `--hosted` requires explicit `--dsh-home` and `--workspace`. | Launcher tests. |
-| AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store. | Launcher tests + hosted check JSON. |
+| AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; interactive provider keys are memory-only and not stored on disk or in browser storage. | Launcher/host/browser tests + hosted check JSON. |
 | AC43 | `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key` are forwarded to DSH, and a wildcard bind is refused with a clear error. | Launcher tests. |
 | AC44 | The hosting guide, systemd template, nginx example and launch-token wrapper document the proxy `Host`/`--trusted-host` requirement and the one-account-per-user rule. | Docs check + deploy files. |
 | AC45 | The startup dialog requests the provider API key and, when no wallet exists, the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. A configured-but-locked wallet does not open the dialog and never blocks the composer; readiness offers **Unlock wallet**. | Client tests + manual step 1. |

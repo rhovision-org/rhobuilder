@@ -10,7 +10,7 @@ and tests drift apart; it is not a mechanized proof.
 
 | Class | Examples | Owner | Authority |
 |---|---|---|---|
-| Durable domain data | users registry, encrypted wallet, DSH credential store, designs | the process that writes the file | authoritative on disk |
+| Durable domain data | users registry, encrypted wallet, DSH credential records, designs | the process that writes the file | authoritative on disk (interactive provider keys are memory-only and not durable) |
 | Process state | control-plane sessions, OAuth transactions, per-user instance lifecycle, DSH wallet unlock | one long-lived process | authoritative in memory |
 | Cross-process resources | systemd units, loopback ports, launch URL/token file | the launcher/supervisor | authoritative by convention and verified by the reader |
 | Browser state | open dialogs, drafts, cached catalog, wallet display | the SPA tab | projection only; never authority |

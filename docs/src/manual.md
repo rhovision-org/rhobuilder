@@ -22,8 +22,8 @@ a pass. See [Install](install.md) for versions and packaged installs.
 ```
 
 Open the printed token URL. The first start asks for a model provider API key and a local
-REV deploy wallet. The API key is stored in the DSH credential store, not in this
-repository; the wallet is encrypted at `.ops/wallet/wallet.json` and its password is only
+REV deploy wallet. The interactive API key is held in process memory only, not in this
+repository or browser storage; the wallet is encrypted at `.ops/wallet/wallet.json` and its password is only
 held for the session. Create or import the wallet in the same dialog. On later starts,
 replace the key from **Studio → Providers** and unlock the wallet from **Studio → Deploy
 wallet**.

@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { normalizeConfig } from "./src/config.mjs";
@@ -223,12 +223,45 @@ export function runAdmin(argv, env = process.env) {
     });
     const envFile = join(config.instance.envFileDir, `${id}.env`);
     if (existsSync(envFile)) rmSync(envFile);
+    const deleted = [];
+    if (flags.deleteHome === true) {
+      const homeRoot = resolve(config.homeRoot || "/home");
+      const stateRoot = resolve(config.stateDir);
+      const expectedHome = resolve(homeRoot, id);
+      const expectedState = resolve(stateRoot, "users", id);
+      const home = resolve(String(existing.home || ""));
+      const state = resolve(String(existing.stateDir || ""));
+      const contained = (root, target, label) => {
+        const rel = relative(root, target);
+        if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+          throw new Error(`${label} escapes its configured root`);
+        }
+      };
+      contained(homeRoot, home, "user home");
+      contained(stateRoot, state, "user state");
+      if (home !== expectedHome || state !== expectedState) {
+        throw new Error("refusing to delete a home or state path that does not match the user id");
+      }
+      for (const target of [home, state]) {
+        if (existsSync(target)) {
+          rmSync(target, { recursive: true, force: true });
+          deleted.push(target);
+        }
+      }
+    }
     return {
       action: "remove",
       id,
       stopped,
-      dataKept: existing.workspace,
-      next: "sessions and cached instances are revoked; per-user workspace and home data were not deleted",
+      ...(flags.deleteHome === true
+        ? {
+            deleted,
+            next: "sessions and cached instances are revoked; the user home and state directory were deleted; the Unix account was retained",
+          }
+        : {
+            dataKept: existing.workspace,
+            next: "sessions and cached instances are revoked; per-user workspace and home data were not deleted",
+          }),
     };
   }
   if (action === "disable" || action === "enable") {

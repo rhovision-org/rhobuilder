@@ -2,9 +2,9 @@
 
 This is a **one user, one process, one key** deployment. Each person gets a Unix account,
 a dedicated rhobuilder/DSH process, a dedicated `DSH_HOME` and a dedicated workspace.
-The key each person enters at first run is stored only in their own
-`~/.dsh/.credentials.yaml` (mode 0600). There is no shared credential store and no
-server-wide provider key.
+The key each person enters at first run is held only in their own studio process memory
+and is never written to disk or browser storage. There is no shared credential store and
+no server-wide provider key.
 
 ## Prerequisites on the server
 
@@ -60,14 +60,14 @@ Send it over a private channel. Opening the URL exchanges the token for a signed
 HttpOnly cookie and redirects to the clean URL. The token is a bearer credential for that
 process; do not paste it into a ticket, chat room or shared document.
 
-On first run the setup dialog asks for a provider and key. The key is written by DSH to
-`/home/alice/.dsh/.credentials.yaml` with mode 0600. Nobody else can read it; no other
-user's instance uses it.
+On first run the setup dialog asks for a provider and key. The key is held in alice's
+studio process memory and cleared when the studio restarts, locks or the page is left.
+Nobody else can read it; no other user's instance uses it. A restart requires re-entry.
 
 ## Lifecycle
 
 - **Restart** the unit to rotate the launch token. Sessions survive in
-  `~/.dsh/sessions`, and the stored key survives in the credential store.
+  `~/.dsh/sessions`; the interactive provider key is cleared and must be re-entered.
 - **Sign out** from **Settings → Rhobuilder settings → Studio session → Sign out of this
   browser**. That clears this browser's DSH cookie only, then shows a **Signed out** dialog;
   hosted users return through the account page, local users paste the launcher link. It does
@@ -76,9 +76,9 @@ user's instance uses it.
 - **Stop** the unit when the user is away. The token URL stays valid until the process
   restarts.
 - **Upgrade** the shared checkout, then `systemctl restart 'rhobuilder-studio@*'`.
-- **Back up** a user's home only if you intend to back up their credential store. A backup
-  of `~/.dsh` includes the 0600 key file. Prefer per-user encrypted backups, or omit
-  `.credentials.yaml` and let the user re-enter the key after restore.
+- **Back up** a user's home only if you intend to back up their DSH records and workspace.
+  Interactive provider keys are memory-only and are not in `~/.dsh`; never archive ignored
+  key files.
 
 ## Rules
 

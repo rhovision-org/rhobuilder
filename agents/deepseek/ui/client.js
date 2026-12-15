@@ -2041,6 +2041,7 @@ function ConnectionNotice({ ctx }) {
 }
 
 let STUDIO_PROVIDERS = []
+let memoryCredentialsMode = null
 let preferredProvider
 const STUDIO_SESSION_TOKENS = new Map()
 
@@ -2169,6 +2170,9 @@ function loadProviderCatalog(force = false, timeoutMs = SETUP_PROBE_TIMEOUT_MS) 
     })
     .then((catalog) => {
       STUDIO_PROVIDERS = Array.isArray(catalog.providers) ? catalog.providers : []
+      if (typeof catalog.memoryCredentials === 'boolean') {
+        memoryCredentialsMode = catalog.memoryCredentials
+      }
       return STUDIO_PROVIDERS
     })
     .catch((error) => {
@@ -2224,10 +2228,28 @@ function emptyStateCopy({ error, count, message } = {}) {
   return message
 }
 
-function hostedKeyCopy(hosted) {
+function hostedKeyCopy(hosted, memory = false) {
+  if (memory) {
+    return 'A blank key keeps the in-memory one. The key is held only in this studio process, is never written to disk or browser storage, and is cleared on restart, lock or leaving the studio.'
+  }
   return hosted
     ? "A blank key keeps the stored one. This key is stored only in this instance's DSH home (mode 0600) and is not shared with other users on this server."
     : 'A blank key keeps the stored one. The Studio API never returns the key; use Connect or replace key here.'
+}
+
+function lockProviderCredentials(beacon = false) {
+  try {
+    if (beacon && typeof globalThis.navigator?.sendBeacon === 'function') {
+      globalThis.navigator.sendBeacon('/rhobuilder/api/studio/credentials/lock')
+      return
+    }
+    void fetch('/rhobuilder/api/studio/credentials/lock', {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).catch(() => {})
+  } catch {
+    // Best effort: the host also clears keys on process restart.
+  }
 }
 
 function validEndpoint(value) {
@@ -3835,6 +3857,7 @@ function ProvidersEmptyDialog({
 
 function SetupDialog({
   ctx,
+  memoryCredentials = false,
   providers,
   provider,
   keyValue,
@@ -4058,7 +4081,9 @@ function SetupDialog({
             h(
               'p',
               { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
-              'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
+              memoryCredentials
+                ? 'The key is held only in this studio process (memory). It is never written to disk or browser storage, logged or returned by the studio API.'
+                : 'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
             ),
           ),
       ),
@@ -6139,9 +6164,11 @@ function StudioPanel({ ctx, sessionId }) {
       Card,
       {
         title: 'Providers',
-        subtitle: catalog.value?.hosted
-          ? 'Endpoints are preloaded; your key stays in this instance\'s DSH home on the server.'
-          : 'Endpoints are preloaded; keys stay in the DSH credential store.',
+        subtitle: catalog.value?.memoryCredentials === true
+          ? 'Endpoints are preloaded; your key stays in process memory only.'
+          : catalog.value?.hosted
+            ? 'Endpoints are preloaded; your key stays in this instance\'s DSH home on the server.'
+            : 'Endpoints are preloaded; keys stay in the DSH credential store.',
       },
       providers.length === 0
         ? h('p', { style: { margin: '8px 0 0', fontSize: 13 } }, 'No providers declared.')
@@ -6216,13 +6243,13 @@ function StudioPanel({ ctx, sessionId }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        hostedKeyCopy(catalog.value?.hosted),
+        hostedKeyCopy(catalog.value?.hosted, catalog.value?.memoryCredentials === true),
       ),
       catalog.value?.credentialStore &&
         h(
           'p',
           { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
-          `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
+          `${catalog.value?.memoryCredentials === true ? 'Provider credential store' : catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
         ),
       catalog.value?.publicAccount &&
         h(
@@ -6331,11 +6358,20 @@ function About({ ctx }) {
         ? `Key status unavailable: ${describeError}`
         : stored.length
           ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
-          : catalog.value?.hosted
-            ? 'No provider key detected in this instance\'s DSH home.'
-            : 'No provider key detected in the launcher credential store.',
+          : catalog.value?.memoryCredentials === true
+            ? 'No provider key loaded in process memory.'
+            : catalog.value?.hosted
+              ? 'No provider key detected in this instance\'s DSH home.'
+              : 'No provider key detected in the launcher credential store.',
     ),
+    catalog.value?.memoryCredentials === true &&
+      h(
+        'p',
+        { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
+        'The key is held in process memory only. Restarting the studio or locking keys requires re-entry.',
+      ),
     catalog.value?.hosted &&
+      catalog.value?.memoryCredentials !== true &&
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
@@ -6345,7 +6381,7 @@ function About({ ctx }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
-        `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
+        `${catalog.value?.memoryCredentials === true ? 'Provider credential store' : catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
       ),
     h(
       'button',
@@ -6356,6 +6392,19 @@ function About({ ctx }) {
       },
       'Connect or replace key',
     ),
+    catalog.value?.memoryCredentials === true &&
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...BUTTON, marginTop: 8 },
+          onClick: () => {
+            lockProviderCredentials()
+            setConfiguredRefs([])
+          },
+        },
+        'Lock provider keys',
+      ),
     h('h3', { style: { margin: '16px 0 4px', fontSize: 14 } }, 'Studio session'),
     h('p', { style: { margin: 0, fontSize: 13 } }, session.title),
     h('p', { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } }, session.body),
@@ -6682,6 +6731,11 @@ window.__ModuleLoader__.load({
         safeLink,
       },
       apply(ctx) {
+        if (typeof globalThis.addEventListener === 'function') {
+          globalThis.addEventListener('pagehide', () => {
+            lockProviderCredentials(true)
+          })
+        }
         const useStore = (store) =>
           React.useSyncExternalStore(
             (notify) => (store ? store.subscribe(notify) : () => {}),
@@ -7056,6 +7110,7 @@ window.__ModuleLoader__.load({
           }
           return h(SetupDialog, {
             ctx,
+            memoryCredentials: memoryCredentialsMode === true,
             providers,
             provider,
             keyValue,

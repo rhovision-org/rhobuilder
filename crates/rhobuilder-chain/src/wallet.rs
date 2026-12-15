@@ -35,7 +35,8 @@ use crate::keystore::DEFAULT_ROLES;
 type Aes128Ctr = ctr::Ctr128BE<Aes128>;
 
 const SCHEMA: &str = "rhobuilder.wallet/v1";
-const LOG_N: u8 = 14;
+const LOG_N: u8 = 17;
+const MAX_LOG_N: u8 = 18;
 const R: u32 = 8;
 const P: u32 = 1;
 const MIN_PASSWORD: usize = 8;
@@ -119,14 +120,20 @@ fn unhex(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn encrypt_payload(plaintext: &[u8], password: &str) -> Result<Crypto, String> {
+fn encrypt_payload_with(
+    plaintext: &[u8],
+    password: &str,
+    log_n: u8,
+    r: u32,
+    p: u32,
+) -> Result<Crypto, String> {
     let mut salt = [0u8; 32];
     let mut iv = [0u8; 16];
     fill(&mut salt).map_err(|e| e.to_string())?;
     fill(&mut iv).map_err(|e| e.to_string())?;
 
     let mut derived = [0u8; 32];
-    let params = scrypt::Params::new(LOG_N, R, P).map_err(|e| e.to_string())?;
+    let params = scrypt::Params::new(log_n, r, p).map_err(|e| e.to_string())?;
     scrypt::scrypt(password.as_bytes(), &salt, &params, &mut derived).map_err(|e| e.to_string())?;
 
     let mut ciphertext = plaintext.to_vec();
@@ -137,6 +144,7 @@ fn encrypt_payload(plaintext: &[u8], password: &str) -> Result<Crypto, String> {
     mac_input.extend_from_slice(&ciphertext);
     let mac = Keccak256::digest(&mac_input);
     derived.zeroize();
+    mac_input.zeroize();
 
     Ok(Crypto {
         ciphertext: hex(&ciphertext),
@@ -145,13 +153,17 @@ fn encrypt_payload(plaintext: &[u8], password: &str) -> Result<Crypto, String> {
         kdf: "scrypt".into(),
         kdfparams: KdfParams {
             dklen: 32,
-            n: 1 << LOG_N,
-            r: R,
-            p: P,
+            n: 1 << log_n,
+            r,
+            p,
             salt: hex(&salt),
         },
         mac: hex(&mac),
     })
+}
+
+fn encrypt_payload(plaintext: &[u8], password: &str) -> Result<Crypto, String> {
+    encrypt_payload_with(plaintext, password, LOG_N, R, P)
 }
 
 fn decrypt_payload(crypto: &Crypto, password: &str) -> Result<Vec<u8>, String> {
@@ -163,8 +175,11 @@ fn decrypt_payload(crypto: &Crypto, password: &str) -> Result<Vec<u8>, String> {
         return Err("unsupported scrypt parameters".into());
     }
     let log_n = kdf.n.trailing_zeros() as u8;
-    if log_n == 0 || log_n > 20 {
+    if log_n == 0 || log_n > MAX_LOG_N {
         return Err("unsupported scrypt cost".into());
+    }
+    if kdf.r == 0 || kdf.r > 32 || kdf.p == 0 || kdf.p > 16 {
+        return Err("unsupported scrypt parameters".into());
     }
     let salt = unhex(&kdf.salt)?;
     let iv = unhex(&crypto.cipherparams.iv)?;
@@ -182,6 +197,7 @@ fn decrypt_payload(crypto: &Crypto, password: &str) -> Result<Vec<u8>, String> {
     let mac = Keccak256::digest(&mac_input);
     if hex(&mac) != crypto.mac.to_ascii_lowercase() {
         derived.zeroize();
+        mac_input.zeroize();
         return Err("wrong password or corrupt keystore".into());
     }
 
@@ -189,6 +205,7 @@ fn decrypt_payload(crypto: &Crypto, password: &str) -> Result<Vec<u8>, String> {
     let mut cipher = Aes128Ctr::new_from_slices(&derived[..16], &iv).map_err(|e| e.to_string())?;
     cipher.apply_keystream(&mut plaintext);
     derived.zeroize();
+    mac_input.zeroize();
     Ok(plaintext)
 }
 
@@ -222,6 +239,27 @@ fn write_private(path: &Path, text: &str) -> Result<(), WalletError> {
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+fn write_private_atomic(path: &Path, text: &str) -> Result<(), WalletError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("wallet"),
+        std::process::id()
+    ));
+    let result = (|| -> Result<(), WalletError> {
+        write_private(&temporary, text)?;
+        fs::rename(&temporary, path)
+            .map_err(|e| WalletError::Io(format!("{}: {e}", path.display())))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn public_status(keys: &DevnetKeys) -> Result<WalletStatus, WalletError> {
@@ -311,9 +349,7 @@ pub fn import(
     source: ImportSource,
     force: bool,
 ) -> Result<WalletStatus, WalletError> {
-    if password.is_empty() {
-        return Err(WalletError::WeakPassword);
-    }
+    validate_password(password)?;
     if path.exists() && !force {
         return Err(WalletError::Exists(path.display().to_string()));
     }
@@ -430,9 +466,24 @@ pub fn unlock(path: &Path, password: &str) -> Result<DevnetKeys, WalletError> {
             path.display()
         )));
     }
-    let payload = decrypt_payload(&file.crypto, password).map_err(crypto_error)?;
-    serde_json::from_slice(&payload)
-        .map_err(|e| WalletError::Format(format!("wallet payload: {e}")))
+    let mut payload = decrypt_payload(&file.crypto, password).map_err(crypto_error)?;
+    let keys = serde_json::from_slice(&payload)
+        .map_err(|e| WalletError::Format(format!("wallet payload: {e}")))?;
+    if file.crypto.kdfparams.n < (1 << LOG_N) {
+        let crypto = encrypt_payload(&payload, password).map_err(WalletError::Format)?;
+        let upgraded = WalletFile {
+            schema: file.schema,
+            version: file.version,
+            address: file.address,
+            eth_address: file.eth_address,
+            crypto,
+        };
+        let text = serde_json::to_string_pretty(&upgraded)
+            .map_err(|e| WalletError::Format(e.to_string()))?;
+        write_private_atomic(path, &(text + "\n"))?;
+    }
+    payload.zeroize();
+    Ok(keys)
 }
 
 pub fn status(path: &Path) -> Result<WalletStatus, WalletError> {
@@ -532,6 +583,67 @@ mod tests {
         )
         .unwrap();
         assert_eq!(imported.address, status.address);
+    }
+
+    #[test]
+    fn kdf_cost_is_pinned_and_weak_raw_import_passwords_are_refused() {
+        let (_dir, path) = temp_path();
+        create(&path, "correct horse", false).expect("create");
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["crypto"]["kdfparams"]["n"], 1 << LOG_N);
+        assert_eq!(value["crypto"]["kdfparams"]["r"], R);
+        assert_eq!(value["crypto"]["kdfparams"]["p"], P);
+
+        let (_dir2, raw) = temp_path();
+        let key = KeyPair::generate().unwrap();
+        assert!(matches!(
+            import(
+                &raw,
+                "short",
+                ImportSource::SecretHex(key.secret_hex()),
+                false
+            ),
+            Err(WalletError::WeakPassword)
+        ));
+        assert!(!raw.exists());
+
+        let crypto = encrypt_payload_with(key.secret_bytes(), "short", LOG_N, R, P).unwrap();
+        let v3 = serde_json::to_string(&V3Keystore { version: 3, crypto }).unwrap();
+        let (_dir3, weak_keystore) = temp_path();
+        assert!(matches!(
+            import(&weak_keystore, "short", ImportSource::V3Keystore(v3), false),
+            Err(WalletError::WeakPassword)
+        ));
+    }
+
+    #[test]
+    fn unlock_upgrades_a_legacy_low_cost_wallet_atomically() {
+        let (_dir, path) = temp_path();
+        let secret = KeyPair::generate().unwrap().secret_hex();
+        let keys = keys_with_deployer(&secret).unwrap();
+        let expected_status = public_status(&keys).unwrap();
+        let payload = serde_json::to_vec(&keys).unwrap();
+        let crypto = encrypt_payload_with(&payload, "correct horse", 14, R, P).unwrap();
+        let legacy = WalletFile {
+            schema: SCHEMA.to_string(),
+            version: 1,
+            address: expected_status.address.clone(),
+            eth_address: expected_status.eth_address.clone(),
+            crypto,
+        };
+        write_private(
+            &path,
+            &(serde_json::to_string_pretty(&legacy).unwrap() + "\n"),
+        )
+        .unwrap();
+
+        unlock(&path, "correct horse").unwrap();
+        let upgraded: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(upgraded["crypto"]["kdfparams"]["n"], 1 << LOG_N);
+        assert_eq!(upgraded["address"], expected_status.address);
+        assert_eq!(status(&path).unwrap(), expected_status);
     }
 
     #[test]

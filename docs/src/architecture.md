@@ -46,12 +46,12 @@ idea → design.json → design/reuse gate → scaffold
 
 The studio’s composer calls `design validate --stdin`; a validated save writes only
 `design.json`. The Studio panel writes a contained `.dsh/studio/...` skill root and calls
-DSH’s session, settings and credential APIs; provider keys are written by the browser
-through the DSH credential store, never by the host. Work-mode selection is accepted for
+DSH’s session, settings and credential APIs; interactive provider keys are placed in
+process memory through the DSH credential seam, never written to disk or browser storage. Work-mode selection is accepted for
 every known mode and reported with the launcher’s live `modes` warnings; missing runtime
 tools make dependent checks `not_run`, never a refusal or a silent Vibe downgrade. The last
 requested mode is stored in `.dsh/studio/preferences.json`. The dashboard reads registry/evidence files and
-fixed read-only CLI commands. The plugin exposes seven CLI-backed tools. MCP exposes a
+fixed read-only CLI commands. The plugin exposes eight CLI-backed tools. MCP exposes a
 read-only/plan subset. The `/docs` route serves `docs/book` behind the browser-token fence
 with path and symlink containment.
 

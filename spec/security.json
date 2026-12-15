@@ -1,0 +1,260 @@
+{
+  "schema": "rhobuilder.spec-ledger/v1",
+  "domain": "security",
+  "claims": [
+    {
+      "id": "KS-1",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-1"
+      },
+      "owners": [
+        {
+          "file": "agents/deepseek/ui/index.js",
+          "symbol": "installMemoryCredentials"
+        },
+        {
+          "file": "tools/launch_dsh.py",
+          "symbol": "child_env"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/ui/test/host.test.mjs",
+          "name": "memory credential mode purges legacy file refs and never writes keys to disk"
+        },
+        {
+          "file": "agents/deepseek/ui/test/access-provider.test.mjs",
+          "name": "memory credential mode explains process-only storage and never uses browser storage"
+        },
+        {
+          "file": "tools/tests/test_launch_dsh.py",
+          "name": "test_web_child_env_scrubs_declared_provider_keys"
+        }
+      ],
+      "checks": [
+        "ui-test",
+        "launcher-test"
+      ]
+    },
+    {
+      "id": "KS-2",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-2"
+      },
+      "owners": [
+        {
+          "file": "agents/deepseek/plugin/credentials.js",
+          "symbol": "installCredentialGuard"
+        },
+        {
+          "file": "agents/deepseek/plugin/credentials.js",
+          "symbol": "installMemoryCredentials"
+        },
+        {
+          "file": "tools/key_boundary_smoke.py",
+          "symbol": "probe_bash_namespace"
+        }
+      ],
+      "tests": [
+        {
+          "file": "agents/deepseek/plugin/test/credentials.test.mjs",
+          "name": "agent file and search tools cannot read process, home or outside paths"
+        },
+        {
+          "file": "agents/deepseek/plugin/test/credentials.test.mjs",
+          "name": "memory credential seam reads a launch socket and never exposes it in state"
+        },
+        {
+          "file": "tools/key_boundary_smoke.py",
+          "name": "memory-only launch key"
+        },
+        {
+          "file": "deploy/public-hosting/test/artifacts.test.mjs",
+          "name": "public hosting artifacts match the launcher, config and helper contract"
+        }
+      ],
+      "checks": [
+        "key-boundary-real",
+        "ui-test",
+        "launcher-test",
+        "public-host-artifacts"
+      ]
+    },
+    {
+      "id": "KS-3",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-3"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/proxy.mjs",
+          "symbol": "proxyHttp"
+        },
+        {
+          "file": "deploy/public-hosting/src/server.mjs",
+          "symbol": "createPublicServer"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/process.test.mjs",
+          "name": "the public control-plane runtime starts the service and routes real OAuth sessions"
+        }
+      ],
+      "checks": [
+        "public-host-test"
+      ]
+    },
+    {
+      "id": "KS-4",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-4"
+      },
+      "owners": [
+        {
+          "file": "tools/launch_dsh.py",
+          "symbol": "prepare_provider_key_source"
+        },
+        {
+          "file": "tools/launch_dsh.py",
+          "symbol": "validate_provider_key_approval"
+        },
+        {
+          "file": "tools/check_provider_credential.py",
+          "symbol": "check"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_launch_dsh.py",
+          "name": "test_explicit_launch_key_source_uses_a_one_shot_descriptor"
+        },
+        {
+          "file": "tools/tests/test_launch_dsh.py",
+          "name": "test_hosted_persistent_source_requires_an_approval_record"
+        },
+        {
+          "file": "tools/tests/test_check_provider_credential.py",
+          "name": "test_valid_backend_passes"
+        },
+        {
+          "file": "tools/tests/test_check_provider_credential.py",
+          "name": "test_world_readable_secret_fails"
+        },
+        {
+          "file": "agents/deepseek/plugin/test/credentials.test.mjs",
+          "name": "memory credential seam reads a launch socket and never exposes it in state"
+        }
+      ],
+      "checks": [
+        "launcher-test",
+        "ui-test",
+        "key-boundary-real"
+      ]
+    },
+    {
+      "id": "KS-5",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-5"
+      },
+      "owners": [
+        {
+          "file": "crates/rhobuilder-chain/src/wallet.rs",
+          "symbol": "validate_password"
+        },
+        {
+          "file": "crates/rhobuilder-chain/src/wallet.rs",
+          "symbol": "write_private_atomic"
+        }
+      ],
+      "tests": [
+        {
+          "file": "crates/rhobuilder-chain/src/wallet.rs",
+          "name": "kdf_cost_is_pinned_and_weak_raw_import_passwords_are_refused"
+        },
+        {
+          "file": "crates/rhobuilder-chain/src/wallet.rs",
+          "name": "unlock_upgrades_a_legacy_low_cost_wallet_atomically"
+        }
+      ],
+      "checks": [
+        "rust-test"
+      ]
+    },
+    {
+      "id": "KS-6",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-6"
+      },
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/oauth.mjs",
+          "symbol": "exchangeCode"
+        },
+        {
+          "file": "deploy/public-hosting/src/config.mjs",
+          "symbol": "secretValue"
+        },
+        {
+          "file": "deploy/public-hosting/instancectl.py",
+          "symbol": "env_stat.st_mode"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/oauth.test.mjs",
+          "name": "GitHub exchange verifies the code and requires a verified email"
+        },
+        {
+          "file": "tools/tests/test_instancectl.py",
+          "name": "test_env_file_group_readable_is_refused"
+        },
+        {
+          "file": "deploy/public-hosting/test/oauth.test.mjs",
+          "name": "environment variables are not accepted as secret fallbacks"
+        }
+      ],
+      "checks": [
+        "public-host-test",
+        "public-host-artifacts"
+      ]
+    },
+    {
+      "id": "KS-7",
+      "norm": {
+        "file": "docs/src/key-security.md",
+        "marker": "KS-7"
+      },
+      "owners": [
+        {
+          "file": "tools/check_spec_coverage.py",
+          "symbol": "load_claims"
+        },
+        {
+          "file": "tools/check_security_change.py",
+          "symbol": "check_change"
+        }
+      ],
+      "tests": [
+        {
+          "file": "tools/tests/test_spec_coverage.py",
+          "name": "test_matching_tree_passes"
+        },
+        {
+          "file": "tools/tests/test_check_security_change.py",
+          "name": "test_sensitive_change_requires_a_security_record"
+        }
+      ],
+      "checks": [
+        "spec-check",
+        "security-change-check"
+      ]
+    }
+  ]
+}

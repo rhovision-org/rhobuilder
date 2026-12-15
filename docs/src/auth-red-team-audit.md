@@ -65,9 +65,9 @@ browser entry check in the required real-hosting job.
 
 ### Defense-in-depth backlog
 
-Google OIDC nonce validation, trusted-proxy address handling for the login limiter, and
-real-DSH contract fixtures for `authorizeIndex`/`admit`/`isTrusted` remain tracked against
-the same model; they do not change the user-visible observations above.
+Trusted-proxy address handling for the login limiter and real-DSH contract fixtures for
+`authorizeIndex`/`admit`/`isTrusted` remain tracked against the same model; they do not
+change the user-visible observations above.
 
 ## Test regime and gates
 

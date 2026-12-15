@@ -96,6 +96,24 @@
       "make": "evidence-check",
       "ci": "launcher",
       "kind": "contract"
+    },
+    {
+      "id": "spec-check",
+      "make": "spec-check",
+      "ci": "public-hosting",
+      "kind": "contract"
+    },
+    {
+      "id": "security-change-check",
+      "make": "security-change-check",
+      "ci": "launcher",
+      "kind": "contract"
+    },
+    {
+      "id": "key-boundary-real",
+      "make": "key-boundary-smoke",
+      "ci": "public-hosting-real",
+      "kind": "security"
     }
   ]
 }

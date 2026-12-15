@@ -4,8 +4,8 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 473 (54 governing documents, 419 code surfaces, 0 exclusions).
-- Commitments: 144 (144 with executable evidence, 0 with an owned gap).
+- Classified files: 486 (59 governing documents, 427 code surfaces, 0 exclusions).
+- Commitments: 151 (151 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |
 |---|---|---|---|---|---|
@@ -51,6 +51,13 @@
 | `IF-PUBLIC-INSTALL` | interfaces | `docs/src/public-hosting.md` | `deploy/public-hosting/install.sh` (`rhobuilder-instancectl`) | `public hosting artifacts match the launcher, config and helper contract` | bound |
 | `IF-ROUTE-SURFACE` | interfaces | `docs/src/studio-spec.md` | `tools/check_access_intent.py` (`extract_surfaces`) | `test_an_undeclared_non_wallet_route_fails`, `test_an_undeclared_cli_command_fails` | bound |
 | `IF-SKILL-ROOT` | interfaces | `docs/src/studio-spec.md` | `agents/deepseek/ui/index.js` (`containedSkillRoot`) | `studio skill roots refuse symlink escapes before writing` | bound |
+| `KS-1` | security | `docs/src/key-security.md` | `agents/deepseek/ui/index.js` (`installMemoryCredentials`), `tools/launch_dsh.py` (`child_env`) | `memory credential mode purges legacy file refs and never writes keys to disk`, `memory credential mode explains process-only storage and never uses browser storage` (+1) | bound |
+| `KS-2` | security | `docs/src/key-security.md` | `agents/deepseek/plugin/credentials.js` (`installCredentialGuard`), `agents/deepseek/plugin/credentials.js` (`installMemoryCredentials`), `tools/key_boundary_smoke.py` (`probe_bash_namespace`) | `agent file and search tools cannot read process, home or outside paths`, `memory credential seam reads a launch socket and never exposes it in state` (+2) | bound |
+| `KS-3` | security | `docs/src/key-security.md` | `deploy/public-hosting/src/proxy.mjs` (`proxyHttp`), `deploy/public-hosting/src/server.mjs` (`createPublicServer`) | `the public control-plane runtime starts the service and routes real OAuth sessions` | bound |
+| `KS-4` | security | `docs/src/key-security.md` | `tools/launch_dsh.py` (`prepare_provider_key_source`), `tools/launch_dsh.py` (`validate_provider_key_approval`), `tools/check_provider_credential.py` (`check`) | `test_explicit_launch_key_source_uses_a_one_shot_descriptor`, `test_hosted_persistent_source_requires_an_approval_record` (+3) | bound |
+| `KS-5` | security | `docs/src/key-security.md` | `crates/rhobuilder-chain/src/wallet.rs` (`validate_password`), `crates/rhobuilder-chain/src/wallet.rs` (`write_private_atomic`) | `kdf_cost_is_pinned_and_weak_raw_import_passwords_are_refused`, `unlock_upgrades_a_legacy_low_cost_wallet_atomically` | bound |
+| `KS-6` | security | `docs/src/key-security.md` | `deploy/public-hosting/src/oauth.mjs` (`exchangeCode`), `deploy/public-hosting/src/config.mjs` (`secretValue`), `deploy/public-hosting/instancectl.py` (`env_stat.st_mode`) | `GitHub exchange verifies the code and requires a verified email`, `test_env_file_group_readable_is_refused` (+1) | bound |
+| `KS-7` | security | `docs/src/key-security.md` | `tools/check_spec_coverage.py` (`load_claims`), `tools/check_security_change.py` (`check_change`) | `test_matching_tree_passes`, `test_sensitive_change_requires_a_security_record` | bound |
 | `N-DEV-1` | access | `docs/src/access-model.md` | — | `devnet allows local funding and deploy and exposes no public faucet` | bound |
 | `N-FAUCET-1` | access | `docs/src/access-model.md` | — | `the_faucet_works_without_a_campaign_while_a_deploy_is_gated` | bound |
 | `N-MAIN-1` | access | `docs/src/access-model.md` | — | `mainnet_is_refused_before_any_node_connection` | bound |

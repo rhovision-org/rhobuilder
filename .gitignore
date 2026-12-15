@@ -37,3 +37,8 @@ __pycache__/
 **/.lake/
 
 templates/dapp/full/web/node_modules/
+
+# Provider keys must never be committed; interactive studio keys are memory-only
+.env
+.env.*
+!.env.example

@@ -24,6 +24,7 @@ SOURCES = Path("spec/sources.json")
 CHECKS = Path("spec/checks.json")
 INTERFACES = Path("spec/interfaces.json")
 PROTOCOLS = Path("spec/protocols.json")
+SECURITY = Path("spec/security.json")
 STATE = Path("state/registry.json")
 ACCESS = Path("access/intent.json")
 STATE_DOC = Path("docs/src/state-model.md")
@@ -163,7 +164,11 @@ def load_claims(root: Path) -> tuple[list[dict], list[str]]:
         if not access_doc:
             errors.append("access ledger exists without docs/src/access-model.md")
 
-    for relative, domain in ((INTERFACES, "interfaces"), (PROTOCOLS, "protocols")):
+    for relative, domain in (
+        (INTERFACES, "interfaces"),
+        (PROTOCOLS, "protocols"),
+        (SECURITY, "security"),
+    ):
         path = root / relative
         if not path.is_file():
             errors.append(f"missing ledger {relative}")

@@ -6,8 +6,8 @@ same time with different provider keys. It is a distinct environment from
 
 ## Why one instance per user
 
-DSH 0.2.2-rc.5 is single-owner per process: one credential store
-(`$DSH_HOME/.credentials.yaml`), one launch token, one admitted browser principal and one
+DSH 0.2.2-rc.5 is single-owner per process: one credential seam
+(credential seam), one launch token, one admitted browser principal and one
 workspace. The studio host mirrors that with a process-global deploy wallet session, one
 workspace and shared caches. Two people sharing one process would share a provider key, an
 unlocked wallet address, saved designs and session-preset tokens.
@@ -30,7 +30,7 @@ browser --https--> nginx/Caddy (TLS, Host and WebSocket preserved)
      rhobuilder-public-instance@<user>.service  (one per user)
        launch_dsh.py --hosted --environment public
        User=<user>, 0700 DSH_HOME + workspace, loopback port
-       provider key -> ~/.dsh/.credentials.yaml (0600)
+       provider key -> process memory only (interactive; never on disk/browser storage)
        wallet -> <workspace>/.ops/wallet/wallet.json (0600)
        systemd sandbox, resource limits, no server-wide provider keys
 ```
@@ -68,8 +68,6 @@ Runtime environment values set by the launcher or control plane:
 | `RHOBUILDER_PUBLIC_USER` | unit env file | non-secret display label shown in Studio settings |
 | `RHOBUILDER_IDLE_MINUTES` | unit env file | idle stop hint shown in hosted copy |
 | `RHOBUILDER_DSH_HOME`, `RHOBUILDER_WORKSPACE`, `RHOBUILDER_PORT` | unit env file | per-user paths and loopback port |
-| `RHOBUILDER_PUBLIC_SESSION_SECRET` | control plane | fallback for the 0600 session-secret file |
-| `RHOBUILDER_PUBLIC_<PROVIDER>_CLIENT_SECRET` | control plane | fallback for a 0600 OAuth client-secret file |
 | `RHOBUILDER_PUBLIC_ALLOW_HTTP=1` | local testing only | allows an `http://` public URL in the launch check |
 
 ## Sign-in
@@ -119,8 +117,8 @@ sudo chmod 0600 /etc/rhobuilder/public-session-secret
 <!-- spec:IF-PUBLIC-CONFIG -->
 The launch check refuses group/world-readable secret files and, for a real server, a
 non-HTTPS `publicUrl`. Inline secrets in the config are accepted only when the config file
-itself is 0600. OAuth client secrets and the session secret never reach the browser, the
-logs or another user.
+itself is 0600. Environment-file fallbacks are not accepted for either secret. OAuth
+client secrets and the session secret never reach the browser, logs or another user.
 
 ## Install and provision
 
@@ -182,7 +180,7 @@ label. It never contains a provider API key or OAuth secret.
   `journalctl -u 'rhobuilder-public-instance@alice'` for one studio.
 - **Backups:** back up `/var/lib/rhobuilder-public/users.json` and each user's home
   (`/home/<user>/.dsh`, `/home/<user>/rhobuilder-workspace`, including the encrypted
-  wallet). A `.dsh` backup includes the 0600 provider key; protect it accordingly.
+  wallet). Interactive provider keys are memory-only and are not in `.dsh` backups.
 - **Upgrades:** update `/opt/rhobuilder`, rebuild the CLI, then run `sudo ./deploy-public.sh`
   to reinstall/restart and health-check the control plane; restart per-user units as needed.
   Re-run `npm --prefix deploy/public-hosting test` when DSH is upgraded;
@@ -197,12 +195,13 @@ label. It never contains a provider API key or OAuth secret.
 
 - OAuth authenticates the person; each user still brings their own model-provider key and
   deploy wallet. OAuth client secrets and the control-plane session secret are server-only.
-- Every user has a distinct Unix account, a private 0700 home, a 0600 DSH credential store
-  and a separate unit; the control plane is unprivileged and reads neither keys nor wallet
-  passwords.
-- Per-user DSH credential stores are plaintext YAML at rest (0600), matching the existing
-  hosted contract. Root or raw disk access can read them; encrypted-at-rest and ephemeral
-  key storage are out of scope for this version.
+- Every user has a distinct Unix account, a private 0700 home, memory-only interactive
+  provider keys and a separate unit; the control plane is unprivileged and does not persist
+  or log provider keys or wallet passwords. Request bodies transit its memory while proxied.
+- DSH credential records and per-user wallet files remain at rest under the per-user home;
+  provider keys are not stored there for interactive sessions. Root or raw disk access can
+  read remaining DSH records and the encrypted wallet ciphertext; the wallet password is not
+  stored.
 - The control plane validates `Host` and `Origin`; state-changing requests require a
   matching `Origin`. DSH independently enforces its own Host/Origin fence. Proxying strips
   the control-plane cookie and never forwards DSH `Set-Cookie` headers to the browser.
@@ -212,7 +211,7 @@ label. It never contains a provider API key or OAuth secret.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `63` tests.
+- The offline public-hosting suite has `66` tests.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the artifact contract test, the instance-helper tests, Node syntax checks and shell syntax
   checks.
@@ -230,7 +229,7 @@ label. It never contains a provider API key or OAuth secret.
   launcher `--check`/error paths. Missing local tools are reported as skipped; CI sets
   `RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1` so missing tools fail.
 - `make public-host-smoke` starts two real hosted public DSH instances (no model key) and the
-  real control plane with a mock OAuth IdP, checks separate homes/credential stores, code
+  real control plane with a mock OAuth IdP, checks separate homes and memory-only provider credentials, code
   exchange against real DSH, scrubbed server-wide keys and sign-out isolation. It returns
   `not_run` exit 2 when DSH is unavailable; CI runs `python3 tools/public_host_smoke.py
   --require`, so a missing DSH install fails.
@@ -240,7 +239,7 @@ CI has two dedicated blocking jobs in `.github/workflows/ci.yml`:
 | Job | Runs | Proves |
 |---|---|---|
 | `public-hosting` | `RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1 make public-host-ci` after installing `shellcheck`, `nginx-light` and `systemd` | Offline unit/process/artifact contracts, access intent and doc claims; systemd/nginx/sudoers/shell syntax and launcher `--check` |
-| `public-hosting-real` | pinned DSH install (npx, `~/.npm` cached by `harness.toml` version), `cargo build -p rhobuilder-cli`, `python3 tools/public_host_smoke.py --require --require-browser` | Real two-user hosted launch, real DSH entry/redirect/cookie routes, headless-browser sign-in page, DSH auth-cookie exchange through the control plane, environment/catalog fields, separate homes and scrubbed server keys |
+| `public-hosting-real` | pinned DSH install (npx, `~/.npm` cached by `harness.toml` version), `cargo build -p rhobuilder-cli`, `python3 tools/public_host_smoke.py --require --require-browser` | Real two-user hosted launch, real DSH entry/redirect/cookie routes, headless-browser sign-in page, DSH auth-cookie exchange through the control plane, environment/catalog fields, memory-only provider credentials, separate homes and scrubbed server keys |
 
 Both jobs run on every push and pull request; `make check` also includes the offline
 public-hosting tests through `access-test`. The `public-hosting` and `public-hosting-real`

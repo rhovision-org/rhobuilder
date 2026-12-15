@@ -19,7 +19,7 @@ Channels
   tok(B,D)        launch token on the root URL
   ck(B/D)         dsh-auth-* cookie
   sess(B,C)       rb_public_session cookie
-  oauth(B,C,O)    code + state + PKCE + nonce
+  oauth(B,C,O)    code + state + PKCE
   reg(R)          identity epoch, subject, enabled
   ctl(I,D)        serialized start/stop/url/re-auth calls
   up(C,D)         upstream HTTP / WebSocket request and response

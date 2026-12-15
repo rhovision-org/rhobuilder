@@ -184,6 +184,8 @@ function harness({
   accountUrl = '',
   idleMinutes = 0,
   wallet = { path: '', configured: false },
+  memoryCredentials = false,
+  credentials = null,
 } = {}) {
   const routes = []
   let tap
@@ -199,6 +201,7 @@ function harness({
       },
     },
     connection: { admit },
+    ...(credentials ? { credentials } : {}),
   }
   apply(ctx, {
     command,
@@ -221,6 +224,7 @@ function harness({
     idleMinutes,
     wallet,
     modes,
+    memoryCredentials,
     ...(readiness ? { readiness } : {}),
     ...(docsRoot ? { docsRoot } : {}),
   })
@@ -646,6 +650,77 @@ test('studio skill roots refuse symlink escapes before writing', async () => {
     assert.equal(preset.status, 400, link)
     assert.equal(existsSync(join(outside, 'rhobuilder-rholang')), false, link)
   }
+})
+
+test('memory credential mode purges legacy file refs and never writes keys to disk', async () => {
+  const fileStore = new Map([['DEEPSEEK_API_KEY', 'legacy-canary']])
+  const fileOps = []
+  const notified = []
+  const credentials = {
+    async resolve(ref) {
+      return fileStore.has(ref)
+        ? { value: fileStore.get(ref), source: 'file' }
+        : undefined
+    },
+    async describe(ref) {
+      return fileStore.has(ref)
+        ? { configured: true, source: 'file', writable: true }
+        : { configured: false, writable: true }
+    },
+    async set(ref, value) {
+      fileOps.push(['set', ref])
+      fileStore.set(ref, value)
+    },
+    async unset(ref) {
+      fileOps.push(['unset', ref])
+      fileStore.delete(ref)
+    },
+    notifyUpdated(ref) {
+      notified.push(ref)
+    },
+  }
+  const { routes, ctx } = harness({
+    admit: () => ({}),
+    memoryCredentials: true,
+    credentials,
+    providers: [{ slug: 'deepseek', label: 'DeepSeek', ref: 'DEEPSEEK_API_KEY', ns: 'llm-deepseek', path: [] }],
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(fileOps, [['unset', 'DEEPSEEK_API_KEY']])
+  assert.equal(fileStore.size, 0)
+
+  await ctx.credentials.set('DEEPSEEK_API_KEY', 'memory-canary')
+  assert.deepEqual(await ctx.credentials.resolve('DEEPSEEK_API_KEY'), {
+    value: 'memory-canary',
+    source: 'process-memory',
+  })
+  assert.deepEqual(await ctx.credentials.describe('DEEPSEEK_API_KEY'), {
+    configured: true,
+    source: 'process-memory',
+    writable: true,
+  })
+  assert.deepEqual(fileOps, [['unset', 'DEEPSEEK_API_KEY']], 'memory set must not touch the file store')
+
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const catalog = await call(route, '/rhobuilder/api/studio/catalog')
+  const catalogValue = JSON.parse(catalog.body)
+  assert.equal(catalogValue.memoryCredentials, true)
+  assert.equal(catalogValue.credentialStore, 'process memory only')
+  assert.deepEqual(catalogValue.storedKeyRefs, ['DEEPSEEK_API_KEY'])
+  assert.doesNotMatch(catalog.body, /memory-canary|legacy-canary/)
+
+  const locked = await call(route, '/rhobuilder/api/studio/credentials/lock', { method: 'POST' })
+  assert.equal(locked.status, 200)
+  assert.deepEqual(JSON.parse(locked.body).cleared, ['DEEPSEEK_API_KEY'])
+  assert.equal(await ctx.credentials.resolve('DEEPSEEK_API_KEY'), undefined)
+  assert.ok(notified.includes('DEEPSEEK_API_KEY'))
+})
+
+test('memory credential mode fails closed without the DSH credentials service', () => {
+  assert.throws(
+    () => harness({ admit: () => ({}), memoryCredentials: true, providers: [] }),
+    /credentials service/,
+  )
 })
 
 test('static brand assets are served', async () => {
