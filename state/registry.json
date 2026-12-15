@@ -441,6 +441,10 @@
         {
           "file": "agents/deepseek/ui/test/auth-entry-matrix.test.mjs",
           "name": "an untrusted Host gets an explanatory HTML refusal, not plain auth text"
+        },
+        {
+          "file": "agents/deepseek/ui/test/auth-entry-matrix.test.mjs",
+          "name": "top-level entry ignores API fetch-metadata headers but still checks the Host"
         }
       ],
       "counterexample": "a request to /index.html with no cookie returns DSH raw text when the shared entry handler is removed"

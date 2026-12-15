@@ -14,7 +14,9 @@ DNS-rebinding exposure).
 Rollout flag: none; applies to all environments, and only the GET/HEAD entry document
 route ignores API fetch metadata.
 Evidence: `node --test agents/deepseek/ui/test/auth-entry-matrix.test.mjs`, `make ui-test`,
-`make spec-check`, and `make security-change-check`.
+`python3 tools/check_state_model.py`, `make spec-check`, and `make security-change-check`.
+The regression test is bound in `state/registry.json` under `SM-AUTH-001`; the CI
+bubblewrap install step was made resilient to unrelated third-party apt repositories.
 Rollback: revert the entry trust helper and its regression test; API routes are unchanged.
 Residual risk: cross-site top-level navigation can render the signed-out entry page, but it
 cannot mutate state or call API routes; untrusted Hosts still receive the 403 refusal.
