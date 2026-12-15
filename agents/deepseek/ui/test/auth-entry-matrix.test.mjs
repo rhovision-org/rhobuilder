@@ -58,8 +58,8 @@ function setup({ authorizeIndex, readResource, admit, isTrusted } = {}) {
   return { routes, ctx };
 }
 
-function request(method, url) {
-  return { method, url, headers: {} };
+function request(method, url, headers = {}) {
+  return { method, url, headers };
 }
 
 async function call(route, req) {
@@ -141,6 +141,69 @@ test("an untrusted Host gets an explanatory HTML refusal, not plain auth text", 
   assert.equal(res.status, 403);
   assert.match(res.headers["content-type"], /text\/html/);
   assert.match(res.body, /Open the studio at its configured address/);
+});
+
+// @state:SM-AUTH-001
+test("top-level entry ignores API fetch-metadata headers but still checks the Host", async () => {
+  const seen = [];
+  const fence = (req) => {
+    seen.push(req);
+    const headers = req.headers || {};
+    const value = (name) => {
+      const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name);
+      return key === undefined ? undefined : headers[key];
+    };
+    if (value("host") !== "build.rholo.org") return false;
+    if (value("sec-fetch-site") === "cross-site") return false;
+    const origin = value("origin");
+    return origin === undefined || new URL(origin).host === value("host");
+  };
+  const { routes } = setup({
+    isTrusted: fence,
+    admit: (req) => (fence(req) ? { peer: PEER } : { rejection: 403 }),
+  });
+
+  for (const headers of [
+    { Host: "build.rholo.org", "Sec-Fetch-Site": "cross-site" },
+    { Host: "build.rholo.org", Origin: "https://other.example" },
+    {
+      Host: "build.rholo.org",
+      "Sec-Fetch-Site": "cross-site",
+      Origin: "https://other.example",
+    },
+  ]) {
+    const req = request("GET", "/", headers);
+    const snapshot = { ...headers };
+    const res = await call(routes.get("exact:/"), req);
+    assert.equal(res.status, 200);
+    assert.match(res.body, /rhobuilder SPA/);
+    const entryRequest = seen.at(-1);
+    assert.equal(
+      Object.keys(entryRequest.headers).some((name) =>
+        ["sec-fetch-site", "origin"].includes(name.toLowerCase()),
+      ),
+      false,
+    );
+    assert.equal(entryRequest.headers.Host, "build.rholo.org");
+    assert.deepEqual(req.headers, snapshot, "the original request is not mutated");
+  }
+
+  const refused = await call(
+    routes.get("exact:/"),
+    request("GET", "/", { Host: "evil.example", "Sec-Fetch-Site": "cross-site" }),
+  );
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, /Open the studio at its configured address/);
+
+  const api = await call(
+    routes.get("prefix:/rhobuilder/api"),
+    request("GET", "/rhobuilder/api/studio/catalog", {
+      Host: "build.rholo.org",
+      "Sec-Fetch-Site": "cross-site",
+    }),
+  );
+  assert.equal(api.status, 403);
+  assert.match(api.body, /untrusted-origin/);
 });
 
 // @state:SM-AUTH-004
