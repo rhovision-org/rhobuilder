@@ -37,9 +37,11 @@ primitives, and refuses duplicate commodity primitives.
   `@deepseek-ai/*`; its `spawn` is trusted host code, so keep tools narrow and never build
   a shell string from model input.
 - **Credentials stay out of host responses.** The studio API returns provider declarations,
-  a home-relative store path and ref names only; a key goes through the DSH credential
-  store and is never logged, returned (not even masked), put in a URL or persisted in
-  browser storage.
+  a home-relative store path and ref names only; a key goes through the DSH credential seam
+  and is never logged, returned (not even masked) or put in a URL. By default it is stored
+  in the DSH credential store under the DSH home; when browser mode is explicitly enabled in
+  `.credentials.yaml` (`browser: true` / `storage: browser based`), it is stored in browser
+  `localStorage` and host memory only, never in the server credential file.
 - **The deploy wallet is encrypted and local.** It lives at
   `<workspace>/.ops/wallet/wallet.json` (0600) as a scrypt/AES-CTR/keccak V3-style bundle;
   the plaintext key is never written. The password stays only in the host process memory,

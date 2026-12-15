@@ -586,6 +586,46 @@ def stored_key_refs(home: Path) -> set[str]:
     return refs
 
 
+def browser_credentials(home: Path) -> bool:
+    """Whether `.credentials.yaml` marks provider refs as browser based.
+
+    Accepts top-level `browser: true` (or `browser: based`) and the aliases
+    `storage: browser`, `storage: browser based`, `mode: browser`; spaces,
+    hyphens and underscores are ignored when comparing the value. DSH keeps
+    unknown top-level keys when it rewrites its own refs and records, so the
+    marker survives its credential-store reloads; rhobuilder reads it at launch.
+    """
+    path = home / ".credentials.yaml"
+    if not path.is_file():
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#") or line[:1].isspace():
+            continue
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key = key.strip()
+        value = value.split("#", 1)[0].strip().strip('"').strip("'").lower()
+        compact = re.sub(r"[\s_-]+", "", value)
+        if key == "browser" and compact in {
+            "true",
+            "yes",
+            "on",
+            "1",
+            "based",
+            "browser",
+            "browserbased",
+        }:
+            return True
+        if key in {"storage", "mode"} and compact in {"browser", "browserbased"}:
+            return True
+    return False
+
+
 def dotenv_refs(*paths: Path) -> set[str]:
     """Credential names declared in `.env` files; only names are retained."""
     refs: set[str] = set()
@@ -1443,6 +1483,7 @@ def _ui_row(
     legacy = other_key_homes(args, config, home)
     wallet = wallet_path(args)
     wallet_configured, wallet_address = wallet_public(args)
+    browser_store = browser_credentials(home)
     return {
         "id": "rhobuilder-ui",
         "name": str(ui.resolve()),
@@ -1472,8 +1513,13 @@ def _ui_row(
             "mcp": args.mode == "web" and not getattr(args, "no_mcp", False),
             "dshHome": display_path(home),
             "dshHomePath": str(home),
-            "credentialStore": display_path(home / ".credentials.yaml"),
-            "storedKeyRefs": sorted(stored_key_refs(home)),
+            "credentialStore": (
+                "browser storage (localStorage)"
+                if browser_store
+                else display_path(home / ".credentials.yaml")
+            ),
+            "storedKeyRefs": [] if browser_store else sorted(stored_key_refs(home)),
+            "browserCredentials": browser_store,
             "wallet": {
                 "path": display_path(wallet),
                 "pathAbsolute": str(wallet),
@@ -2916,6 +2962,7 @@ def main(argv: list[str] | None = None) -> int:
             status = "ok"
         mode_notice = _mode_notice(states, selected_mode)
         legacy_homes = other_key_homes(args, config, home)
+        browser_store = browser_credentials(home)
         if args.json:
             print(
                 json.dumps(
@@ -2946,8 +2993,17 @@ def main(argv: list[str] | None = None) -> int:
                         ),
                         "dshHome": display_path(home),
                         "dshHomeSource": args.dsh_home_source,
-                        "credentialStore": display_path(home / ".credentials.yaml"),
-                        "storedKeyRefs": sorted(stored_key_refs(home)),
+                        "credentialStore": (
+                            "browser storage (localStorage)"
+                            if browser_store
+                            else display_path(home / ".credentials.yaml")
+                        ),
+                        "storedKeyRefs": (
+                            []
+                            if browser_store
+                            else sorted(stored_key_refs(home))
+                        ),
+                        "browserCredentials": browser_store,
                         "wallet": {
                             "path": display_path(wallet_path(args)),
                             "configured": wallet_public(args)[0],

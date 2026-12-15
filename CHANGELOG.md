@@ -64,6 +64,16 @@
   environment-aware studio copy, `deploy/public-hosting/` (config, admin provisioner,
   root instance helper, systemd units, TLS example, tests), AC65–AC67, and public-vs-
   private environment documentation.
+- Add opt-in browser-based provider credentials. A top-level marker in the DSH home's
+  `.credentials.yaml` (`browser: true`, or aliases `storage: browser`,
+  `storage: browser based`, `mode: browser`, `browser: based`) makes the launcher and host
+  advertise `browserCredentials: true`, stores provider keys in browser `localStorage` and
+  host memory only, and never writes them to the server credential file. The catalog,
+  setup dialog, About panel and `--check --json` report the browser store; tests and
+  hosting docs cover the mode. Limitations: `localStorage` is same-origin script-visible,
+  clearing browser storage requires re-entry, and DSH's one process-wide credential seam
+  means an in-memory key is shared by every browser connected to that instance; browser
+  mode is not concurrent-visitor isolation.
 - Remove the REV-gated gateway. Its initial REV access page, per-tenant gateway,
   Makefile/CI target, access-intent bindings and docs are gone. The rhobuilder UI wallet,
   faucet and generated template wallet remain.

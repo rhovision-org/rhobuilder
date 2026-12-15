@@ -60,9 +60,15 @@ Send it over a private channel. Opening the URL exchanges the token for a signed
 HttpOnly cookie and redirects to the clean URL. The token is a bearer credential for that
 process; do not paste it into a ticket, chat room or shared document.
 
-On first run the setup dialog asks for a provider and key. The key is written by DSH to
-`/home/alice/.dsh/.credentials.yaml` with mode 0600. Nobody else can read it; no other
-user's instance uses it.
+By default, on first run the setup dialog asks for a provider and key. The key is written
+by DSH to `/home/alice/.dsh/.credentials.yaml` with mode 0600. Nobody else can read it; no
+other user's instance uses it.
+
+To mark provider credentials as browser based instead, add `browser: true` (or
+`storage: browser based`) at the top level of `~/.dsh/.credentials.yaml` and restart the
+unit. The launcher enables browser mode; the browser stores keys in `localStorage` and the
+host holds them in memory only, never in `.credentials.yaml`. See
+[Hosting on a server](../../docs/src/hosting.md#browser-stored-provider-keys).
 
 ## Lifecycle
 

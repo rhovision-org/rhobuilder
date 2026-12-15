@@ -96,11 +96,12 @@ not as the normal start path.
 ## Providers
 
 On first start, if no route can serve a request, the setup dialog opens. Choose a provider;
-its endpoint is prefilled. Paste the key; it goes to the DSH credential store. A key
-already stored may be left blank; the primary button then reads **Save … settings**. A
-successful save shows a notice, and if the wallet still needs a step the dialog says so
-instead of silently staying open. The composer stays blocked until a model is routable, and
-the studio selects the provider's declared default model.
+its endpoint is prefilled. Paste the key; it goes to the DSH credential store, or to this
+browser's `localStorage` when browser mode is enabled. A key already stored may be left
+blank; the primary button then reads **Save … settings**. A successful save shows a notice,
+and if the wallet still needs a step the dialog says so instead of silently staying open.
+The composer stays blocked until a model is routable, and the studio selects the provider's
+declared default model.
 
 The same dialog is always available from **Studio → Providers**, the readiness card and
 **Settings → Rhobuilder settings**. This is the route to replace an expired key or switch
@@ -143,9 +144,9 @@ studio changes its sign-in link but does not sign out browsers that already hold
 ## Wallets and providers: two independent paths
 
 First run asks for two independent things: an AI model provider (API key, stored in the DSH
-credential store) and a crypto wallet (rholo REV). Either can be skipped; the wallet never
-blocks chat, and a provider-declarations failure shows its own error and Retry without
-hiding the wallet path.
+credential store or browser mode) and a crypto wallet (rholo REV). Either can be skipped;
+the wallet never blocks chat, and a provider-declarations failure shows its own error and
+Retry without hiding the wallet path.
 
 The **Deploy wallet** card has three blocks:
 

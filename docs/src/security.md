@@ -50,15 +50,17 @@ The main risks are:
   standard V3 ciphertext (encrypted with the wallet password) with `no-store`; it is never
   logged, never included in general wallet state, and the host never decrypts the key.
 - Provider model keys stay in the DSH credential store under the DSH home (`--dsh-home` >
-  `DSH_HOME` > `~/.dsh`), mode 0600. The studio reports configured state and a home-relative
-  path, never the key or a masked preview.
+  `DSH_HOME` > `~/.dsh`), mode 0600, unless browser mode is explicitly enabled in
+  `.credentials.yaml`; browser mode keeps the key in browser `localStorage` and host memory
+  only. The studio reports configured state and a home-relative path (or the browser store),
+  never the key or a masked preview.
 - A hosted deployment is one user per process and `DSH_HOME`, with the key only in that
-  user's own `0600` store. Hosted mode removes every declared provider key ref from the
-  child environment, so a server-wide key cannot serve every user. Private single-user
-  hosting uses one launch-token process per person; public hosting layers an OAuth control
-  plane over one isolated instance per user (see [Hosting on a server](hosting.md) and
-  [Public multi-user hosting](public-hosting.md)). There is never a shared multi-tenant
-  DSH process.
+  user's own `0600` store or browser mode. Hosted mode removes every declared provider key
+  ref from the child environment, so a server-wide key cannot serve every user. Private
+  single-user hosting uses one launch-token process per person; public hosting layers an
+  OAuth control plane over one isolated instance per user (see
+  [Hosting on a server](hosting.md) and [Public multi-user hosting](public-hosting.md)).
+  There is never a shared multi-tenant DSH process.
 - In public mode the OAuth control plane holds the signed `rb_public_session` cookie and
   injects the per-user DSH auth cookie server-side; the browser never receives the DSH
   launch token or cookie. The control plane validates Host/Origin, checks the
@@ -147,12 +149,15 @@ SysDev/End-to-end verification. See [Studio tour](ui.md) and
 
 ## Provider credentials
 
-A model-provider key is written through the DSH credential store, not the repository. The
+A model-provider key is written through the DSH credential seam, not the repository. The
 studio API returns provider declarations only (label, route, endpoint, model list, billing
 and docs URLs, and the credential ref name), plus a home-relative credential-store path and
 the stored ref names. It never returns the key, an environment value or a masked preview.
-The key input is a password field, is cleared on success, and is never logged, placed in a
-URL or persisted in browser storage. A missing key is a setup state, not a failed check.
+The key input is a password field, is cleared on success, and is never logged or placed in
+a URL. By default the key is not persisted in browser storage; when browser mode is
+explicitly enabled in `.credentials.yaml`, the browser stores it in `localStorage` and the
+host holds it in memory only, never in the server credential file. A missing key is a setup
+state, not a failed check.
 
 The same setup dialog is always reachable from **Studio → Providers**, the readiness card
 and **Rhobuilder settings**, so a key can be replaced after first run. Billing links are

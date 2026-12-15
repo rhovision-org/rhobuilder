@@ -184,6 +184,8 @@ function harness({
   accountUrl = '',
   idleMinutes = 0,
   wallet = { path: '', configured: false },
+  browserCredentials = false,
+  credentials = null,
 } = {}) {
   const routes = []
   let tap
@@ -199,6 +201,7 @@ function harness({
       },
     },
     connection: { admit },
+    ...(credentials ? { credentials } : {}),
   }
   apply(ctx, {
     command,
@@ -221,6 +224,7 @@ function harness({
     idleMinutes,
     wallet,
     modes,
+    browserCredentials,
     ...(readiness ? { readiness } : {}),
     ...(docsRoot ? { docsRoot } : {}),
   })
@@ -289,6 +293,7 @@ test('studio providers are declarations only', async () => {
   const value = JSON.parse(res.body)
   assert.equal(value.schema, 'rhobuilder.studio-providers/v1')
   assert.deepEqual(value.providers, providers)
+  assert.equal(value.browserCredentials, false)
   assert.doesNotMatch(res.body, /apiKey|secret|sk-[A-Za-z0-9]/)
 })
 
@@ -400,6 +405,62 @@ test('studio catalog describes skills, families and capabilities', async () => {
   assert.equal(value.legacyKeyHome, '~/checkout/.dsh-home')
   assert.equal(typeof value.capabilities.agentPresets, 'boolean')
   assert.doesNotMatch(res.body, /sk-[A-Za-z0-9]/)
+})
+
+test('browser credential mode keeps refs in memory and advertises browser storage', async () => {
+  const notified = []
+  const credentials = {
+    resolve: async () => undefined,
+    describe: async () => ({ configured: false, writable: true }),
+    set: async () => {
+      throw new Error('browser mode must not write the file credential store')
+    },
+    unset: async () => {
+      throw new Error('browser mode must not write the file credential store')
+    },
+    notifyUpdated: (ref) => {
+      notified.push(ref)
+    },
+  }
+  const { routes, ctx } = harness({
+    admit: () => ({}),
+    browserCredentials: true,
+    credentials,
+    credentialStore: '~/.dsh/.credentials.yaml',
+    storedKeyRefs: ['DEEPSEEK_API_KEY'],
+  })
+  await ctx.credentials.set('DEEPSEEK_API_KEY', 'sk-browser')
+  assert.deepEqual(await ctx.credentials.describe('DEEPSEEK_API_KEY'), {
+    configured: true,
+    source: 'browser',
+    writable: true,
+  })
+  assert.deepEqual(await ctx.credentials.resolve('DEEPSEEK_API_KEY'), {
+    value: 'sk-browser',
+    source: 'browser',
+  })
+  assert.equal(await ctx.credentials.resolve('OTHER_API_KEY'), undefined)
+  await ctx.credentials.unset('DEEPSEEK_API_KEY')
+  assert.deepEqual(await ctx.credentials.describe('DEEPSEEK_API_KEY'), {
+    configured: false,
+    writable: true,
+  })
+  assert.deepEqual(notified, ['DEEPSEEK_API_KEY', 'DEEPSEEK_API_KEY'])
+
+  const route = routes.find((item) => item.path === '/rhobuilder/api')
+  const res = await call(route, '/rhobuilder/api/studio/catalog')
+  assert.equal(res.status, 200)
+  const value = JSON.parse(res.body)
+  assert.equal(value.browserCredentials, true)
+  assert.equal(value.credentialStore, 'browser storage (localStorage)')
+  assert.deepEqual(value.storedKeyRefs, [])
+  assert.doesNotMatch(res.body, /sk-browser/)
+
+  const providersRes = await call(route, '/rhobuilder/api/studio/providers')
+  assert.equal(providersRes.status, 200)
+  const providersValue = JSON.parse(providersRes.body)
+  assert.equal(providersValue.browserCredentials, true)
+  assert.doesNotMatch(providersRes.body, /sk-browser/)
 })
 
 test('studio catalog exposes public modes without instruction text', async () => {

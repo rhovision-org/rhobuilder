@@ -77,10 +77,10 @@ the shared checkout's `.dsh/` tree or read its `.env`. Keep the shared checkout 
 
 ## First run and the key
 
-The instance starts without a key. The setup dialog asks for a provider and key; DSH writes
-it to that user's `~/.dsh/.credentials.yaml` with mode 0600. The key is never logged,
-returned by a host route, placed in a URL or stored in the browser. Other users cannot read
-it, and their instances never use it.
+The instance starts without a key. The setup dialog asks for a provider and key; by default
+DSH writes it to that user's `~/.dsh/.credentials.yaml` with mode 0600. The key is never
+logged, returned by a host route, placed in a URL or stored in the browser unless browser
+mode is enabled below. Other users cannot read it, and their instances never use it.
 
 The Studio panel marks hosted instances and names the per-instance credential-store path.
 A backup of a user's `~/.dsh` includes the 0600 key file; either back it up with per-user
@@ -97,6 +97,39 @@ same SPA to that instance. Each user still has a private `DSH_HOME`, workspace a
 store, and no server-wide provider key is used. See
 [Public multi-user hosting](public-hosting.md) for OAuth setup, provisioning, systemd, TLS
 and operations.
+
+## Browser-stored provider keys
+
+To mark the provider credential as browser based and keep it out of the server-side
+credential file, set a top-level marker in `~/.dsh/.credentials.yaml`:
+
+```yaml
+version: 1
+browser: true
+```
+
+`storage: browser`, `storage: browser based`, `mode: browser` and `browser: based` are
+accepted as aliases; spaces, hyphens and underscores are ignored when comparing the value.
+DSH keeps unknown top-level keys when it rewrites its own credential records. Restart the
+process after changing the marker; the launcher reads it at launch and reports
+`browserCredentials: true` in `--check --json` and the studio catalog.
+
+In browser mode the browser stores each provider key in `localStorage` under
+`rhobuilder.credentials` and sends it to the running host to satisfy DSH's credential seam
+in memory. The key is not written to `.credentials.yaml`, `storedKeyRefs` is empty and the
+catalog names `browser storage (localStorage)` as the store. Model calls resolve the key
+from the host's in-memory map; a restart clears that map until the browser rehydrates the
+key on the next page load. The DSH browser-session record in `.credentials.yaml` is
+unaffected.
+
+Limitations: `localStorage` is readable by scripts on the same origin, so use a trusted
+origin and keep XSS defenses current. Clearing browser storage removes the key and it must
+be entered again. The host holds the key in memory while the page is active. DSH has one
+owner identity and one credential seam per process, so that in-memory map is shared by
+every browser connected to the same instance: while one browser has hydrated a key, another
+visitor to that public instance can use it. Browser mode keeps keys out of the server's
+persistent store but does not isolate concurrent visitors; put a gate in front of a public
+host or run one process and `DSH_HOME` per user.
 
 ## Reverse proxy
 

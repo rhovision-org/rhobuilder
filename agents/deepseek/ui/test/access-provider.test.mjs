@@ -49,7 +49,12 @@ function remote({ saved, mutations, credentials, groupsAfterSave = true }) {
     credentials: {
       describe: async (refs) => ({
         ok: true,
-        value: Object.fromEntries(refs.map((ref) => [ref, { configured: false }])),
+        value: Object.fromEntries(
+          refs.map((ref) => [
+            ref,
+            { configured: credentials.some(([savedRef]) => savedRef === ref) },
+          ]),
+        ),
       }),
       set: async (ref, key) => {
         credentials.push([ref, key])
@@ -78,10 +83,28 @@ function remote({ saved, mutations, credentials, groupsAfterSave = true }) {
   }
 }
 
-function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAfterSave = true } = {}) {
+function setupEnvironment({
+  catalogOk = true,
+  saved = { value: false },
+  groupsAfterSave = true,
+  browserCredentials = false,
+  stored = {},
+} = {}) {
   const mutations = []
   const credentials = []
   let catalogAttempts = 0
+  let catalogFetches = 0
+  const store = new Map(Object.entries(stored))
+  const localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => {
+      store.set(key, String(value))
+    },
+    removeItem: (key) => {
+      store.delete(key)
+    },
+    clear: () => store.clear(),
+  }
   const fetch = async (url) => {
     const text = String(url)
     if (text.includes('/rhobuilder/api/studio/providers')) {
@@ -90,7 +113,11 @@ function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAf
       if (catalogAttempts === 1 && catalogOk === 'retry-once') {
         return response({ error: 'declarations unavailable' }, 500)
       }
-      return response({ providers: [PROVIDER] })
+      return response({ providers: [PROVIDER], browserCredentials })
+    }
+    if (text.includes('/rhobuilder/api/studio/catalog')) {
+      catalogFetches += 1
+      return response({ browserCredentials, providers: [PROVIDER] })
     }
     if (text.includes('/rhobuilder/api/wallet?')) {
       return saved.value
@@ -107,14 +134,23 @@ function setupEnvironment({ catalogOk = true, saved = { value: false }, groupsAf
   const client = loadClient({
     fetch,
     // Never fire the setup timeout; the probe resolves or rejects on its own microtask.
-    globals: { setTimeout: () => 1, clearTimeout: () => {} },
+    globals: { setTimeout: () => 1, clearTimeout: () => {}, localStorage },
     ctx: {
       remote: remote({ saved, mutations, credentials, groupsAfterSave }),
     },
   })
   const setup = client.entries.find((entry) => entry.meta.id === 'rhobuilder-provider-setup')
   assert.ok(setup, 'the provider setup overlay must register')
-  return { client, setup, mutations, credentials, saved, catalogAttempts: () => catalogAttempts }
+  return {
+    client,
+    setup,
+    mutations,
+    credentials,
+    saved,
+    localStorage,
+    catalogAttempts: () => catalogAttempts,
+    catalogFetches: () => catalogFetches,
+  }
 }
 
 function input(root, predicate) {
@@ -151,7 +187,41 @@ test('setup gate saves a provider key and closes when both paths are ready', asy
 
   assert.equal(env.mutations.length, 1, 'settings.mutate must run exactly once')
   assert.deepEqual(env.credentials, [['DEEPSEEK_API_KEY', 'sk-test-key']])
-  assert.equal(dialog(root), null, 'setup must close once the provider and wallet are ready')
+  assert.equal(Boolean(dialog(root)), false, 'setup must close once the provider and wallet are ready')
+})
+
+test('browser credential mode stores the provider key in localStorage', async () => {
+  const env = setupEnvironment({ browserCredentials: true })
+  const root = env.client.render(env.setup.component)
+  await settle(root)
+  assert.match(root.text(), /stays in this browser/i)
+  const key = input(root, (props) => String(props.placeholder || '').includes('Paste the provider key'))
+  assert.ok(key, 'the API key field must render')
+  await root.act(async () => {
+    key.props.onChange({ target: { value: 'sk-browser-key' } })
+  })
+  const submit = root.button('Connect DeepSeek')
+  assert.ok(submit, 'the provider save action must render')
+  await root.act(async () => {
+    submit.props.onClick()
+  })
+
+  assert.deepEqual(env.credentials, [['DEEPSEEK_API_KEY', 'sk-browser-key']])
+  const stored = JSON.parse(env.localStorage.getItem('rhobuilder.credentials') || '{}')
+  assert.equal(stored.DEEPSEEK_API_KEY, 'sk-browser-key')
+  assert.equal(env.catalogFetches(), 0, 'the provider catalog already carries the browser-storage flag')
+})
+
+test('browser credential mode hydrates stored keys into the host', async () => {
+  const env = setupEnvironment({
+    browserCredentials: true,
+    stored: {
+      'rhobuilder.credentials': JSON.stringify({ DEEPSEEK_API_KEY: 'sk-hydrated' }),
+    },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(env.credentials, [['DEEPSEEK_API_KEY', 'sk-hydrated']])
+  assert.equal(env.catalogFetches(), 1)
 })
 
 // @access:T-PROV-2

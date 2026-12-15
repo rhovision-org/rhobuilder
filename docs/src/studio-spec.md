@@ -77,7 +77,8 @@ repository or a generated contract.
   one intact. Skill and model changes are reversible.
 - **Contained writes.** Every write has a named root and an explicit refusal path. The
   studio never writes a signing key, a contract, a scaffold or a deploy; a provider key goes
-  only through the DSH credential store.
+  only through the DSH credential seam (its credential store by default, or browser storage
+  plus host memory when browser mode is explicitly enabled).
 - **Honest labels.** A control that applies from the next turn says so. A preset that
   cannot be swapped says so and offers the rebranch instead.
 
@@ -256,14 +257,17 @@ On a web launch:
 - A hosted launch MUST use one process and one `DSH_HOME` per user. `--hosted` MUST require
   explicit `--dsh-home` and `--workspace`, MUST remove every declared provider key ref from
   the child environment, and MUST NOT inspect another user's home. The key is persisted
-  only in that user's own `0600` credential store.
+  only in that user's own `0600` credential store, or browser `localStorage` plus host
+  memory when browser mode is explicitly enabled.
 
 Secrets:
 
-- The key MUST be written through the DSH credential store, never to the repository or a
+- The key MUST be written through the DSH credential seam, never to the repository or a
   design file.
-- The key MUST NOT be logged, returned by a host route, placed in a URL, or persisted in
-  browser storage.
+- The key MUST NOT be logged, returned by a host route or placed in a URL. It is persisted
+  only in the user's `0600` credential store unless browser mode is explicitly enabled; in
+  browser mode it is persisted in browser `localStorage` and held in host memory only,
+  never written to `.credentials.yaml`.
 - `credentials.describe` returns configured/unconfigured state, never values.
 - The key input MUST be a password field and MUST be cleared on success.
 
@@ -383,7 +387,7 @@ The UX findings and dispositions behind these rules are recorded in
 |---|---|---|
 | Launcher | `.dsh/patches/*.yml`, `.dsh/skills`, `.dsh/studio/...`, `$DSH_HOME/skills`, the workspace store | Arbitrary workspace files; keys in logs |
 | Studio host | One validated `design.json`; contained `.dsh/studio/...` skill roots and `preferences.json`; the in-memory preset registry; the wallet password in memory only; fixed `wallet`/`deploy execute` CLI calls; the explicit user-initiated deployer V3 export described below | Plaintext keys, ops-key material, credential values in responses, or keystore ciphertext outside the explicit export; arbitrary paths; another session's root |
-| Browser | DSH settings, credentials, prompts, commands and wallet setup through the supported APIs | Keys or passwords in logs, storage, URLs or design files |
+| Browser | DSH settings, credentials, prompts, commands and wallet setup through the supported APIs; provider keys in `localStorage` only when browser mode is enabled | Keys or passwords in logs, URLs or design files; provider keys in storage outside browser mode |
 | Wallet CLI | The encrypted `.ops/wallet/wallet.json` and its public address | A plaintext key on disk; a key in stdout, logs or argv |
 | Plugin / MCP | Read and plan CLI calls | Signing, funding, applying a scaffold without confirmation |
 
@@ -567,7 +571,7 @@ The canonical project status table remains in [the rhobuilder index](index.md#st
 | AC39 | The skill-pack term is consistent in the UI, docs and API alias; always-included procedures appear in the skill count. | Client test + docs check. |
 | AC40 | The UX red-team report is published, linked from the README and studio spec, and its fixes map to code/tests. | Docs check. |
 | AC41 | A hosted launch uses one user, one process and one `DSH_HOME`; `--hosted` requires explicit `--dsh-home` and `--workspace`. | Launcher tests. |
-| AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store. | Launcher tests + hosted check JSON. |
+| AC42 | `--hosted` removes every declared provider key ref from the child environment and never inspects another user's home; the key is stored only in that user's `0600` credential store or browser mode. | Launcher tests + hosted check JSON. |
 | AC43 | `--host`, `--public-url`, `--trusted-host`, `--tls-cert` and `--tls-key` are forwarded to DSH, and a wildcard bind is refused with a clear error. | Launcher tests. |
 | AC44 | The hosting guide, systemd template, nginx example and launch-token wrapper document the proxy `Host`/`--trusted-host` requirement and the one-account-per-user rule. | Docs check + deploy files. |
 | AC45 | The startup dialog requests the provider API key and, when no wallet exists, the deploy wallet together; a wallet-less start shows the wallet section and a readiness warning. A configured-but-locked wallet does not open the dialog and never blocks the composer; readiness offers **Unlock wallet**. | Client tests + manual step 1. |

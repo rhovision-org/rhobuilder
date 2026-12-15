@@ -266,6 +266,21 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("formal", config["skillProfiles"])
         self.assertTrue(any(item["slug"] == "deepseek" for item in config["providers"]))
 
+    def test_ui_row_uses_browser_credential_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".credentials.yaml").write_text(
+                "version: 1\nbrowser: true\nrefs:\n  DEEPSEEK_API_KEY: sk-test\n",
+                encoding="utf-8",
+            )
+            row = launch_dsh._ui_row(
+                args_for(mode="web", dsh_home=str(home)), self.cli, self.config
+            )
+        config = row["config"]
+        self.assertIs(config["browserCredentials"], True)
+        self.assertEqual(config["credentialStore"], "browser storage (localStorage)")
+        self.assertEqual(config["storedKeyRefs"], [])
+
     def test_ui_row_exposes_hosted_lifecycle_facts(self) -> None:
         with mock.patch.dict(
             os.environ,
@@ -418,6 +433,35 @@ class ProviderTests(unittest.TestCase):
         )
         refs = launch_dsh.stored_key_refs(self.home)
         self.assertEqual(refs, {"OPENAI_API_KEY", "DEEPSEEK_API_KEY"})
+
+    def test_browser_credentials_flag_recognizes_browser_modes(self) -> None:
+        path = self.home / ".credentials.yaml"
+        path.write_text("version: 1\nbrowser: true\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nstorage: browser\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nmode: browser\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nstorage: browser based\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nmode: \"browser-based\"\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nbrowser: based\n", encoding="utf-8")
+        self.assertTrue(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nbrowser: false\n", encoding="utf-8")
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nstorage: server\n", encoding="utf-8")
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
+        path.write_text("version: 1\nbrowser: no\n", encoding="utf-8")
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
+        path.write_text(
+            "version: 1\nrefs:\n  DEEPSEEK_API_KEY: browser\n", encoding="utf-8"
+        )
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
+        path.write_text("  browser: true\n", encoding="utf-8")
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
+        path.unlink()
+        self.assertFalse(launch_dsh.browser_credentials(self.home))
 
     def test_available_providers_honors_environment_and_store(self) -> None:
         (self.home / ".credentials.yaml").write_text(

@@ -1,10 +1,11 @@
 // Rhobuilder host half: brand the DSH index and expose dashboard data.
 //
 // The browser half is client.js. This file runs in Node as a DSH plugin row. It never
-// signs, decrypts a wallet or reads a provider key; it shells to fixed CLI surfaces,
-// serves local registry/evidence files behind DSH's browser-token fence, and may write one
-// validated design.json under a contained path. The deploy-wallet password is held only in
-// this process's memory and passed to the CLI on stdin.
+// signs, decrypts a wallet or reads a provider key from disk; it shells to fixed CLI
+// surfaces, serves local registry/evidence files behind DSH's browser-token fence, and may
+// write one validated design.json under a contained path. The deploy-wallet password is
+// held only in this process's memory and passed to the CLI on stdin. In browser-credential
+// mode it holds the browser-supplied provider key in memory only, never on disk.
 
 import { execFile, spawn } from 'node:child_process'
 import {
@@ -34,7 +35,49 @@ const API = '/rhobuilder/api'
 const execFileAsync = promisify(execFile)
 
 export const name = 'rhobuilder-ui'
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'connection', 'credentials']
+
+let browserCredentialsEnabled = false
+
+function installBrowserCredentials(ctx, config) {
+  if (config?.browserCredentials !== true) return false
+  const credentials =
+    (typeof ctx.get === 'function' ? ctx.get('credentials') : undefined) ?? ctx.credentials
+  if (!credentials || typeof credentials.resolve !== 'function') return false
+  const values = new Map()
+  const notify = (ref) => {
+    try {
+      if (typeof credentials.notifyUpdated === 'function') credentials.notifyUpdated(ref)
+      else if (typeof ctx.emit === 'function') ctx.emit('credentials/reference-updated', ref)
+    } catch {
+      // A listener failure must not make a browser credential write fail.
+    }
+  }
+  credentials.resolve = async (ref) => {
+    const value = values.get(String(ref))
+    return value === undefined ? undefined : { value, source: 'browser' }
+  }
+  credentials.describe = async (ref) => {
+    const configured = values.has(String(ref))
+    return {
+      configured,
+      ...(configured ? { source: 'browser' } : {}),
+      writable: true,
+    }
+  }
+  credentials.set = async (ref, value) => {
+    if (typeof value !== 'string' || value.length === 0) {
+      throw new Error('browser credential values must be non-empty')
+    }
+    values.set(String(ref), value)
+    notify(ref)
+  }
+  credentials.unset = async (ref) => {
+    values.delete(String(ref))
+    notify(ref)
+  }
+  return true
+}
 
 let readinessCache = { at: 0, key: '', value: null }
 let readinessInFlight = null
@@ -464,6 +507,7 @@ function studioCapabilities(ctx, config) {
 }
 
 function studioCatalog(ctx, config) {
+  const browserStore = browserCredentialsEnabled
   return {
     schema: 'rhobuilder.studio-catalog/v1',
     workspace: config?.workspace || ROOT,
@@ -479,8 +523,15 @@ function studioCatalog(ctx, config) {
     wallet: walletPublic(config),
     ...(config?.tenant ? { tenant: config.tenant } : {}),
     dshHome: config?.dshHome || '',
-    credentialStore: config?.credentialStore || '',
-    storedKeyRefs: Array.isArray(config?.storedKeyRefs) ? config.storedKeyRefs : [],
+    credentialStore: browserStore
+      ? 'browser storage (localStorage)'
+      : config?.credentialStore || '',
+    storedKeyRefs: browserStore
+      ? []
+      : Array.isArray(config?.storedKeyRefs)
+        ? config.storedKeyRefs
+        : [],
+    browserCredentials: browserStore,
     ...(config?.legacyKeyHome ? { legacyKeyHome: config.legacyKeyHome } : {}),
     capabilities: studioCapabilities(ctx, config),
   }
@@ -2493,7 +2544,11 @@ async function apiHandler(req, res, ctx, config) {
     }
     if (path === '/studio/providers') {
       const providers = Array.isArray(config?.providers) ? config.providers : []
-      sendJson(res, 200, { schema: 'rhobuilder.studio-providers/v1', providers })
+      sendJson(res, 200, {
+        schema: 'rhobuilder.studio-providers/v1',
+        providers,
+        browserCredentials: browserCredentialsEnabled,
+      })
       return
     }
     if (path === '/studio/catalog') {
@@ -3048,6 +3103,7 @@ function wrapAuthorizeIndex(ctx, config) {
 
 export function apply(ctx, config = {}) {
   wrapAuthorizeIndex(ctx, config)
+  browserCredentialsEnabled = installBrowserCredentials(ctx, config)
   if (typeof ctx.on === 'function') {
     ctx.on('api-session/removed', (sessionId) => {
       for (const [token, entry] of sessionPresets) {

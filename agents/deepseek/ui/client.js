@@ -2169,6 +2169,9 @@ function loadProviderCatalog(force = false, timeoutMs = SETUP_PROBE_TIMEOUT_MS) 
     })
     .then((catalog) => {
       STUDIO_PROVIDERS = Array.isArray(catalog.providers) ? catalog.providers : []
+      if (typeof catalog.browserCredentials === 'boolean') {
+        rememberBrowserCredentialMode(catalog.browserCredentials)
+      }
       return STUDIO_PROVIDERS
     })
     .catch((error) => {
@@ -2176,6 +2179,110 @@ function loadProviderCatalog(force = false, timeoutMs = SETUP_PROBE_TIMEOUT_MS) 
       throw error
     })
   return providerCatalogPromise
+}
+
+const BROWSER_CREDENTIALS_KEY = 'rhobuilder.credentials'
+let browserCredentialsMode = null
+let browserCredentialsModePromise = null
+let browserCredentialsHydration = Promise.resolve(false)
+
+function rememberBrowserCredentialMode(enabled) {
+  browserCredentialsMode = enabled === true
+  browserCredentialsModePromise = Promise.resolve(browserCredentialsMode)
+}
+
+function browserCredentialStorage() {
+  try {
+    return globalThis.localStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+function readBrowserCredentials() {
+  const storage = browserCredentialStorage()
+  if (!storage) return {}
+  try {
+    const parsed = JSON.parse(storage.getItem(BROWSER_CREDENTIALS_KEY) || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeBrowserCredential(ref, value) {
+  const storage = browserCredentialStorage()
+  if (
+    !storage ||
+    typeof ref !== 'string' ||
+    ref.length === 0 ||
+    typeof value !== 'string' ||
+    value.length === 0
+  ) {
+    return false
+  }
+  try {
+    const all = readBrowserCredentials()
+    all[ref] = value
+    storage.setItem(BROWSER_CREDENTIALS_KEY, JSON.stringify(all))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function removeBrowserCredential(ref) {
+  const storage = browserCredentialStorage()
+  if (!storage) return false
+  try {
+    const all = readBrowserCredentials()
+    delete all[ref]
+    if (Object.keys(all).length === 0) storage.removeItem(BROWSER_CREDENTIALS_KEY)
+    else storage.setItem(BROWSER_CREDENTIALS_KEY, JSON.stringify(all))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function browserCredentialMode() {
+  if (browserCredentialsMode !== null) return Promise.resolve(browserCredentialsMode)
+  if (!browserCredentialsModePromise) {
+    browserCredentialsModePromise = fetch('/rhobuilder/api/studio/catalog', {
+      credentials: 'same-origin',
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((catalog) => {
+        if (typeof catalog?.browserCredentials === 'boolean') {
+          rememberBrowserCredentialMode(catalog.browserCredentials)
+          return browserCredentialsMode
+        }
+        browserCredentialsModePromise = null
+        return false
+      })
+      .catch(() => {
+        browserCredentialsModePromise = null
+        return false
+      })
+  }
+  return browserCredentialsModePromise
+}
+
+async function hydrateBrowserCredentials(ctx) {
+  const stored = readBrowserCredentials()
+  if (Object.keys(stored).length === 0) return false
+  if (!(await browserCredentialMode())) return false
+  const set = ctx?.remote?.credentials?.set
+  if (typeof set !== 'function') return false
+  for (const [ref, value] of Object.entries(stored)) {
+    if (typeof value !== 'string' || value.length === 0) continue
+    try {
+      await set(ref, value)
+    } catch {
+      // A later page load retries; one failed key must not block the others.
+    }
+  }
+  return true
 }
 
 function safeLink(value) {
@@ -2224,7 +2331,10 @@ function emptyStateCopy({ error, count, message } = {}) {
   return message
 }
 
-function hostedKeyCopy(hosted) {
+function hostedKeyCopy(hosted, browser = false) {
+  if (browser) {
+    return 'A blank key keeps the browser-stored one. The key stays in this browser and is sent to the host in memory only; the Studio API never returns it.'
+  }
   return hosted
     ? "A blank key keeps the stored one. This key is stored only in this instance's DSH home (mode 0600) and is not shared with other users on this server."
     : 'A blank key keeps the stored one. The Studio API never returns the key; use Connect or replace key here.'
@@ -3847,6 +3957,7 @@ function SetupDialog({
   notice,
   title = 'Connect a model provider',
   subtitle,
+  browserCredentials = false,
   sections = ['provider', 'wallet'],
   probeError,
   describeError,
@@ -4058,7 +4169,9 @@ function SetupDialog({
             h(
               'p',
               { style: { ...MUTED_TEXT, margin: '10px 0 0', fontSize: 11 } },
-              'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
+              browserCredentials
+                ? 'The key stays in this browser (localStorage) and is sent to the host in memory only. It is never logged or returned by the studio API.'
+                : 'The key goes to this instance\'s DSH credential store (mode 0600). It is never logged or returned by the studio API.',
             ),
           ),
       ),
@@ -5531,9 +5644,11 @@ function StudioPanel({ ctx, sessionId }) {
     const refs = providerRefs(providers)
     if (!refs.length || !ctx?.remote?.credentials?.describe) return undefined
     let live = true
-    ctx.remote.credentials
-      .describe(refs)
-      .then((result) => {
+    void (async () => {
+      await browserCredentialsHydration
+      if (!live) return
+      try {
+        const result = await ctx.remote.credentials.describe(refs)
         if (!live) return
         if (!result.ok) {
           setKeyStatusError(
@@ -5545,14 +5660,14 @@ function StudioPanel({ ctx, sessionId }) {
           refs.filter((ref) => result.value?.[ref]?.configured === true),
         )
         setKeyStatusError('')
-      })
-      .catch((failure) => {
+      } catch (failure) {
         if (live) {
           setKeyStatusError(
             failure?.message || 'Stored-key status is unavailable.',
           )
         }
-      })
+      }
+    })()
     return () => {
       live = false
     }
@@ -6139,9 +6254,11 @@ function StudioPanel({ ctx, sessionId }) {
       Card,
       {
         title: 'Providers',
-        subtitle: catalog.value?.hosted
-          ? 'Endpoints are preloaded; your key stays in this instance\'s DSH home on the server.'
-          : 'Endpoints are preloaded; keys stay in the DSH credential store.',
+        subtitle: catalog.value?.browserCredentials === true
+          ? 'Endpoints are preloaded; your key stays in this browser.'
+          : catalog.value?.hosted
+            ? 'Endpoints are preloaded; your key stays in this instance\'s DSH home on the server.'
+            : 'Endpoints are preloaded; keys stay in the DSH credential store.',
       },
       providers.length === 0
         ? h('p', { style: { margin: '8px 0 0', fontSize: 13 } }, 'No providers declared.')
@@ -6216,13 +6333,13 @@ function StudioPanel({ ctx, sessionId }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '10px 0 0' } },
-        hostedKeyCopy(catalog.value?.hosted),
+        hostedKeyCopy(catalog.value?.hosted, catalog.value?.browserCredentials === true),
       ),
       catalog.value?.credentialStore &&
         h(
           'p',
           { style: { ...MUTED_TEXT, margin: '6px 0 0', fontSize: 12 } },
-          `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
+          `${catalog.value?.browserCredentials === true ? 'Browser' : catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
         ),
       catalog.value?.publicAccount &&
         h(
@@ -6294,9 +6411,11 @@ function About({ ctx }) {
     const refs = providerRefs(providers)
     if (!refs.length || !ctx?.remote?.credentials?.describe) return undefined
     let live = true
-    ctx.remote.credentials
-      .describe(refs)
-      .then((result) => {
+    void (async () => {
+      await browserCredentialsHydration
+      if (!live) return
+      try {
+        const result = await ctx.remote.credentials.describe(refs)
         if (!live) return
         if (!result.ok) {
           setDescribeError(
@@ -6306,19 +6425,20 @@ function About({ ctx }) {
         }
         setConfiguredRefs(refs.filter((ref) => result.value?.[ref]?.configured === true))
         setDescribeError('')
-      })
-      .catch((failure) => {
+      } catch (failure) {
         if (live) {
           setDescribeError(
             failure?.message || 'Stored-key status is unavailable.',
           )
         }
-      })
+      }
+    })()
     return () => {
       live = false
     }
   }, [setupVersion, catalog.value?.providers])
   const stored = providers.filter((provider) => configuredRefs.includes(provider.ref))
+  const browserMode = catalog.value?.browserCredentials === true
   return h(
     Card,
     { title: 'rhobuilder settings' },
@@ -6331,11 +6451,14 @@ function About({ ctx }) {
         ? `Key status unavailable: ${describeError}`
         : stored.length
           ? `Key stored: ${stored.map((provider) => provider.label).join(' · ')}`
-          : catalog.value?.hosted
-            ? 'No provider key detected in this instance\'s DSH home.'
-            : 'No provider key detected in the launcher credential store.',
+          : browserMode
+            ? 'No provider key detected in this browser.'
+            : catalog.value?.hosted
+              ? 'No provider key detected in this instance\'s DSH home.'
+              : 'No provider key detected in the launcher credential store.',
     ),
     catalog.value?.hosted &&
+      !browserMode &&
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
@@ -6345,7 +6468,7 @@ function About({ ctx }) {
       h(
         'p',
         { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } },
-        `${catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
+        `${browserMode ? 'Browser' : catalog.value?.hosted ? 'This instance' : 'Launcher'} credential store: ${catalog.value.credentialStore}`,
       ),
     h(
       'button',
@@ -6356,6 +6479,27 @@ function About({ ctx }) {
       },
       'Connect or replace key',
     ),
+    browserMode &&
+      stored.length > 0 &&
+      h(
+        'button',
+        {
+          type: 'button',
+          style: { ...BUTTON, marginTop: 8 },
+          onClick: async () => {
+            for (const provider of stored) {
+              removeBrowserCredential(provider.ref)
+              try {
+                await ctx.remote.credentials.unset?.(provider.ref)
+              } catch {
+                // The browser copy is gone; the host memory clears on restart.
+              }
+            }
+            setConfiguredRefs([])
+          },
+        },
+        'Forget browser-stored key',
+      ),
     h('h3', { style: { margin: '16px 0 4px', fontSize: 14 } }, 'Studio session'),
     h('p', { style: { margin: 0, fontSize: 13 } }, session.title),
     h('p', { style: { ...MUTED_TEXT, margin: '4px 0 0', fontSize: 12 } }, session.body),
@@ -6682,6 +6826,7 @@ window.__ModuleLoader__.load({
         safeLink,
       },
       apply(ctx) {
+        browserCredentialsHydration = hydrateBrowserCredentials(ctx)
         const useStore = (store) =>
           React.useSyncExternalStore(
             (notify) => (store ? store.subscribe(notify) : () => {}),
@@ -6815,6 +6960,8 @@ window.__ModuleLoader__.load({
                 setCustomEndpoint(false)
               }
               const refs = providerRefs(list)
+              await browserCredentialsHydration
+              if (!live) return
               const results = await Promise.allSettled([
                 callWithin(ctx?.remote?.llm, 'listProviders', 'provider routes'),
                 refs.length
@@ -6947,6 +7094,7 @@ window.__ModuleLoader__.load({
             setBusy(true)
             setError(undefined)
             setNotice('')
+            const browserMode = browserCredentialsMode
             try {
               const written = await ctx.remote.settings.mutate(
                 provider.ns,
@@ -6962,6 +7110,9 @@ window.__ModuleLoader__.load({
                 if (!stored.ok) {
                   setError(stored.error?.message || 'The key could not be stored.')
                   return
+                }
+                if (browserMode === true || (browserMode === null && (await browserCredentialMode()))) {
+                  writeBrowserCredential(provider.ref, key)
                 }
               }
               preferredProvider = provider.provider
@@ -7068,6 +7219,7 @@ window.__ModuleLoader__.load({
             notice,
             title: needs.title,
             subtitle: needs.subtitle,
+            browserCredentials: browserCredentialsMode === true,
             sections: needs.sections,
             probeError: probe.error,
             describeError,

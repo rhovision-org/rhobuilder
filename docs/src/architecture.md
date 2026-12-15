@@ -47,7 +47,8 @@ idea → design.json → design/reuse gate → scaffold
 The studio’s composer calls `design validate --stdin`; a validated save writes only
 `design.json`. The Studio panel writes a contained `.dsh/studio/...` skill root and calls
 DSH’s session, settings and credential APIs; provider keys are written by the browser
-through the DSH credential store, never by the host. Work-mode selection is accepted for
+through the DSH credential seam (its credential store by default, or browser storage plus
+host memory in browser mode), never by the host. Work-mode selection is accepted for
 every known mode and reported with the launcher’s live `modes` warnings; missing runtime
 tools make dependent checks `not_run`, never a refusal or a silent Vibe downgrade. The last
 requested mode is stored in `.dsh/studio/preferences.json`. The dashboard reads registry/evidence files and
@@ -60,7 +61,8 @@ with path and symlink containment.
 - The CLI owns every decision: validation, identity, plan digests, key checks, wallet
   decryption and signing.
 - The DSH plugin and MCP server can plan/read; they cannot apply a scaffold, sign, fund or
-  write a CLI signing key. Provider model keys go only through DSH’s credential store.
+  write a CLI signing key. Provider model keys go only through DSH’s credential seam (the
+  DSH credential store by default, or browser storage plus host memory in browser mode).
 - The studio host can serve local files behind DSH’s browser-token fence, write one
   contained `design.json`, a contained session skill root and the last-mode preference, and
   invoke the fixed wallet/deploy CLI with the wallet password on stdin. It never decrypts

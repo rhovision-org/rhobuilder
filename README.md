@@ -247,7 +247,7 @@ Every command supports `--json`; flags and exit codes are in
 
 - The studio never holds a plaintext signing key. It writes one validated `design.json`, a
   contained session skill root, provider settings through DSH settings, and the provider key
-  through DSH’s credential store. The local deploy wallet is encrypted; the CLI decrypts it
+  through DSH’s credential seam. The local deploy wallet is encrypted; the CLI decrypts it
   and owns signing. A UI deploy needs a read-only plan and a separate confirmation.
 - Testnet execution needs an explicit campaign approval, `--allow-live`, a funded key and a
   `--confirm` token binding network, genesis and the plan digest.
@@ -257,15 +257,19 @@ Every command supports `--json`; flags and exit codes are in
   execute` refuse it. The demo marker is a guardrail, not a security control; it is
   removable only after SysDev/End-to-end verification.
 - Provider model keys live in the DSH credential store under the DSH home (`~/.dsh` by
-  default), mode 0600, and are never printed or returned. CLI signing/funding keys stay
-  under the working directory. Devnet-named keys are refused on live networks.
+  default), mode 0600, and are never printed or returned. An opt-in browser mode
+  (`browser: true` in `.credentials.yaml`) keeps them in browser `localStorage` and host
+  memory only, never in the server credential file; see
+  [Hosting on a server](docs/src/hosting.md#browser-stored-provider-keys). CLI
+  signing/funding keys stay under the working directory. Devnet-named keys are refused on
+  live networks.
 - The deploy wallet is an encrypted V3-style bundle at `<workspace>/.ops/wallet/wallet.json`
   (0600). The password is memory-only and the CLI decrypts the key in its own process;
   deploys need a read-only plan plus a separate confirmation. See
   [Wallet and deploys](docs/src/wallet.md).
 - A hosted deployment is one user per process and DSH home, with the key only in that
-  user's own `0600` store; `--hosted` strips server-wide provider keys from the child
-  environment. See [Hosting on a server](docs/src/hosting.md).
+  user's own `0600` store or browser mode; `--hosted` strips server-wide provider keys from
+  the child environment. See [Hosting on a server](docs/src/hosting.md).
 - The executor adopts a resolvable root and never deploys a second copy of a primitive; a
   partial install stops.
 - Sibling repositories are read with `git show` only; rhobuilder never edits them.
