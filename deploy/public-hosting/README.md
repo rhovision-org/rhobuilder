@@ -93,7 +93,8 @@ migrates any legacy accounts, restarts the control plane and checks `/healthz`.
    ```
    The same moderation and runtime launch-settings controls are available to configured
    owners at `/admin` (guarded by their verified OAuth account and Origin-checked POSTs);
-   an admin cannot disable or remove their own account.
+   an admin cannot disable or remove their own account, and admin actions are logged to the
+   control-plane journal.
    Disabling blocks sign-in and revokes sessions; removing deletes the account record and
    sessions but lets the same verified identity sign up again unless disabled.
 

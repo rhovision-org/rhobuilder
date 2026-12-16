@@ -149,8 +149,10 @@ The person who owns the server gets in-app admin rights from `public.json` only:
 - Runtime launch settings (currently `startingInterstitial`) are stored as allowlisted
   boolean overrides in the account database (`settings` table), resolved on every request
   before the config default. The admin page shows the effective value and whether it comes
-  from a runtime override or the config default, and can reset the override. The root CLI
-  fallback is `admin.mjs setting get|set|reset startingInterstitial`.
+  from a runtime override or the config default, and can reset the override. Admin
+  moderation and setting changes are logged to the control-plane journal with actor and
+  target ids, never secrets. The root CLI fallback is
+  `admin.mjs setting get|set|reset startingInterstitial`.
 
 ## Configuration and secrets
 

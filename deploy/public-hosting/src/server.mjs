@@ -679,6 +679,9 @@ export function createPublicServer(options) {
       payload.status = after?.status ?? null;
       payload.enabled = after?.enabled ?? false;
     }
+    logger.info(
+      `public admin action (actor=${context.user.id}, action=${action}, target=${id}, stopped=${stopped})`,
+    );
     respondAdmin(req, res, 200, payload);
   }
 
@@ -711,6 +714,9 @@ export function createPublicServer(options) {
       });
       return;
     }
+    logger.info(
+      `public admin setting (actor=${context.user.id}, key=${resolved.key}, value=${resolved.value}, source=${resolved.source})`,
+    );
     respondAdmin(req, res, 200, {
       schema: "rhobuilder.admin-settings/v1",
       ok: true,
