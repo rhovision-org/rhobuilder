@@ -232,13 +232,14 @@ export async function startFakeDsh(label, listenPort = 0) {
   };
 }
 
-export function fakeController(dshByUser, { ensure = null } = {}) {
+export function fakeController(dshByUser, { ensure = null, controllerGate = null } = {}) {
   const active = new Set();
   const calls = [];
   return {
     calls,
     async start(id) {
       calls.push(["start", id]);
+      if (controllerGate?.start) await controllerGate.start(id);
       active.add(id);
     },
     async stop(id) {
@@ -250,6 +251,10 @@ export function fakeController(dshByUser, { ensure = null } = {}) {
     },
     async url(id) {
       calls.push(["url", id]);
+      if (controllerGate?.url) {
+        const override = await controllerGate.url(id);
+        if (override !== undefined) return override;
+      }
       if (!active.has(id)) return "";
       if (!dshByUser[id] && ensure) {
         dshByUser[id] = await ensure(id);
@@ -265,6 +270,7 @@ export async function startControlPlane({
   idp,
   configOverrides = {},
   createDsh = null,
+  controllerGate = null,
 }) {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-test-"));
   const accountsFile = join(directory, "accounts.sqlite3");
@@ -310,6 +316,7 @@ export async function startControlPlane({
   );
   const createdDsh = [];
   const controller = fakeController(dshByUser, {
+    controllerGate,
     ensure: createDsh
       ? async (id) => {
           const created = await createDsh(id);

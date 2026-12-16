@@ -2,6 +2,7 @@
 // instances, same-origin HTTP/WebSocket proxying. Provider keys and wallet passwords
 // transit proxied request bodies in memory but are never persisted, logged or retained;
 // each user's DSH instance owns its own home and workspace.
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
@@ -61,6 +62,7 @@ function sanitizeNext(value) {
   if (
     text.startsWith("/login") ||
     text.startsWith("/logout") ||
+    text.startsWith("/starting") ||
     text.startsWith("/oauth/")
   ) {
     return "/";
@@ -98,7 +100,10 @@ function page({ title, body, status = 200, headers = {}, nonce = "" }) {
 body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}
 main{background:#111c33;border:1px solid #22314f;border-radius:14px;padding:28px;max-width:420px;width:calc(100% - 48px)}
 h1{font-size:20px;margin:0 0 10px}p{line-height:1.5;color:#b6c2d9}
-a.button{display:block;text-align:center;padding:11px 14px;margin-top:10px;border-radius:9px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600}
+a.button,button.button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:11px 14px;margin-top:10px;border-radius:9px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600;border:0;cursor:pointer;font:inherit}
+.spinner{width:36px;height:36px;margin:18px auto;border:4px solid #22314f;border-top-color:#2dd4bf;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+[hidden]{display:none!important}
 </style>
 </head>
 <body><main>${body}</main></body>
@@ -143,6 +148,100 @@ function loginPage(config, providers, next, errorCode) {
     body: `<h1>Sign in to rhobuilder</h1>${notice}<p>Use your ${escapeHtml(
       providers.map((name) => PROVIDER_LABEL[name] || name).join(" or "),
     )} account. Each account gets its own isolated studio and its own model-provider key.</p>${buttons}<p>New accounts are created automatically on first sign-in.</p>`,
+  });
+}
+
+function startingPage(config, next) {
+  const nonce = randomBytes(18).toString("base64");
+  const retryHref = `/starting/retry?next=${encodeURIComponent(next)}`;
+  const body = `<div id="starting" data-next="${escapeHtml(next)}" data-timeout-ms="${escapeHtml(config.startTimeoutMs)}">
+<h1>Starting your isolated studio…</h1>
+<div class="spinner" aria-hidden="true"></div>
+<p id="status-text" role="status">Your private workspace is starting. First launch can take a few seconds.</p>
+<div id="actions" hidden>
+<form method="post" action="${retryHref}"><button class="button" type="submit">Try again</button></form>
+<p><a href="/login">Back to sign in</a></p>
+</div>
+</div>
+<script nonce="{{nonce}}">
+(() => {
+  const root = document.getElementById("starting");
+  if (!root) return;
+  const rawNext = root.dataset.next || "/";
+  const target = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
+  const timeoutMs = Number(root.dataset.timeoutMs) || 30000;
+  const text = document.getElementById("status-text");
+  const spinner = root.querySelector(".spinner");
+  const actions = document.getElementById("actions");
+  const started = Date.now();
+  let stopped = false;
+  let timer = null;
+  function fail(message) {
+    if (stopped) return;
+    stopped = true;
+    if (spinner) spinner.hidden = true;
+    text.textContent = message;
+    text.setAttribute("role", "alert");
+    if (actions) actions.hidden = false;
+  }
+  async function poll() {
+    if (stopped) return;
+    if (Date.now() - started > timeoutMs + 2000) {
+      fail("Your studio is taking longer than expected. Try again.");
+      return;
+    }
+    const abort = new AbortController();
+    const fetchTimer = setTimeout(() => abort.abort(), 5000);
+    try {
+      const response = await fetch("/rhobuilder/api/instance/status", {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal: abort.signal,
+      });
+      if (response.status === 401 || response.status === 403) {
+        stopped = true;
+        window.location.replace("/login?next=" + encodeURIComponent(target));
+        return;
+      }
+      if (!response.ok) throw new Error("status unavailable");
+      const data = await response.json();
+      if (stopped) return;
+      if (data.phase === "ready") {
+        stopped = true;
+        window.location.replace(target);
+        return;
+      }
+      if (data.phase === "error") {
+        fail(typeof data.hint === "string" && data.hint
+          ? data.hint
+          : "Your studio did not start. Try again.");
+        return;
+      }
+    } catch {
+      if (Date.now() - started > timeoutMs + 2000) {
+        fail("We could not reach the studio service. Try again.");
+        return;
+      }
+    } finally {
+      clearTimeout(fetchTimer);
+    }
+    if (!stopped) timer = setTimeout(poll, 500);
+  }
+  window.addEventListener("pagehide", () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  });
+  poll();
+})();
+</script>`;
+  return page({
+    title: "Starting your studio",
+    body,
+    nonce,
+    headers: {
+      "content-security-policy": `${CSP}; script-src 'nonce-${nonce}'; connect-src 'self'`,
+    },
   });
 }
 
@@ -281,7 +380,7 @@ export function createPublicServer(options) {
   }
 
   // @state:SM-IDENT-001
-  function sessionOrReject(req, res) {
+  function sessionOrReject(req, res, nextOverride = null) {
     if (!originAllowed(req) && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       safeError(res, req, 403, "origin refused", "origin");
       return null;
@@ -300,7 +399,7 @@ export function createPublicServer(options) {
           accountUrl: `${config.origin}/login`,
         });
       } else if (["GET", "HEAD"].includes(req.method)) {
-        const next = sanitizeNext(req.url || "/");
+        const next = nextOverride ?? sanitizeNext(req.url || "/");
         redirect(res, `/login?next=${encodeURIComponent(next)}`);
       } else {
         jsonResponse(res, 401, { ok: false, code: "signed-out", error: "sign in required" });
@@ -327,7 +426,12 @@ export function createPublicServer(options) {
           accountUrl: `${config.origin}/login`,
         });
       } else {
-        redirect(res, `/login?next=${encodeURIComponent(sanitizeNext(req.url || "/"))}`);
+        redirect(
+          res,
+          `/login?next=${encodeURIComponent(
+            nextOverride ?? sanitizeNext(req.url || "/"),
+          )}`,
+        );
       }
       return null;
     }
@@ -367,6 +471,36 @@ export function createPublicServer(options) {
       const next = sanitizeNext(url.searchParams.get("next"));
       const errorCode = url.searchParams.get("error") || "";
       const result = loginPage(config, Object.keys(config.oauth), next, errorCode);
+      res.writeHead(result.status, result.headers);
+      res.end(result.body);
+      return;
+    }
+
+    if (pathname === "/starting" || pathname === "/starting/retry") {
+      const retry = pathname === "/starting/retry";
+      if (retry ? req.method !== "POST" : req.method !== "GET") {
+        jsonResponse(
+          res,
+          405,
+          { ok: false, error: retry ? "use POST" : "use GET" },
+          { allow: retry ? "POST" : "GET" },
+        );
+        return;
+      }
+      if (retry && !originAllowed(req)) {
+        safeError(res, req, 403, "origin refused", "origin");
+        return;
+      }
+      if (typeof req.resume === "function") req.resume();
+      const next = sanitizeNext(url.searchParams.get("next"));
+      const context = sessionOrReject(req, res, next);
+      if (!context) return;
+      void instances.prepare(context.user, { retry });
+      if (retry) {
+        redirect303(res, `/starting?next=${encodeURIComponent(next)}`);
+        return;
+      }
+      const result = startingPage(config, next);
       res.writeHead(result.status, result.headers);
       res.end(result.body);
       return;
@@ -486,7 +620,7 @@ export function createPublicServer(options) {
         logger.info(
           `public sign-in accepted (user=${account.id}, provider=${providerName}${admitted.created ? ", created" : ""})`,
         );
-        redirect(res, pending.next, {
+        redirect(res, `/starting?next=${encodeURIComponent(pending.next)}`, {
           "set-cookie": [
             clearState,
             sessions.cookie(session, { secure: config.secureCookies }),
@@ -536,6 +670,25 @@ export function createPublicServer(options) {
         return;
       }
       redirect303(res, "/login", { "set-cookie": clear });
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/instance/status") {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "use GET" }, { allow: "GET" });
+        return;
+      }
+      const context = sessionOrReject(req, res);
+      if (!context) return;
+      void instances.prepare(context.user);
+      const snapshot = instances.status(context.user);
+      jsonResponse(res, 200, {
+        schema: "rhobuilder.instance-status/v1",
+        ok: true,
+        phase: snapshot.phase,
+        hint: snapshot.hint,
+        retryable: snapshot.retryable,
+      });
       return;
     }
 

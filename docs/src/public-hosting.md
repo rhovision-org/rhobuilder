@@ -21,7 +21,7 @@ browser --https--> nginx/Caddy (TLS, Host and WebSocket preserved)
                         |
                         v
              rhobuilder-public control plane (127.0.0.1:3090)
-             /login, /oauth/<provider>/*, /logout, /healthz
+             /login, /oauth/<provider>/*, /starting, /starting/retry, /logout, /healthz
              signed rb_public_session cookie backed by SQLite sessions
              accounts: OAuth identity -> account id, port, status
              starts/stops instances and holds the DSH auth cookie server-side
@@ -90,6 +90,22 @@ Runtime environment values set by the launcher or control plane:
   email. A different provider subject cannot take over an email already bound to another
   account (`identity_conflict`), a disabled account is refused, and `allowedDomains` remains
   an optional admission policy (empty by default).
+- After a successful callback the browser goes to `/starting?next=<target>` instead of
+  waiting on a held `/` request. That authenticated interstitial answers immediately with a
+  branded "Starting your isolated studio…" page and asks the instance manager to prepare
+  the account's instance without taking a lease (`prepare` is one-shot, deduplicated per
+  account/epoch, and cancelled by sign-out). It polls `GET /rhobuilder/api/instance/status`,
+  an authenticated JSON endpoint returning
+  `{schema:"rhobuilder.instance-status/v1", ok, phase, hint, retryable}` with `phase` one of
+  `starting`, `ready` or `error`. On `ready` the page redirects to the sanitized local
+  `next` target; on `error` it shows the safe static hint and a **Try again** form posting
+  to `/starting/retry` (same-origin checked, then a fresh prepared attempt). Start failures
+  and `startTimeoutMs` timeouts are retained as error status until that explicit retry;
+  polling never auto-retries. The page's script and same-origin status fetch are allowed by
+  a per-response CSP nonce plus `connect-src 'self'`; the page never contains launch URLs,
+  instance ports, unit names, cookies or raw controller errors. Readiness is not a
+  reservation: the final `/` request still goes through the normal `acquire` and proxy
+  path, and existing start timeout, `maxActive` and idle-stop rules still apply.
 - Accounts and sessions are stored in a 0600 SQLite database in the control-plane state
   directory. Session cookies are signed, `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS;
   sessions survive a control-plane restart, and disable/enable or removal increments the
@@ -183,9 +199,11 @@ after migration.
 
 ## Lifecycle and limits
 
-- An instance starts on the account's first request. Starting waits for the unit to publish
-  its launch URL and accept loopback connections, exchanges the token for a DSH cookie,
-  and fails closed (502) if the URL or cookie does not appear within `startTimeoutMs`.
+- An instance starts on the account's first request (including the `/starting` page or
+  status endpoint, which prepare it without a lease) or, after the interstitial reports
+  ready, on the proxied `/` request. Starting waits for the unit to publish its launch URL
+  and accept loopback connections, exchanges the token for a DSH cookie, and fails closed
+  (502) if the URL or cookie does not appear within `startTimeoutMs`.
 - After `idleMinutes` with no HTTP or WebSocket activity, the instance is stopped. An open
   WebSocket keeps it warm. `maxActive` evicts the oldest idle instance; if every active
   instance has a live connection, a new user receives a 503 busy response.
@@ -247,10 +265,12 @@ after migration.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `70` tests.
+- The offline public-hosting suite has `76` tests.
 - The offline public-hosting suite covers normal GitHub/Google signup, account isolation,
   subject binding, session durability, disabled/unverified/conflicting identities,
-  migration, moderation, config/secret validation and artifact contracts.
+  migration, moderation, config/secret validation and artifact contracts, plus the
+  post-login starting interstitial, instance-status phases, no-lease preparation, retained
+  failure/timeout status, explicit retry and sign-out cancellation of a pending start.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the signup integration test, the artifact contract test, the instance-helper tests, Node
   syntax checks and shell syntax checks. The offline `public-hosting` GitHub Actions job

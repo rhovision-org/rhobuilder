@@ -12,10 +12,14 @@ This directory is the **public** environment. It is not the single-user hosting 
 ## What runs
 
 - `rhobuilder-public.service`: the control plane (Node 24, no npm dependencies), bound to
-  loopback. It serves `/login`, `/oauth/<provider>/*`, `/logout` and `/healthz`, creates or
-  finds an account from a verified Google/GitHub identity, stores accounts and sessions in
-  a SQLite database, holds the DSH auth cookie server-side and proxies HTTP/WebSocket to
-  the account's instance.
+  loopback. It serves `/login`, `/oauth/<provider>/*`, `/starting`, `/starting/retry`,
+  `/rhobuilder/api/instance/status`, `/logout` and `/healthz`, creates or finds an account
+  from a verified Google/GitHub identity, stores accounts and sessions in a SQLite
+  database, holds the DSH auth cookie server-side and proxies HTTP/WebSocket to the
+  account's instance. After OAuth the browser lands on the authenticated `/starting`
+  interstitial, which polls the instance-status endpoint (`starting`/`ready`/`error`) and
+  moves to the studio when ready; failures and timeouts show a retry button instead of
+  hanging on a held request.
 - `rhobuilder-public-instance@<account>.service`: one isolated DSH process per account,
   running `launch_dsh.py --hosted --environment public` as a systemd dynamic UID with a
   private `StateDirectory`, workspace, encrypted wallet, loopback port and systemd sandbox.
@@ -123,7 +127,8 @@ make public-host-test
 ```
 
 The suite is offline: a mock OAuth provider and fake DSH upstreams cover PKCE/state,
-automatic GitHub/Google signup, subject binding, disabled/conflicting identities, durable
-sessions, cookie signing, Host/Origin, per-account isolation, logout, upstream 401
-re-auth, WebSocket proxying, idle stop/eviction, config/secret permissions, migration,
-account moderation and no-leak checks. It runs in the `public-hosting` CI job.
+automatic GitHub/Google signup, the post-login starting interstitial and instance-status
+phases/retry, subject binding, disabled/conflicting identities, durable sessions, cookie
+signing, Host/Origin, per-account isolation, logout, upstream 401 re-auth, WebSocket
+proxying, idle stop/eviction, config/secret permissions, migration, account moderation and
+no-leak checks. It runs in the `public-hosting` CI job.

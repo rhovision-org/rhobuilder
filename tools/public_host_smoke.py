@@ -503,11 +503,36 @@ def login(port: int, user: str):
         headers={"Cookie": state_cookie},
     )
     status, headers, cookies, _text, _doc = callback
-    if status != 302 or headers.get("location") != "/":
+    if status != 302 or headers.get("location") != "/starting?next=%2F":
         raise RuntimeError(f"{user}: OAuth callback returned {status} {headers.get('location')}")
     session = cookie_pair(cookies, "rb_public_session")
     if not session:
         raise RuntimeError(f"{user}: no public session cookie")
+    status, _headers, _cookies, text, _doc = request(
+        port,
+        "/starting?next=%2F",
+        headers={"Cookie": session},
+    )
+    if status != 200 or "Starting your isolated studio" not in text:
+        raise RuntimeError(f"{user}: starting interstitial returned {status}")
+    deadline = time.monotonic() + 60
+    phase = ""
+    while time.monotonic() < deadline:
+        status, _headers, _cookies, text, document = request(
+            port,
+            "/rhobuilder/api/instance/status",
+            headers={"Cookie": session, "Accept": "application/json"},
+        )
+        if status != 200 or not isinstance(document, dict):
+            raise RuntimeError(f"{user}: instance status returned {status}: {text[:300]}")
+        phase = document.get("phase")
+        if phase == "ready":
+            break
+        if phase == "error":
+            raise RuntimeError(f"{user}: instance failed to start: {document.get('hint')}")
+        time.sleep(0.2)
+    if phase != "ready":
+        raise RuntimeError(f"{user}: instance did not become ready (last phase={phase!r})")
     return session
 
 

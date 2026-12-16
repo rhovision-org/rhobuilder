@@ -307,6 +307,9 @@
       "/login",
       "/oauth/<provider>/start",
       "/oauth/<provider>/callback",
+      "/starting",
+      "/starting/retry",
+      "/rhobuilder/api/instance/status",
       "/logout",
       "/rhobuilder/api/session/sign-out",
       "/healthz"
@@ -584,6 +587,9 @@
         "/login",
         "/oauth/<provider>/start",
         "/oauth/<provider>/callback",
+        "/starting",
+        "/starting/retry",
+        "/rhobuilder/api/instance/status",
         "/logout",
         "/rhobuilder/api/session/sign-out",
         "/healthz"

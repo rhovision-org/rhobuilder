@@ -79,7 +79,7 @@ test("OAuth login binds the subject, issues a session and proxies only that user
   const env = await environment();
   try {
     const alice = await sessionCookieFor(env.control, env.idp, env.alice, "github");
-    assert.equal(alice.callback.headers.location, "/");
+    assert.equal(alice.callback.headers.location, "/starting?next=%2F");
     const startUrl = new URL(alice.start.headers.location);
     assert.equal(startUrl.searchParams.get("client_id"), "github-client");
     assert.equal(startUrl.searchParams.get("response_type"), "code");
@@ -170,7 +170,7 @@ test("Host, Origin, OAuth state and verified identity admission are enforced", a
     };
     const stranger = await login(env.control, env.idp, "github");
     assert.equal(stranger.callback.status, 302);
-    assert.equal(stranger.callback.headers.location, "/");
+    assert.equal(stranger.callback.headers.location, "/starting?next=%2F");
     const strangerCookie = cookiePair(
       stranger.callback.headers["set-cookie"],
       "rb_public_session",
