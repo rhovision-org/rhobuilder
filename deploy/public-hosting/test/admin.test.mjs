@@ -1,219 +1,167 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { envFileText, provisionUser, runAdmin } from "../admin.mjs";
+import { runAdmin } from "../admin.mjs";
+import { createAccountStore } from "../src/accounts.mjs";
 import { normalizeConfig } from "../src/config.mjs";
-import { createRegistryStore, saveRegistry, SCHEMA } from "../src/registry.mjs";
+import { migrateLegacy } from "../migrate.mjs";
+import { runtimeEnvText } from "../src/runtime-env.mjs";
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-admin-"));
+  const stateDir = join(directory, "state");
   const raw = {
     publicUrl: "https://studio.example.com",
     listen: "127.0.0.1:3090",
-    stateDir: join(directory, "state"),
-    usersFile: join(directory, "users.json"),
+    stateDir,
+    accountsFile: join(stateDir, "accounts.sqlite3"),
+    usersFile: join(directory, "legacy-users.json"),
     homeRoot: join(directory, "home"),
     sessionSecret: "s".repeat(48),
     idleMinutes: 30,
     oauth: {
       github: { clientId: "id", clientSecret: "secret" },
     },
-    instance: { envFileDir: join(directory, "env") },
+    instance: {
+      helper: ["/bin/true"],
+      runtimeEnvDir: join(stateDir, "accounts"),
+      privateStateRoot: join(directory, "private"),
+    },
   };
   const configPath = join(directory, "public.json");
   writeFileSync(configPath, JSON.stringify(raw, null, 2), { mode: 0o600 });
   return { directory, raw, configPath, config: normalizeConfig(raw) };
 }
 
-const fakeUnix = {
-  exists: () => true,
-  add() {
-    throw new Error("should not add");
-  },
-  ids: () => ({ uid: 1000, gid: 1000 }),
-  chown() {},
-};
-
 // @access:T-HOST-8
-test("provisioning writes a private registry and a non-secret instance env file", () => {
+test("accounts are created by sign-in and admin only moderates them", () => {
   const env = fixture();
-  const store = createRegistryStore(env.raw.usersFile);
-  const { user, envFile } = provisionUser({
-    config: env.config,
-    registryStore: store,
-    id: "alice",
-    email: "Alice@Example.com",
-    provider: "github",
-    displayName: "Alice",
-    unix: fakeUnix,
-  });
-  assert.equal(user.id, "alice");
-  assert.equal(user.email, "alice@example.com");
-  assert.equal(user.port, 32000);
-  assert.equal(user.workspace, join(env.config.homeRoot, "alice", "rhobuilder-workspace"));
-  assert.ok(existsSync(join(user.home, ".dsh")));
-  assert.ok(existsSync(user.workspace));
-  assert.ok(existsSync(user.stateDir));
-  assert.equal(statSync(envFile).mode & 0o777, 0o600);
-  assert.equal(statSync(env.raw.usersFile).mode & 0o777, 0o600);
-  const text = readFileSync(envFile, "utf8");
-  assert.match(text, /RHOBUILDER_PORT=32000/);
-  assert.match(text, /RHOBUILDER_PUBLIC_URL=https:\/\/studio\.example\.com/);
-  assert.match(text, /RHOBUILDER_TRUSTED_HOST=studio\.example\.com/);
-  assert.match(text, /RHOBUILDER_PUBLIC_USER=Alice/);
-  assert.doesNotMatch(text, /clientSecret|sessionSecret|API_KEY|secret/);
-
-  const second = provisionUser({
-    config: env.config,
-    registryStore: store,
-    id: "bob",
-    email: "bob@example.com",
-    provider: "google",
-    unix: fakeUnix,
-  });
-  assert.equal(second.user.port, 32001);
-  assert.throws(
-    () =>
-      provisionUser({
-        config: env.config,
-        registryStore: store,
-        id: "bob2",
-        email: "bob@example.com",
-        provider: "google",
-        unix: fakeUnix,
-      }),
-    /already registered/,
+  const store = createAccountStore({ file: env.config.accountsFile });
+  const first = store.admit(
+    { provider: "github", subject: "gh-1", email: "alice@example.com" },
+    { portRange: [32000, 32001] },
   );
-  assert.throws(
-    () =>
-      provisionUser({
-        config: env.config,
-        registryStore: store,
-        id: "Bad Id",
-        email: "x@example.com",
-        provider: "github",
-        unix: fakeUnix,
-      }),
-    /Unix username/,
+  const second = store.admit(
+    { provider: "google", subject: "g-1", email: "bob@example.com" },
+    { portRange: [32000, 32001] },
   );
-});
+  store.close();
+  assert.notEqual(first.account.id, second.account.id);
 
-test("admin list/disable/enable/remove updates the registry and env file", () => {
-  const env = fixture();
-  const store = createRegistryStore(env.raw.usersFile);
-  provisionUser({
-    config: env.config,
-    registryStore: store,
-    id: "alice",
-    email: "alice@example.com",
-    provider: "github",
-    unix: fakeUnix,
-  });
-  const listed = runAdmin(["--config", env.configPath, "user", "list"]);
-  assert.equal(listed.users.length, 1);
-  assert.equal(listed.users[0].subjectBound, false);
-  assert.equal(runAdmin(["--config", env.configPath, "user", "disable", "alice"]).enabled, false);
-  assert.equal(runAdmin(["--config", env.configPath, "user", "enable", "alice"]).enabled, true);
-  const removed = runAdmin(["--config", env.configPath, "user", "remove", "alice"]);
-  assert.equal(removed.id, "alice");
-  assert.equal(existsSync(join(env.config.instance.envFileDir, "alice.env")), false);
-  assert.equal(Object.keys(store.get().users).length, 0);
-});
+  const listed = runAdmin(["--config", env.configPath, "account", "list"]);
+  assert.equal(listed.accounts.length, 2);
+  assert.equal(listed.accounts.find((row) => row.email === "alice@example.com").subjectBound, true);
 
-test("admin remove --delete-home deletes only the user's home and state", () => {
-  const env = fixture();
-  const store = createRegistryStore(env.raw.usersFile);
-  const { user } = provisionUser({
-    config: env.config,
-    registryStore: store,
-    id: "alice",
-    email: "alice@example.com",
-    provider: "github",
-    unix: fakeUnix,
-  });
-  assert.ok(existsSync(user.home));
-  assert.ok(existsSync(user.stateDir));
-  const removed = runAdmin([
-    "--config",
-    env.configPath,
-    "user",
-    "remove",
-    "alice",
-    "--delete-home",
-  ]);
+  const disabled = runAdmin(["--config", env.configPath, "account", "disable", first.account.id]);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.status, "disabled");
+  const enabled = runAdmin(["--config", env.configPath, "account", "enable", first.account.id]);
+  assert.equal(enabled.enabled, true);
+
+  const removed = runAdmin(["--config", env.configPath, "account", "remove", second.account.id]);
   assert.equal(removed.action, "remove");
-  assert.equal(existsSync(user.home), false);
-  assert.equal(existsSync(user.stateDir), false);
-  assert.equal(existsSync(join(env.config.instance.envFileDir, "alice.env")), false);
-  assert.equal(Object.keys(store.get().users).length, 0);
-})
+  const after = runAdmin(["--config", env.configPath, "account", "list"]);
+  assert.equal(after.accounts.length, 1);
+  assert.equal(after.accounts[0].id, first.account.id);
+});
+
+test("admin refuses unknown accounts and bad input", () => {
+  const env = fixture();
+  assert.throws(
+    () => runAdmin(["--config", env.configPath, "account", "disable", "../root"]),
+    /account id/,
+  );
+  assert.throws(
+    () => runAdmin(["--config", env.configPath, "account", "disable", "u-missing"]),
+    /does not exist/,
+  );
+  const admin = join(dirname(fileURLToPath(import.meta.url)), "..", "admin.mjs");
+  const bad = spawnSync(process.execPath, [admin, "--config", env.configPath], {
+    encoding: "utf8",
+  });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /usage/);
+});
+
+test("legacy registry migration preserves accounts and copies data idempotently", () => {
+  const env = fixture();
+  const legacyHome = join(env.config.legacyHomeRoot, "alice");
+  mkdirSync(join(legacyHome, ".dsh"), { recursive: true });
+  mkdirSync(join(legacyHome, "rhobuilder-workspace"), { recursive: true });
+  writeFileSync(join(legacyHome, ".dsh", "settings.json"), '{"ok":true}');
+  writeFileSync(join(legacyHome, "rhobuilder-workspace", "file.txt"), "workspace");
+  mkdirSync(dirname(env.config.legacyUsersFile), { recursive: true });
+  writeFileSync(
+    env.config.legacyUsersFile,
+    JSON.stringify({
+      schema: "rhobuilder.public-users/v1",
+      users: {
+        alice: {
+          id: "alice",
+          email: "alice@example.com",
+          provider: "github",
+          subject: "gh-alice",
+          port: 32000,
+          home: legacyHome,
+          workspace: join(legacyHome, "rhobuilder-workspace"),
+          stateDir: join(env.config.stateDir, "users", "alice"),
+          enabled: false,
+          epoch: 3,
+        },
+      },
+      epochs: { alice: 3 },
+    }),
+    { mode: 0o600 },
+  );
+  const first = migrateLegacy({ config: env.config });
+  assert.equal(first.imported, 1);
+  const target = join(env.config.privateStateRoot, "rhobuilder-instance-alice");
+  assert.equal(readFileSync(join(target, ".dsh", "settings.json"), "utf8"), '{"ok":true}');
+  assert.equal(readFileSync(join(target, "workspace", "file.txt"), "utf8"), "workspace");
+  assert.ok(existsSync(`${env.config.legacyUsersFile}.pre-open-signup.bak`));
+  assert.equal(statSync(env.config.legacyUsersFile).mode & 0o777, 0o600);
+  assert.equal(statSync(env.config.accountsFile).mode & 0o777, 0o600);
+
+  const store = createAccountStore({ file: env.config.accountsFile });
+  const imported = store.get("alice");
+  assert.equal(imported.subject, "gh-alice");
+  assert.equal(imported.status, "disabled");
+  assert.equal(imported.port, 32000);
+  assert.equal(imported.epoch, 3);
+  store.close();
+
+  const second = migrateLegacy({ config: env.config });
+  assert.equal(second.imported, 0);
+  assert.equal(second.existing, 1);
+  assert.equal(second.copied.length, 0);
+});
 
 // @access:I-HOST-1
-test("instance env text carries only non-secret public facts", () => {
+test("runtime env text carries only non-secret public facts and a sanitized label", () => {
   const env = fixture();
-  const text = envFileText(
+  const text = runtimeEnvText(
     {
-      id: "alice",
-      email: "alice@example.com",
-      displayName: "Alice",
+      id: "u-123",
+      email: "alice@example.com\nINJECT=1",
       port: 32123,
-      home: "/home/alice",
-      workspace: "/home/alice/rhobuilder-workspace",
-      stateDir: "/var/lib/users/alice",
+      displayName: "Alice",
     },
     env.config,
   );
   assert.match(text, /RHOBUILDER_PORT=32123/);
+  assert.match(text, /RHOBUILDER_PUBLIC_USER=alice@example\.com_INJECT_1/);
+  assert.doesNotMatch(text, /INJECT=1/);
   assert.doesNotMatch(text, /secret|key/i);
 });
-
-test("the admin CLI lists, disables and removes a provisioned user and refuses bad input", () => {
-  const env = fixture();
-  const store = createRegistryStore(env.raw.usersFile);
-  provisionUser({
-    config: env.config,
-    registryStore: store,
-    id: "alice",
-    email: "alice@example.com",
-    provider: "github",
-    unix: fakeUnix,
-  });
-  const admin = join(dirname(fileURLToPath(import.meta.url)), "..", "admin.mjs");
-  const run = (...args) =>
-    spawnSync(process.execPath, [admin, "--config", env.configPath, ...args], {
-      encoding: "utf8",
-    });
-  const listed = run("user", "list");
-  assert.equal(listed.status, 0, listed.stderr);
-  assert.equal(JSON.parse(listed.stdout).users[0].id, "alice");
-  const disabled = run("user", "disable", "alice");
-  assert.equal(disabled.status, 0, disabled.stderr);
-  assert.equal(JSON.parse(disabled.stdout).enabled, false);
-  const enabled = run("user", "enable", "alice");
-  assert.equal(JSON.parse(enabled.stdout).enabled, true);
-  const removed = run("user", "remove", "alice");
-  assert.equal(removed.status, 0, removed.stderr);
-  assert.equal(JSON.parse(removed.stdout).id, "alice");
-  assert.equal(existsSync(join(env.config.instance.envFileDir, "alice.env")), false);
-  const bad = run("user", "add", "bob");
-  assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /requires --email and --provider|usage/);
-});
-
-test("an existing registry schema is required", () => {
-  const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-registry-"));
-  const file = join(directory, "users.json");
-  writeFileSync(file, JSON.stringify({ schema: "wrong", users: {} }));
-  assert.throws(() => createRegistryStore(file).reload(), /unexpected schema/);
-  saveRegistry(file, { schema: SCHEMA, users: {} });
-  assert.deepEqual(loadKeys(file), []);
-});
-
-function loadKeys(file) {
-  return Object.keys(JSON.parse(readFileSync(file, "utf8")).users);
-}

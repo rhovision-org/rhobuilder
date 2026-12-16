@@ -4,7 +4,7 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 487 (60 governing documents, 427 code surfaces, 0 exclusions).
+- Classified files: 492 (61 governing documents, 431 code surfaces, 0 exclusions).
 - Commitments: 151 (151 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |
@@ -30,7 +30,7 @@
 | `H-SANITIZE-1` | access | `docs/src/access-model.md` | — | `wallet responses omit secret fields from CLI output` | bound |
 | `H-SECRET-1` | access | `docs/src/access-model.md` | — | `no wallet route returns a password, key or ciphertext except export` | bound |
 | `I-EXT-1` | access | `docs/src/access-model.md` | — | `connect calls only eth_requestAccounts and disconnect removes the watcher` | bound |
-| `I-HOST-1` | access | `docs/src/access-model.md` | — | `instance env text carries only non-secret public facts` | bound |
+| `I-HOST-1` | access | `docs/src/access-model.md` | — | `runtime env text carries only non-secret public facts and a sanitized label` | bound |
 | `I-HOST-2` | access | `docs/src/access-model.md` | — | `OAuth login binds the subject, issues a session and proxies only that user's instance` | bound |
 | `I-IND-1` | access | `docs/src/access-model.md` | — | `a missing wallet never blocks the composer` | bound |
 | `I-IND-2` | access | `docs/src/access-model.md` | — | `a locked wallet does not open setup and does not block chat` | bound |
@@ -40,7 +40,7 @@
 | `I-IND-6` | access | `docs/src/access-model.md` | — | `full access requires a routable provider and a deployable wallet` | bound |
 | `I-NOTRUN-1` | access | `docs/src/access-model.md` | — | `test_an_unreachable_node_reports_not_run_and_exits_2` | bound |
 | `I-SECRET-1` | access | `docs/src/access-model.md` | — | `no wallet route returns a password, key or ciphertext except export` | bound |
-| `IF-ADMIN-PROVISION` | interfaces | `docs/src/public-hosting.md` | `deploy/public-hosting/admin.mjs` (`provisionUser`) | `provisioning writes a private registry and a non-secret instance env file`, `instance env text carries only non-secret public facts` | bound |
+| `IF-ADMIN-PROVISION` | interfaces | `docs/src/public-hosting.md` | `deploy/public-hosting/admin.mjs` (`runAdmin`) | `accounts are created by sign-in and admin only moderates them`, `runtime env text carries only non-secret public facts and a sanitized label` | bound |
 | `IF-CHECKER-FIXTURES` | interfaces | `docs/src/testing.md` | `tools/check_state_model.py` (`check`), `tools/auth_model.py` (`check`), `tools/check_registry.py` (`check`), `tools/package_release.py` (`check_layout`) | `test_missing_counterexample_fails`, `test_stale_completion_must_not_change_authority_state` (+2) | bound |
 | `IF-HEALTH-WAIT` | interfaces | `docs/src/public-hosting.md` | `deploy/public-hosting/src/health-wait.mjs` (`waitForHealth`) | `health wait checks the loopback listener with the configured public Host` | bound |
 | `IF-INSTANCECTL` | interfaces | `docs/src/public-hosting.md` | `deploy/public-hosting/instancectl.py` (`ACTIONS`) | `public hosting artifacts match the launcher, config and helper contract` | bound |
@@ -90,7 +90,7 @@
 | `SM-AUTH-004` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`admitRequest`) | `a throwing admission API fails closed with structured auth state` | bound |
 | `SM-EVT-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instance-state.mjs` (`reduceInstance`), `deploy/public-hosting/src/instances.mjs` (`runStart`) | `a stop during start prevents the old completion from publishing the instance`, `a reauth that finishes after a restart cannot overwrite the newer cookie` | bound |
 | `SM-EVT-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`runStart`) | `an instance that never publishes a launch URL fails closed and is stopped` | bound |
-| `SM-IDENT-001` | state | `docs/src/auth-process-model.md` | `deploy/public-hosting/src/registry.mjs` (`userEpoch`), `deploy/public-hosting/src/server.mjs` (`sessionOrReject`), `deploy/public-hosting/src/instances.mjs` (`beginStart`) | `removing and re-adding a user id revokes old sessions and never reuses the old instance` | bound |
+| `SM-IDENT-001` | state | `docs/src/auth-process-model.md` | `deploy/public-hosting/src/accounts.mjs` (`createAccountStore`), `deploy/public-hosting/src/server.mjs` (`sessionOrReject`), `deploy/public-hosting/src/instances.mjs` (`beginStart`) | `removing and re-adding a user id revokes old sessions and never reuses the old instance` | bound |
 | `SM-INST-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instance-state.mjs` (`reduceInstance`) | `the pure model only publishes a completion for the current generation` | bound |
 | `SM-INST-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`beginStart`) | `a starting instance consumes capacity and concurrent admission does not exceed maxActive`, `two concurrent admissions cannot evict the same idle instance` (+1) | bound |
 | `SM-INST-003` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`runStart`) | `a request arriving during a stop waits for it and then starts a fresh generation` | bound |
@@ -100,14 +100,14 @@
 | `SM-LAUNCH-001` | state | `docs/src/state-model.md` | `deploy/hosting/run.sh` (`rm -f -- "$url_file"`), `deploy/public-hosting/src/instances.mjs` (`runStart`) | `the launcher removes a stale URL and publishes its own atomically at 0600`, `a stale or wrong-port launch URL is never accepted` | bound |
 | `SM-LAUNCH-002` | state | `docs/src/state-model.md` | `deploy/hosting/run.sh` (`mktemp`) | `the launcher removes a stale URL and publishes its own atomically at 0600` | bound |
 | `SM-LAUNCH-003` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`validateLaunchUrl`) | `a stale or wrong-port launch URL is never accepted` | bound |
-| `SM-OAUTH-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`oauthStates`) | `Host, Origin, OAuth state and the invite boundary are enforced` | bound |
+| `SM-OAUTH-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`oauthStates`) | `Host, Origin, OAuth state and verified identity admission are enforced` | bound |
 | `SM-OAUTH-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`sessions.create`) | `OAuth login binds the subject, issues a session and proxies only that user's instance` | bound |
 | `SM-RECOVER-001` | state | `docs/src/auth-process-model.md` | `deploy/public-hosting/src/instances.mjs` (`reauth`) | `a rotated launch token restarts the instance once and returns a fresh cookie` | bound |
 | `SM-SESS-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/sessions.mjs` (`countForUser`) | `logout destroys the session and tampered cookies are refused` | bound |
 | `SM-SESS-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`countForUser`) | `signing out the last session stops the user's instance; another session keeps it` | bound |
 | `SM-SESS-003` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`reconcilePresence`) | `an expired session is reconciled by stopping the instance with no remaining session` | bound |
 | `SM-SESS-004` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`reconcileStartup`) | `control-plane startup stops units left running by a previous process` | bound |
-| `SM-STORE-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/registry.mjs` (`saveRegistry`) | `registry saves atomically with mode 0600 and round-trips` | bound |
+| `SM-STORE-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/accounts.mjs` (`createAccountStore`) | `the account database is private and sessions survive a reopen` | bound |
 | `SM-UI-001` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/client.js` (`classifyHealth`) | `a capacity 503 is a retryable busy state, not a sign-in loop` | bound |
 | `SM-WALLET-001` | state | `docs/src/state-model.md` | `agents/deepseek/ui/wallet-session.mjs` (`acquire`) | `an operation lease snapshots the secret and releases its own copy`, `lock refuses new leases, drains held ones, then forgets the secret` | bound |
 | `SM-WALLET-002` | state | `docs/src/state-model.md` | `agents/deepseek/ui/wallet-session.mjs` (`remember`) | `a completion from before a lock or newer unlock cannot restore stale state` | bound |
@@ -116,13 +116,13 @@
 | `T-HOST-10` | access | `docs/src/access-model.md` | — | `public hosting artifacts match the launcher, config and helper contract` | bound |
 | `T-HOST-11` | access | `docs/src/access-model.md` | — | `test_start_status_stop_use_the_fixed_unit_only` | bound |
 | `T-HOST-12` | access | `docs/src/access-model.md` | — | `test_release_includes_public_hosting_artifacts` | bound |
-| `T-HOST-2` | access | `docs/src/access-model.md` | — | `Host, Origin, OAuth state and the invite boundary are enforced` | bound |
+| `T-HOST-2` | access | `docs/src/access-model.md` | — | `Host, Origin, OAuth state and verified identity admission are enforced` | bound |
 | `T-HOST-3` | access | `docs/src/access-model.md` | — | `the studio sign-out route clears the control-plane session; upstream 401 re-auths once` | bound |
 | `T-HOST-4` | access | `docs/src/access-model.md` | — | `WebSocket upgrades require Origin and the session and are proxied to the user instance` | bound |
 | `T-HOST-5` | access | `docs/src/access-model.md` | — | `an idle instance is stopped; an open WebSocket keeps it alive` | bound |
 | `T-HOST-6` | access | `docs/src/access-model.md` | — | `an instance that never publishes a launch URL fails closed and is stopped` | bound |
 | `T-HOST-7` | access | `docs/src/access-model.md` | — | `world-readable secret files are refused` | bound |
-| `T-HOST-8` | access | `docs/src/access-model.md` | — | `provisioning writes a private registry and a non-secret instance env file` | bound |
+| `T-HOST-8` | access | `docs/src/access-model.md` | — | `accounts are created by sign-in and admin only moderates them` | bound |
 | `T-HOST-9` | access | `docs/src/access-model.md` | — | `the public control-plane runtime starts the service and routes real OAuth sessions` | bound |
 | `T-PROV-1` | access | `docs/src/access-model.md` | — | `setup gate saves a provider key and closes when both paths are ready` | bound |
 | `T-PROV-2` | access | `docs/src/access-model.md` | — | `setup gate validates key characters and endpoint before mutating settings` | bound |

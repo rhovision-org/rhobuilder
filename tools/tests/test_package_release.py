@@ -34,8 +34,12 @@ REQUIRED = [
     "deploy/hosting/run.sh",
     "deploy/public-hosting/src/server.mjs",
     "deploy/public-hosting/src/launch-check.mjs",
+    "deploy/public-hosting/src/accounts.mjs",
+    "deploy/public-hosting/src/runtime-env.mjs",
+    "deploy/public-hosting/src/sessions.mjs",
     "deploy/public-hosting/admin.mjs",
-    "deploy/public-hosting/instancectl.py",
+        "deploy/public-hosting/migrate.mjs",
+                            "deploy/public-hosting/instancectl.py",
     "deploy/public-hosting/install.sh",
     "deploy/public-hosting/public.json.example",
     "deploy/public-hosting/nginx.conf.example",
@@ -52,7 +56,8 @@ EXECUTABLE = [
     "deploy/public-hosting/install.sh",
     "deploy/public-hosting/instancectl.py",
     "deploy/public-hosting/admin.mjs",
-    "deploy/hosting/run.sh",
+        "deploy/public-hosting/migrate.mjs",
+                            "deploy/hosting/run.sh",
 ]
 
 

@@ -1,6 +1,7 @@
 // Public-hosting configuration. Secrets are read from 0600 files (or an injected value
 // in tests); they are never written to the registry, logs or the browser.
 import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 
 const PROVIDER_DEFAULTS = {
   github: {
@@ -114,6 +115,7 @@ export function normalizeConfig(raw, env = process.env) {
   const allowedDomains = (Array.isArray(raw.allowedDomains) ? raw.allowedDomains : [])
     .map((value) => String(value).trim().toLowerCase())
     .filter(Boolean);
+  const stateDir = String(raw.stateDir || "/var/lib/rhobuilder-public");
 
   return {
     publicUrl,
@@ -121,9 +123,14 @@ export function normalizeConfig(raw, env = process.env) {
     authority: publicUrl.host,
     secureCookies: publicUrl.protocol === "https:",
     listen,
-    stateDir: String(raw.stateDir || "/var/lib/rhobuilder-public"),
-    usersFile: String(raw.usersFile || "/var/lib/rhobuilder-public/users.json"),
-    homeRoot: String(raw.homeRoot || "/home"),
+    stateDir,
+    accountsFile: String(raw.accountsFile || join(stateDir, "accounts.sqlite3")),
+    runtimeEnvDir: String(
+      raw.instance?.runtimeEnvDir || join(stateDir, "accounts"),
+    ),
+    privateStateRoot: String(raw.instance?.privateStateRoot || "/var/lib/private"),
+    legacyUsersFile: String(raw.usersFile || join(stateDir, "users.json")),
+    legacyHomeRoot: String(raw.homeRoot || "/home"),
     sessionSecret,
     sessionTtlMs:
       positiveNumber(raw.sessionTtlHours, 168, "sessionTtlHours") * 60 * 60 * 1000,
@@ -147,7 +154,6 @@ export function normalizeConfig(raw, env = process.env) {
               raw.instance?.helper || "/usr/local/libexec/rhobuilder-instancectl",
             ),
           ],
-      envFileDir: String(raw.instance?.envFileDir || "/etc/rhobuilder/public-users"),
       command: Array.isArray(raw.instance?.command)
         ? raw.instance.command.map(String)
         : null,

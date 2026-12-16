@@ -16,7 +16,7 @@ direct service calls so the interleaving is explicit; no test depends on a sleep
 The audit also recorded what was already sound: OAuth state is single-use, provider-bound
 and state-cookie-bound; a session is created only after identity and registry binding; the
 registry writes atomically at 0600; session cookies are signed, HttpOnly and SameSite=Lax;
-Host, Origin, invite and domain fences are enforced. Those paths are now bound to
+Host, Origin, verified-identity admission and domain-policy fences are enforced. Those paths are now bound to
 `SM-OAUTH-*` and `SM-STORE-001` rather than being left undocumented.
 
 ## Findings

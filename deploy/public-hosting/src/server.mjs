@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 
+import { createAccountStore } from "./accounts.mjs";
 import { loadConfig, normalizeConfig } from "./config.mjs";
 import {
   BusyError,
@@ -22,7 +23,7 @@ import {
   randomToken,
 } from "./oauth.mjs";
 import { proxyHttp, proxyUpgrade } from "./proxy.mjs";
-import { createRegistryStore, findIdentity, userEpoch } from "./registry.mjs";
+import { writeRuntimeEnv } from "./runtime-env.mjs";
 import { createSessionStore, createStateCookie } from "./sessions.mjs";
 
 const PROVIDER_LABEL = { github: "GitHub", google: "Google" };
@@ -119,10 +120,14 @@ a.button{display:block;text-align:center;padding:11px 14px;margin-top:10px;borde
 
 function loginPage(config, providers, next, errorCode) {
   const messages = {
-    not_invited: "This account is not invited to this studio.",
+    account_disabled: "This account has been disabled. Ask the server administrator to re-enable it.",
+    identity_conflict:
+      "This account cannot be linked automatically. Ask the server administrator to resolve it.",
     domain_not_allowed: "This account does not meet the studio's sign-in policy.",
     email_not_verified: "Your sign-in account needs a verified email address.",
     email_missing: "Your sign-in account did not provide an email address.",
+    capacity: "A new studio cannot be created right now. Try again later.",
+    provision: "We could not finish setting up your studio. Sign in again to retry.",
     state: "The sign-in request expired. Start again.",
     oauth: "Sign-in failed. Try again.",
   };
@@ -137,7 +142,7 @@ function loginPage(config, providers, next, errorCode) {
     title: "Sign in",
     body: `<h1>Sign in to rhobuilder</h1>${notice}<p>Use your ${escapeHtml(
       providers.map((name) => PROVIDER_LABEL[name] || name).join(" or "),
-    )} account. Each account gets its own isolated studio and its own model-provider key.</p>${buttons}<p>Access is by invitation. Ask the server administrator to add your account.</p>`,
+    )} account. Each account gets its own isolated studio and its own model-provider key.</p>${buttons}<p>New accounts are created automatically on first sign-in.</p>`,
   });
 }
 
@@ -173,10 +178,17 @@ function rawResponse(socket, status, body) {
 export function createPublicServer(options) {
   const config = options.config;
   const now = options.now || (() => Date.now());
-  const registryStore = options.registryStore || createRegistryStore(config.usersFile);
+  const accountStore =
+    options.accountStore ||
+    createAccountStore({ file: config.accountsFile, now });
   const sessions =
     options.sessions ||
-    createSessionStore({ secret: config.sessionSecret, ttlMs: config.sessionTtlMs, now });
+    createSessionStore({
+      secret: config.sessionSecret,
+      ttlMs: config.sessionTtlMs,
+      now,
+      db: accountStore.db,
+    });
   const stateCookie =
     options.stateCookie ||
     createStateCookie({ secret: config.sessionSecret, now, ttlMs: config.oauthStateTtlMs });
@@ -295,15 +307,13 @@ export function createPublicServer(options) {
       }
       return null;
     }
-    const registry = registryStore.get();
-    const user = registry.users?.[session.userId];
-    if (!user || user.enabled === false) {
+    const account = accountStore.get(session.userId);
+    if (!account || account.status !== "active") {
       sessions.destroy(session.id);
       safeError(res, req, 403, "this account is no longer active", "account");
       return null;
     }
-    const epoch = userEpoch(registry, session.userId);
-    if (session.epoch !== epoch) {
+    if (session.epoch !== account.epoch) {
       sessions.destroy(session.id);
       if (String(req.url || "").startsWith("/rhobuilder/api/") || acceptsJson(req)) {
         jsonResponse(res, 401, {
@@ -321,7 +331,18 @@ export function createPublicServer(options) {
       }
       return null;
     }
-    return { session, user: { ...user, epoch } };
+    return { session, user: account };
+  }
+
+  function identityPolicyError(identity) {
+    if (!identity?.emailVerified) return "email_not_verified";
+    const email = String(identity?.email || "").trim().toLowerCase();
+    if (!email) return "email_missing";
+    if (config.allowedDomains.length > 0) {
+      const domain = email.slice(email.lastIndexOf("@") + 1);
+      if (!config.allowedDomains.includes(domain)) return "domain_not_allowed";
+    }
+    return null;
   }
 
   async function handle(req, res) {
@@ -419,44 +440,52 @@ export function createPublicServer(options) {
           redirect(res, "/login?error=oauth", { "set-cookie": clearState });
           return;
         }
-        let match = findIdentity(registryStore.get(), {
-          ...identity,
-          allowedDomains: config.allowedDomains,
-        });
-        if (!match.user) {
-          const codeName = ["not_invited", "domain_not_allowed", "email_not_verified", "email_missing"].includes(
-            match.reason,
-          )
-            ? match.reason
-            : "not_invited";
-          logger.warn(`public sign-in refused (provider=${providerName}, reason=${match.reason})`);
+        const policyError = identityPolicyError(identity);
+        if (policyError) {
+          logger.warn(
+            `public sign-in refused (provider=${providerName}, reason=${policyError})`,
+          );
+          redirect(res, `/login?error=${policyError}`, { "set-cookie": clearState });
+          return;
+        }
+        let admitted;
+        try {
+          admitted = accountStore.admit(identity, { portRange: config.portRange });
+        } catch (failure) {
+          logger.error(`public account admission failed: ${failure?.message || failure}`);
+          admitted = { account: null, reason: "provision" };
+        }
+        if (!admitted.account) {
+          const codeName = [
+            "account_disabled",
+            "identity_conflict",
+            "domain_not_allowed",
+            "email_not_verified",
+            "email_missing",
+            "capacity",
+            "oauth",
+          ].includes(admitted.reason)
+            ? admitted.reason
+            : "provision";
+          logger.warn(
+            `public sign-in refused (provider=${providerName}, reason=${admitted.reason || "provision"})`,
+          );
           redirect(res, `/login?error=${codeName}`, { "set-cookie": clearState });
           return;
         }
-        if (match.bindSubject) {
-          let boundOk = false;
-          registryStore.update((registry) => {
-            const user = registry.users[match.user.id];
-            if (user && !user.subject) {
-              user.subject = identity.subject;
-              boundOk = true;
-            }
-          });
-          match = findIdentity(registryStore.get(), {
-            ...identity,
-            allowedDomains: config.allowedDomains,
-          });
-          if (!boundOk || !match.user) {
-            redirect(res, "/login?error=not_invited", { "set-cookie": clearState });
-            return;
-          }
+        const account = admitted.account;
+        try {
+          writeRuntimeEnv(account, config);
+        } catch (failure) {
+          logger.error(`public runtime config failed: ${failure?.message || failure}`);
+          redirect(res, "/login?error=provision", { "set-cookie": clearState });
+          return;
         }
         // @state:SM-OAUTH-002
-        const session = sessions.create(
-          match.user.id,
-          userEpoch(registryStore.get(), match.user.id),
+        const session = sessions.create(account.id, account.epoch);
+        logger.info(
+          `public sign-in accepted (user=${account.id}, provider=${providerName}${admitted.created ? ", created" : ""})`,
         );
-        logger.info(`public sign-in accepted (user=${match.user.id}, provider=${providerName})`);
         redirect(res, pending.next, {
           "set-cookie": [
             clearState,
@@ -573,19 +602,18 @@ export function createPublicServer(options) {
         rawResponse(socket, 401, { ok: false, code: "signed-out" });
         return;
       }
-      const registry = registryStore.get();
-      const user = registry.users?.[session.userId];
-      if (!user || user.enabled === false) {
+      const account = accountStore.get(session.userId);
+      if (!account || account.status !== "active") {
         sessions.destroy(session.id);
         rawResponse(socket, 403, { ok: false, error: "account inactive" });
         return;
       }
-      if (session.epoch !== userEpoch(registry, session.userId)) {
+      if (session.epoch !== account.epoch) {
         sessions.destroy(session.id);
         rawResponse(socket, 401, { ok: false, code: "signed-out", error: "sign in again" });
         return;
       }
-      user.epoch = userEpoch(registry, session.userId);
+      const user = account;
       let lease;
       try {
         lease = await instances.acquire(user);
@@ -625,23 +653,22 @@ export function createPublicServer(options) {
   // @state:SM-SESS-003
   // @state:SM-SESS-004
   async function reconcileStartup() {
-    for (const user of Object.values(registryStore.get().users || {})) {
-      if (instances.stopDetached) await instances.stopDetached(user.id);
-      else if (instances.stop) await instances.stop(user.id);
+    for (const account of accountStore.list()) {
+      if (instances.stopDetached) await instances.stopDetached(account.id);
+      else if (instances.stop) await instances.stop(account.id);
     }
   }
 
   async function reconcilePresence() {
     await instances.sweep();
-    const registry = registryStore.get();
     for (const session of sessions.all()) {
-      const user = registry.users?.[session.userId];
+      const account = accountStore.get(session.userId);
       if (
-        !user ||
-        user.enabled === false ||
-        session.epoch !== userEpoch(registry, session.userId)
+        !account ||
+        account.status !== "active" ||
+        session.epoch !== account.epoch
       ) {
-        sessions.destroy(session.id);
+        sessions.destroyForUser(session.userId);
       }
     }
     for (const userId of instances.activeUserIds?.() || []) {
@@ -665,7 +692,7 @@ export function createPublicServer(options) {
     config,
     sessions,
     instances,
-    registryStore,
+    accountStore,
     reconcileStartup,
     reconcilePresence,
     async close() {

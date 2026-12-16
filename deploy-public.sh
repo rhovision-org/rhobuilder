@@ -22,7 +22,8 @@ Deploys the public multi-user control plane on this server from the checkout at
   --dry-run    validate, then print the actions deployment would perform.
 
 This command does not create the config, generate OAuth/session secrets, configure
-the TLS reverse proxy or provision users. Those remain explicit operator steps.
+the TLS reverse proxy or account moderation. Users sign in with GitHub or Google and get
+their own isolated studio automatically; admin.mjs remains for moderation.
 USAGE
 }
 
@@ -105,6 +106,11 @@ if ! node "$ROOT/deploy/public-hosting/src/launch-check.mjs" --config "$CONFIG";
   exit 1
 fi
 
+if ! node "$ROOT/deploy/public-hosting/migrate.mjs" --config "$CONFIG"; then
+  echo "deploy-public: legacy account migration failed; rhobuilder-public was not restarted" >&2
+  exit 1
+fi
+
 if ! systemctl enable rhobuilder-public; then
   echo "deploy-public: could not enable rhobuilder-public" >&2
   exit 1
@@ -126,5 +132,6 @@ rhobuilder-public is deployed and healthy.
 
 Remaining operator steps, if not already done:
   1. Install the TLS reverse proxy from deploy/public-hosting/nginx.conf.example.
-  2. Provision invited users with deploy/public-hosting/admin.mjs (user add ...).
+  2. Users sign in with GitHub or Google; accounts and isolated studios are created
+     automatically. Use deploy/public-hosting/admin.mjs account ... for moderation.
 DONE

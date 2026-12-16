@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
-import {
-  addUser,
-  allocatePort,
-  emptyRegistry,
-  findIdentity,
-  saveRegistry,
-  loadRegistry,
-} from "../src/registry.mjs";
+import { createAccountStore } from "../src/accounts.mjs";
 import {
   SESSION_COOKIE,
   createSessionStore,
@@ -80,95 +76,100 @@ test("OAuth state cookie is signed, scoped and expires", () => {
   assert.equal(state.read(req), null);
 });
 
-test("registry matches provisioned identities, binds subjects and allocates ports", () => {
-  const registry = emptyRegistry();
-  const base = {
-    provider: "github",
-    displayName: "Alice",
-    home: "/home/alice",
-    workspace: "/home/alice/rhobuilder-workspace",
-    stateDir: "/var/lib/rhobuilder-public/users/alice",
-    enabled: true,
-  };
-  addUser(registry, { ...base, id: "alice", email: "Alice@Example.com", port: 32000 });
-  assert.equal(allocatePort(registry, [32000, 32001]), 32001);
-  assert.throws(
-    () => addUser(registry, { ...base, id: "alice", email: "a@example.com", port: 32002 }),
-    /already exists/,
-  );
-  assert.throws(
-    () => addUser(registry, { ...base, id: "alice2", email: "alice@example.com", port: 32002 }),
-    /already registered/,
-  );
-
-  const first = findIdentity(registry, {
+test("accounts admit verified identities, bind subjects and allocate ports", () => {
+  const store = createAccountStore();
+  const portRange = [32000, 32002];
+  const identity = {
     provider: "github",
     subject: "gh-1",
-    email: "alice@example.com",
-    emailVerified: true,
-  });
-  assert.equal(first.user?.id, "alice");
-  assert.equal(first.bindSubject, true);
-  registry.users.alice.subject = "gh-1";
+    email: "Alice@Example.com",
+    displayName: "Alice",
+  };
+  const first = store.admit(identity, { portRange });
+  assert.equal(first.created, true);
+  assert.equal(first.account.email, "alice@example.com");
+  assert.equal(first.account.subject, "gh-1");
+  assert.equal(first.account.port, 32000);
+  assert.equal(first.account.status, "active");
 
-  assert.equal(
-    findIdentity(registry, {
-      provider: "github",
-      subject: "gh-1",
-      email: "alice@example.com",
-      emailVerified: true,
-    }).user?.id,
-    "alice",
+  const again = store.admit({ ...identity, email: "alice+new@example.com" }, { portRange });
+  assert.equal(again.created, false);
+  assert.equal(again.account.id, first.account.id, "subject is the identity anchor across email changes");
+
+  const second = store.admit(
+    { provider: "google", subject: "g-1", email: "bob@example.com" },
+    { portRange },
   );
-  assert.equal(
-    findIdentity(registry, {
-      provider: "github",
-      subject: "gh-other",
-      email: "alice@example.com",
-      emailVerified: true,
-    }).user,
-    null,
-    "a different subject cannot reuse the bound email",
+  assert.equal(second.created, true);
+  assert.equal(second.account.port, 32001);
+  assert.notEqual(second.account.id, first.account.id);
+
+  const conflict = store.admit(
+    { provider: "github", subject: "gh-other", email: "alice+new@example.com" },
+    { portRange },
   );
-  assert.equal(
-    findIdentity(registry, {
-      provider: "github",
-      subject: "gh-1",
-      email: "alice@example.com",
-      emailVerified: false,
-    }).reason,
-    "email_not_verified",
-  );
-  assert.equal(
-    findIdentity(registry, {
-      provider: "github",
-      subject: "gh-1",
-      email: "alice@example.com",
-      emailVerified: true,
-      allowedDomains: ["allowed.example"],
-    }).reason,
-    "domain_not_allowed",
-  );
+  assert.equal(conflict.account, null);
+  assert.equal(conflict.reason, "identity_conflict");
+
+  store.setStatus(first.account.id, "disabled");
+  const disabled = store.admit(identity, { portRange });
+  assert.equal(disabled.account, null);
+  assert.equal(disabled.reason, "account_disabled");
+  store.close();
 });
 
-// @state:SM-STORE-001
-test("registry saves atomically with mode 0600 and round-trips", () => {
-  const directory = `${process.env.TMPDIR || "/tmp"}/registry-test-${process.pid}`;
-  const file = `${directory}/users.json`;
-  const registry = emptyRegistry();
-  addUser(registry, {
+test("legacy unbound accounts bind their subject on first login", () => {
+  const store = createAccountStore();
+  const imported = store.importLegacy({
     id: "alice",
     email: "alice@example.com",
     provider: "github",
-    port: 32000,
-    home: "/home/alice",
-    workspace: "/home/alice/workspace",
-    stateDir: "/var/lib/users/alice",
+    port: 32100,
   });
-  saveRegistry(file, registry);
-  const loaded = loadRegistry(file);
-  assert.equal(loaded.users.alice.email, "alice@example.com");
+  assert.equal(imported.imported, true);
+  const admitted = store.admit(
+    { provider: "github", subject: "gh-alice", email: "alice@example.com" },
+    { portRange: [32000, 32001] },
+  );
+  assert.equal(admitted.created, false);
+  assert.equal(admitted.account.id, "alice");
+  assert.equal(admitted.account.subject, "gh-alice");
+  store.close();
+});
+
+// @state:SM-STORE-001
+test("the account database is private and sessions survive a reopen", () => {
+  const directory = mkdtempSync(join(tmpdir(), "rhobuilder-accounts-test-"));
+  const file = join(directory, "accounts.sqlite3");
+  const first = createAccountStore({ file });
+  const admitted = first.admit(
+    { provider: "github", subject: "gh-1", email: "alice@example.com" },
+    { portRange: [32000, 32001] },
+  );
   assert.equal(statSync(file).mode & 0o777, 0o600);
+  const sessions = createSessionStore({
+    secret: SECRET,
+    ttlMs: 60_000,
+    now: () => 1000,
+    idFactory: () => "persisted-session",
+    db: first.db,
+  });
+  const session = sessions.create(admitted.account.id, admitted.account.epoch);
+  const cookie = parseCookies(sessions.cookie(session, { secure: false }))[SESSION_COOKIE];
+  first.close();
+
+  const reopened = createAccountStore({ file });
+  const reopenedSessions = createSessionStore({
+    secret: SECRET,
+    ttlMs: 60_000,
+    now: () => 1000,
+    db: reopened.db,
+  });
+  const req = { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } };
+  assert.equal(reopenedSessions.read(req)?.userId, admitted.account.id);
+  assert.equal(reopenedSessions.destroyRequest(req), true);
+  assert.equal(reopenedSessions.read(req), null);
+  reopened.close();
 });
 
 test("cookie helpers serialize and refuse malformed input", () => {

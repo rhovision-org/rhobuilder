@@ -136,8 +136,12 @@ def check_layout() -> list[str]:
         "deploy/hosting/run.sh",
         "deploy/public-hosting/src/server.mjs",
         "deploy/public-hosting/src/launch-check.mjs",
+        "deploy/public-hosting/src/accounts.mjs",
+        "deploy/public-hosting/src/runtime-env.mjs",
+        "deploy/public-hosting/src/sessions.mjs",
         "deploy/public-hosting/admin.mjs",
-        "deploy/public-hosting/instancectl.py",
+        "deploy/public-hosting/migrate.mjs",
+                                "deploy/public-hosting/instancectl.py",
         "deploy/public-hosting/install.sh",
         "deploy/public-hosting/public.json.example",
         "deploy/public-hosting/nginx.conf.example",
@@ -155,7 +159,8 @@ def check_layout() -> list[str]:
         "deploy/public-hosting/install.sh",
         "deploy/public-hosting/instancectl.py",
         "deploy/public-hosting/admin.mjs",
-        "deploy/hosting/run.sh",
+        "deploy/public-hosting/migrate.mjs",
+                                "deploy/hosting/run.sh",
     ]:
         path = ROOT / name
         if path.is_file() and (path.stat().st_mode & 0o111) == 0:
@@ -348,7 +353,7 @@ def self_test(tar_path: Path) -> list[str]:
                         "publicUrl": "https://studio.example.com",
                         "listen": "127.0.0.1:3090",
                         "stateDir": str(temp / "public-state"),
-                        "usersFile": str(temp / "public-users.json"),
+                        "accountsFile": str(temp / "public-state" / "accounts.sqlite3"),
                         "sessionSecretFile": str(session_secret),
                         "oauth": {
                             "github": {

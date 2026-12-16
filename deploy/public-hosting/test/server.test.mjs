@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
 
-import { addUser, revokeEpoch } from "../src/registry.mjs";
+import { createAccountStore } from "../src/accounts.mjs";
 import {
   HOST,
   ORIGIN,
@@ -89,7 +89,10 @@ test("OAuth login binds the subject, issues a session and proxies only that user
     const sessionHeader = setCookieHeader(alice.callback.headers["set-cookie"], "rb_public_session");
     assert.match(sessionHeader, /HttpOnly/);
     assert.match(sessionHeader, /SameSite=Lax/);
-    assert.equal(env.control.registryStore.get().users.alice.subject, "github-subject-alice");
+    assert.equal(
+      env.control.accountStore.getBySubject("github", "github-subject-alice")?.id,
+      "alice",
+    );
 
     const health = await request(env.control.port, "/rhobuilder/api/health", {
       headers: { cookie: alice.cookie, accept: "application/json" },
@@ -127,7 +130,7 @@ test("OAuth login binds the subject, issues a session and proxies only that user
 
 // @access:T-HOST-2
 // @state:SM-OAUTH-001
-test("Host, Origin, OAuth state and the invite boundary are enforced", async () => {
+test("Host, Origin, OAuth state and verified identity admission are enforced", async () => {
   const env = await environment();
   try {
     const badHost = await request(env.control.port, "/healthz", { host: "evil.test" });
@@ -167,8 +170,16 @@ test("Host, Origin, OAuth state and the invite boundary are enforced", async () 
     };
     const stranger = await login(env.control, env.idp, "github");
     assert.equal(stranger.callback.status, 302);
-    assert.match(stranger.callback.headers.location, /error=not_invited/);
-    assert.equal(cookiePair(stranger.callback.headers["set-cookie"], "rb_public_session"), "");
+    assert.equal(stranger.callback.headers.location, "/");
+    const strangerCookie = cookiePair(
+      stranger.callback.headers["set-cookie"],
+      "rb_public_session",
+    );
+    assert.ok(strangerCookie, "a verified new identity signs in without an invitation");
+    const strangerAccount = env.control.accountStore.getBySubject("github", "stranger");
+    assert.ok(strangerAccount);
+    assert.equal(strangerAccount.email, "stranger@example.com");
+    assert.equal(strangerAccount.status, "active");
 
     env.idp.state.identity = {
       provider: "github",
@@ -179,7 +190,8 @@ test("Host, Origin, OAuth state and the invite boundary are enforced", async () 
       login: "alice",
     };
     const rebound = await login(env.control, env.idp, "github");
-    assert.match(rebound.callback.headers.location, /error=not_invited/);
+    assert.match(rebound.callback.headers.location, /error=identity_conflict/);
+    assert.equal(cookiePair(rebound.callback.headers["set-cookie"], "rb_public_session"), "");
   } finally {
     await env.close();
   }
@@ -316,18 +328,16 @@ test("removing and re-adding a user id revokes old sessions and never reuses the
     assert.equal(env.control.app.instances.state("alice")?.phase, "ready");
     const oldGeneration = env.control.app.instances.state("alice").generation;
 
-    env.control.registryStore.update((registry) => {
-      revokeEpoch(registry, "alice");
-      delete registry.users.alice;
-      addUser(registry, {
-        ...env.alice,
-        email: "new-owner@example.com",
-        subject: undefined,
-        epoch: undefined,
-      });
+    env.control.accountStore.remove("alice");
+    const readded = env.control.accountStore.importLegacy({
+      ...env.alice,
+      email: "new-owner@example.com",
+      subject: undefined,
+      epoch: 2,
     });
+    assert.equal(readded.imported, true);
     assert.ok(
-      env.control.registryStore.get().users.alice.epoch > 1,
+      env.control.accountStore.get("alice").epoch > 1,
       "a re-added id gets a new identity epoch",
     );
 
@@ -354,7 +364,7 @@ test("removing and re-adding a user id revokes old sessions and never reuses the
     assert.equal(health.status, 200);
     const record = env.control.app.instances.state("alice");
     assert.ok(record.generation > oldGeneration, "the old DSH cookie/instance was not reused");
-    assert.equal(record.identityEpoch, env.control.registryStore.get().users.alice.epoch);
+    assert.equal(record.identityEpoch, env.control.accountStore.get("alice").epoch);
   } finally {
     await env.close();
   }

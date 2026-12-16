@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { saveRegistry, SCHEMA } from "../src/registry.mjs";
+import { createAccountStore } from "../src/accounts.mjs";
 import {
   cookiePair,
   request,
@@ -86,11 +86,12 @@ test("the public control-plane runtime starts the service and routes real OAuth 
     provider: "google",
     email: "bob@example.com",
   });
-  const usersFile = join(directory, "users.json");
-  saveRegistry(usersFile, {
-    schema: SCHEMA,
-    users: { alice, bob },
-  });
+  const stateDir = join(directory, "state");
+  const accountsFile = join(stateDir, "accounts.sqlite3");
+  const accountStore = createAccountStore({ file: accountsFile });
+  accountStore.importLegacy(alice);
+  accountStore.importLegacy(bob);
+  accountStore.close();
   const sessionSecret = join(directory, "session-secret");
   const clientSecret = join(directory, "client-secret");
   writeFileSync(sessionSecret, "s".repeat(64), { mode: 0o600 });
@@ -115,8 +116,8 @@ test("the public control-plane runtime starts the service and routes real OAuth 
       {
         publicUrl: "http://studio.test",
         listen: `127.0.0.1:${port}`,
-        stateDir: join(directory, "state"),
-        usersFile,
+        stateDir,
+        accountsFile,
         sessionSecretFile: sessionSecret,
         idleMinutes: 5,
         maxActive: 4,
@@ -141,7 +142,7 @@ test("the public control-plane runtime starts the service and routes real OAuth 
         },
         instance: {
           helper: [process.execPath, helperPath, mapPath],
-          envFileDir: join(directory, "env"),
+          runtimeEnvDir: join(stateDir, "accounts"),
         },
       },
       null,

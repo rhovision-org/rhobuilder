@@ -203,17 +203,17 @@
       "owners": [
         {
           "file": "deploy/public-hosting/admin.mjs",
-          "symbol": "provisionUser"
+          "symbol": "runAdmin"
         }
       ],
       "tests": [
         {
           "file": "deploy/public-hosting/test/admin.test.mjs",
-          "name": "provisioning writes a private registry and a non-secret instance env file"
+          "name": "accounts are created by sign-in and admin only moderates them"
         },
         {
           "file": "deploy/public-hosting/test/admin.test.mjs",
-          "name": "instance env text carries only non-secret public facts"
+          "name": "runtime env text carries only non-secret public facts and a sanitized label"
         }
       ],
       "checks": [

@@ -84,7 +84,8 @@ export function checkLaunchConfig(path, env = process.env) {
           publicUrl: config.origin,
           listen: `${config.listen.host}:${config.listen.port}`,
           providers: Object.keys(config.oauth),
-          usersFile: config.usersFile,
+          accountsFile: config.accountsFile,
+          runtimeEnvDir: config.runtimeEnvDir,
           idleMinutes: config.idleMinutes,
           maxActive: config.maxActive,
         }

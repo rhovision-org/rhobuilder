@@ -3,8 +3,8 @@
 Public mode serves one OAuth-protected origin where several people can use the studio at
 the same time with different provider keys. DSH 0.2.2-rc.5 is single-owner per process
 (one credential store, one launch token, one workspace, one browser principal), so the
-control plane starts one isolated DSH instance per authenticated user and reverse-proxies
-the existing SPA to that instance.
+control plane starts one isolated DSH instance per account and reverse-proxies the existing
+SPA to that instance.
 
 This directory is the **public** environment. It is not the single-user hosting guide in
 [`deploy/hosting`](../hosting/README.md), and it does not restore the removed REV gateway.
@@ -12,23 +12,27 @@ This directory is the **public** environment. It is not the single-user hosting 
 ## What runs
 
 - `rhobuilder-public.service`: the control plane (Node 24, no npm dependencies), bound to
-  loopback. It serves `/login`, `/oauth/<provider>/*`, `/logout` and `/healthz`, checks the
-  OAuth identity against the provisioned registry, holds the DSH auth cookie server-side
-  and proxies HTTP/WebSocket to the user's instance.
-- `rhobuilder-public-instance@<user>.service`: one isolated DSH process per user, running
-  `launch_dsh.py --hosted --environment public` as that Unix user with a private
-  `DSH_HOME`, workspace, encrypted wallet, loopback port and systemd sandbox.
-- `rhobuilder-instancectl` (root, fixed allowlist) starts/stops/checks a user's unit and
-  reads its 0600 launch-token URL. The unprivileged control plane calls it through sudo.
-- `admin.mjs`: root-run provisioning of the registry, Unix account, directories and
-  instance env file.
+  loopback. It serves `/login`, `/oauth/<provider>/*`, `/logout` and `/healthz`, creates or
+  finds an account from a verified Google/GitHub identity, stores accounts and sessions in
+  a SQLite database, holds the DSH auth cookie server-side and proxies HTTP/WebSocket to
+  the account's instance.
+- `rhobuilder-public-instance@<account>.service`: one isolated DSH process per account,
+  running `launch_dsh.py --hosted --environment public` as a systemd dynamic UID with a
+  private `StateDirectory`, workspace, encrypted wallet, loopback port and systemd sandbox.
+- `rhobuilder-instancectl` (root, fixed allowlist) starts/stops/checks an account's unit
+  and reads its 0600 launch-token URL from the fixed private state path. The unprivileged
+  control plane calls it through sudo.
+- `admin.mjs`: moderation only — list, disable, enable or remove accounts. Accounts are
+  created automatically by sign-in; there is no invite or provisioning command.
+- `migrate.mjs`: idempotent upgrade import from the legacy invitation-era `users.json`
+  into the account database and systemd state directories.
 
 The control plane does not persist or log provider keys or wallet passwords; proxied
 request bodies transit it in memory. Each user enters their own provider key in the Studio
 dialog; it is held only in that user's studio process memory and is never written to
 `.credentials.yaml` or browser storage. The hosted launcher strips every server-wide key
-ref from the child environment. Users have separate workspaces and encrypted deploy
-wallets; the wallet password stays only in that user's DSH process memory.
+ref from the child environment. Users have separate state directories, workspaces and
+encrypted deploy wallets; the wallet password stays only in that user's DSH process memory.
 
 ## Requirements
 
@@ -43,7 +47,7 @@ wallets; the wallet password stays only in that user's DSH process memory.
 
 The checkout must be at `/opt/rhobuilder`. Prepare the config and secrets first, then
 deploy with `deploy-public.sh`; it installs the units and helper, validates the config,
-restarts the control plane and checks `/healthz`.
+migrates any legacy accounts, restarts the control plane and checks `/healthz`.
 
 1. Copy `public.json.example` to `/etc/rhobuilder/public.json` and set `publicUrl`, your
    host, OAuth client IDs and secret-file paths. Keep the config readable by root and the
@@ -61,51 +65,55 @@ restarts the control plane and checks `/healthz`.
    ```
 4. Install the TLS proxy from `nginx.conf.example` (preserve `Host`, forward WebSocket and
    long timeouts). Only 443 is public; the control plane and every instance bind loopback.
-5. Provision each invited user (the Unix account and home are created once):
+5. Users sign in with GitHub or Google. First sign-in automatically creates an account,
+   a private studio state directory, a loopback port and a session — no invitation or
+   administrator approval. Operators can moderate (not create) accounts:
    ```sh
-   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json \
-     user add alice --email alice@example.com --provider github --create-user
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account list
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account disable <id>
    ```
-   The first OAuth login binds the provider subject to that email. Unknown emails are
-   refused; there is no open registration. `user list|disable|enable|remove` manage the
-   registry. Removing a user keeps their workspace data unless you delete it yourself.
+   Disabling blocks sign-in and revokes sessions; removing deletes the account record and
+   sessions but lets the same verified identity sign up again unless disabled.
 
 ## Operations
 
-- **Start/stop:** instances start on the user's first request and stop after `idleMinutes`
-  without HTTP/WebSocket activity. `maxActive` evicts the oldest idle instance; when every
-  active instance has a live connection, new users get a clear 503 busy response.
+- **Start/stop:** instances start on the account's first request and stop after
+  `idleMinutes` without HTTP/WebSocket activity. `maxActive` evicts the oldest idle
+  instance; when every active instance has a live connection, new users get a clear 503
+  busy response.
 - **Logs:** `journalctl -u rhobuilder-public` for sign-in and routing;
-  `journalctl -u 'rhobuilder-public-instance@alice'` for one studio.
-- **Backups:** back up `/var/lib/rhobuilder-public/users.json` and each user's home
-  (`/home/<user>/.dsh`, `/home/<user>/rhobuilder-workspace`, including the encrypted
-  wallet). Never back up plaintext provider keys off the server unencrypted.
-- **Upgrade:** update `/opt/rhobuilder`, rebuild the CLI, run `sudo ./deploy-public.sh`,
-  and stop idle instances (or restart each `rhobuilder-public-instance@<user>`).
-- **Sign-out:** the studio's Sign out action clears the control-plane session. Restarting
-  the control plane invalidates in-memory sessions and cached DSH cookies; users sign in
-  again.
+  `journalctl -u 'rhobuilder-public-instance@<account>'` for one studio.
+- **Backups:** back up `/var/lib/rhobuilder-public/accounts.sqlite3` and each account's
+  systemd state directory (private `.dsh`, workspace, including the encrypted wallet).
+  Never back up plaintext provider keys off the server unencrypted.
+- **Upgrade:** update `/opt/rhobuilder`, rebuild the CLI, run `sudo ./deploy-public.sh`.
+  Migration preserves legacy accounts and data and is safe to re-run.
+- **Sign-out:** the studio's Sign out action clears the control-plane session. Sessions
+  live in the account database and survive a control-plane restart; cached DSH cookies are
+  re-exchanged on the next request after a restart.
 - **Failed instance:** check the unit status and journal. If a user's launch URL or DSH
   auth flow changes in a DSH upgrade, the control plane fails closed with a 502 rather than
   guessing; update the adapter in `src/instances.mjs` and re-run `npm test`.
 
 ## Security boundaries
 
-- OAuth signs the person in; it does not provide a model key. The provider key and wallet
-  remain independent, per-user capabilities.
-- Each user is a distinct Unix account with a private `0700` home, memory-only interactive
-  provider keys and systemd sandbox. The control plane never persists or logs provider
-  keys or wallet passwords; proxied request bodies transit its memory.
-- Remaining DSH credential records and encrypted wallet files are per-user under the home
-  and protected by Unix ownership/modes. Root or raw disk access can read them; interactive
-  provider keys are not stored there.
+- OAuth signs the person in and creates an account; it does not provide a model key or
+  wallet. The provider key and wallet remain independent, per-account capabilities.
+- Each account is a distinct systemd dynamic UID with a private `0700` `StateDirectory`,
+  memory-only interactive provider keys and systemd sandbox. The control plane never
+  persists or logs provider keys or wallet passwords; proxied request bodies transit its
+  memory. Users never share a studio process or workspace.
+- Remaining DSH credential records and encrypted wallet files are per-account under the
+  private state directory and protected by systemd/Unix ownership and modes. Root or raw
+  disk access can read them; interactive provider keys are not stored there.
 - OAuth client secrets, the session secret and server config are root/group read-only and
   never sent to the browser. The browser does not receive the DSH launch token or DSH auth
   cookie.
-- Host and Origin are checked at the control plane and again by the per-user DSH instance.
-  State-changing requests require a matching Origin.
-- Root access is limited to `rhobuilder-instancectl` with a fixed action allowlist and
-  validated user ids; user input never becomes a shell argument or unit name.
+- Host and Origin are checked at the control plane and again by the per-account DSH
+  instance. State-changing requests require a matching Origin.
+- Root access is limited to `rhobuilder-instancectl` with four fixed lifecycle actions and
+  validated account ids; it cannot create accounts or users, and user input never becomes a
+  shell argument or unit name.
 
 ## Tests
 
@@ -115,6 +123,7 @@ make public-host-test
 ```
 
 The suite is offline: a mock OAuth provider and fake DSH upstreams cover PKCE/state,
-allowlist and subject binding, cookie signing, Host/Origin, two-user isolation, logout,
-upstream 401 re-auth, WebSocket proxying, idle stop/eviction, config/secret permissions,
-registry provisioning and no-leak checks.
+automatic GitHub/Google signup, subject binding, disabled/conflicting identities, durable
+sessions, cookie signing, Host/Origin, per-account isolation, logout, upstream 401
+re-auth, WebSocket proxying, idle stop/eviction, config/secret permissions, migration,
+account moderation and no-leak checks. It runs in the `public-hosting` CI job.

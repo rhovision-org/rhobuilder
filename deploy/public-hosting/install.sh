@@ -13,7 +13,6 @@ id -u rhobuilder-public >/dev/null 2>&1 || \
   useradd --system --home-dir /var/lib/rhobuilder-public --shell /usr/sbin/nologin rhobuilder-public
 
 install -d -m 0750 -o root -g rhobuilder-public /etc/rhobuilder
-install -d -m 0700 -o root -g root /etc/rhobuilder/public-users
 install -d -m 0750 -o rhobuilder-public -g rhobuilder-public /var/lib/rhobuilder-public
 
 install -m 0755 -o root -g root "$ROOT/deploy/public-hosting/instancectl.py" /usr/local/libexec/rhobuilder-instancectl
@@ -34,7 +33,6 @@ Next:
      mode 0600 (openssl rand -hex 32).
   3. Configure nginx/Caddy from nginx.conf.example with TLS for the same host.
   4. systemctl enable --now rhobuilder-public
-  5. Provision users with:
-       node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json \
-         user add <id> --email <email> --provider github --create-user
+  5. Users sign in directly with GitHub or Google; accounts and isolated studios are
+     created automatically. Use admin.mjs account list|disable|enable|remove for moderation.
 EOF
