@@ -10,7 +10,7 @@ and tests drift apart; it is not a mechanized proof.
 
 | Class | Examples | Owner | Authority |
 |---|---|---|---|
-| Durable domain data | accounts and sessions database, account-private encrypted wallet, DSH credential records, designs | the process that writes the file | authoritative on disk (interactive provider keys are memory-only and not durable) |
+| Durable domain data | accounts and sessions database, runtime launch setting overrides, account-private encrypted wallet, DSH credential records, designs | the process that writes the file | authoritative on disk (interactive provider keys are memory-only and not durable) |
 | Process state | control-plane sessions, OAuth transactions, per-user instance lifecycle, DSH wallet unlock | one long-lived process | authoritative in memory |
 | Cross-process resources | systemd units, loopback ports, launch URL/token file | the launcher/supervisor | authoritative by convention and verified by the reader |
 | Browser state | open dialogs, drafts, cached catalog, wallet display | the SPA tab | projection only; never authority |
@@ -118,6 +118,7 @@ No response, log, error or browser projection contains the password, key or ciph
 | Clause | Rule |
 |---|---|
 | **SM-STORE-001** | Accounts, unique identity bindings, port allocation and sessions are committed transactionally in a 0600 SQLite database; per-account runtime config is written via a 0600 temp file and atomic rename. Readers never observe a partial account, duplicate subject/email binding or session from a failed write. |
+| **SM-SET-001** | Only allowlisted typed runtime launch settings are stored as overrides in the account database; every request resolves the override first and falls back to the public config default, and reset deletes the override row. |
 
 Derived displays (balances, readiness, wallet address after unlock) are computed from the
 authoritative record and are not stored alongside it.

@@ -85,7 +85,7 @@ test("unknown GitHub and Google identities sign up and reach isolated studios", 
     const github = await loginAs(env.control, env.idp, "github", {
       displayName: "New User\nINJECT=1",
     });
-    assert.equal(github.callback.headers.location, "/");
+    assert.equal(github.callback.headers.location, "/starting?next=%2F");
     assert.ok(github.cookie, "GitHub signup issues a session");
     const githubAccount = env.control.accountStore.getBySubject("github", "gh-new-1");
     assert.ok(githubAccount);
@@ -95,7 +95,7 @@ test("unknown GitHub and Google identities sign up and reach isolated studios", 
     assert.ok(githubAccount.port >= 32000 && githubAccount.port <= 32999);
 
     const google = await loginAs(env.control, env.idp, "google");
-    assert.equal(google.callback.headers.location, "/");
+    assert.equal(google.callback.headers.location, "/starting?next=%2F");
     assert.ok(google.cookie, "Google signup issues a session");
     const googleAccount = env.control.accountStore.getBySubject("google", "google-new-1");
     assert.ok(googleAccount);
@@ -175,8 +175,8 @@ test("returning identities reuse their account across email changes and sign-ups
       login(env.control, env.idp, "google"),
       login(env.control, env.idp, "google"),
     ]);
-    assert.equal(a.callback.headers.location, "/");
-    assert.equal(b.callback.headers.location, "/");
+    assert.equal(a.callback.headers.location, "/starting?next=%2F");
+    assert.equal(b.callback.headers.location, "/starting?next=%2F");
     assert.ok(cookiePair(a.callback.headers["set-cookie"], "rb_public_session"));
     assert.ok(cookiePair(b.callback.headers["set-cookie"], "rb_public_session"));
     const concurrent = env.control.accountStore.getBySubject("google", "google-concurrent");
@@ -245,7 +245,7 @@ test("allowedDomains is an admission policy that refuses outside domains without
       subject: "gh-inside",
       email: "person@allowed.example",
     });
-    assert.equal(allowed.callback.headers.location, "/");
+    assert.equal(allowed.callback.headers.location, "/starting?next=%2F");
     assert.ok(allowed.cookie);
     assert.equal(env.control.accountStore.list().length, 1);
   } finally {

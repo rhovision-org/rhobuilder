@@ -77,6 +77,50 @@ test("accounts are created by sign-in and admin only moderates them", () => {
   assert.equal(after.accounts[0].id, first.account.id);
 });
 
+test("admin CLI reads, sets and resets runtime launch settings", () => {
+  const env = fixture();
+  const initial = runAdmin(["--config", env.configPath, "setting", "get", "startingInterstitial"]);
+  assert.equal(initial.action, "get");
+  assert.equal(initial.key, "startingInterstitial");
+  assert.equal(initial.value, true);
+  assert.equal(initial.source, "config");
+
+  const set = runAdmin([
+    "--config",
+    env.configPath,
+    "setting",
+    "set",
+    "startingInterstitial",
+    "false",
+  ]);
+  assert.equal(set.action, "set");
+  assert.equal(set.value, false);
+  assert.equal(set.source, "override");
+
+  const read = runAdmin(["--config", env.configPath, "setting", "get", "startingInterstitial"]);
+  assert.equal(read.value, false);
+  assert.equal(read.source, "override");
+
+  const reset = runAdmin(["--config", env.configPath, "setting", "reset", "startingInterstitial"]);
+  assert.equal(reset.action, "reset");
+  assert.equal(reset.value, true);
+  assert.equal(reset.source, "config");
+
+  assert.throws(
+    () => runAdmin(["--config", env.configPath, "setting", "get", "otherSetting"]),
+    /unknown setting/,
+  );
+  assert.throws(
+    () =>
+      runAdmin(["--config", env.configPath, "setting", "set", "startingInterstitial", "maybe"]),
+    /true or false/,
+  );
+  assert.throws(
+    () => runAdmin(["--config", env.configPath, "setting", "set", "startingInterstitial"]),
+    /usage/,
+  );
+});
+
 test("admin refuses unknown accounts and bad input", () => {
   const env = fixture();
   assert.throws(

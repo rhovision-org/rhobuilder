@@ -41,6 +41,59 @@ function positiveNumber(value, fallback, name) {
   return number;
 }
 
+function stringList(value, name) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new Error(`public config: ${name} must be an array`);
+  }
+  const items = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      throw new Error(`public config: ${name} entries must be strings`);
+    }
+    const text = item.trim();
+    if (text) items.push(text);
+  }
+  return items;
+}
+
+function parseAdminEmails(value) {
+  const emails = stringList(value, "adminEmails").map((item) => item.toLowerCase());
+  for (const email of emails) {
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+      throw new Error("public config: adminEmails entries must be email addresses");
+    }
+  }
+  return [...new Set(emails)];
+}
+
+function parseAdminSubjects(value) {
+  const subjects = stringList(value, "adminSubjects").map((item) => {
+    const index = item.indexOf(":");
+    const provider = index > 0 ? item.slice(0, index).toLowerCase() : "";
+    const subject = index > 0 ? item.slice(index + 1) : "";
+    if (
+      !["github", "google"].includes(provider) ||
+      !subject ||
+      /\s/.test(subject)
+    ) {
+      throw new Error(
+        "public config: adminSubjects entries must be provider:subject for github or google",
+      );
+    }
+    return `${provider}:${subject}`;
+  });
+  return [...new Set(subjects)];
+}
+
+function parseStartingInterstitial(value) {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "boolean") {
+    throw new Error("public config: startingInterstitial must be a boolean");
+  }
+  return value;
+}
+
 function parseListen(value) {
   const text = String(value || "127.0.0.1:3090").trim();
   const index = text.lastIndexOf(":");
@@ -145,6 +198,9 @@ export function normalizeConfig(raw, env = process.env) {
     loginRateLimit: positiveNumber(raw.loginRateLimit, 30, "loginRateLimit"),
     loginRateWindowMs: positiveNumber(raw.loginRateWindowMs, 60_000, "loginRateWindowMs"),
     allowedDomains,
+    startingInterstitial: parseStartingInterstitial(raw.startingInterstitial),
+    adminEmails: parseAdminEmails(raw.adminEmails),
+    adminSubjects: parseAdminSubjects(raw.adminSubjects),
     oauth,
     instance: {
       helperCommand: Array.isArray(raw.instance?.helper)

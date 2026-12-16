@@ -19,6 +19,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | `cap.provider` | secret | studio | absent, keyed, saved, declared, routable | chat, plan |
 | `cap.wallet.deploy` | secret | local-cli | absent, created, imported, backed-up, unlocked, funded, deployable | balance, faucet, deploy |
 | `cap.wallet.injected` | read-only | browser-extension | disconnected, connected | address, balance, faucet |
+| `cap.public.admin` | authority | public.host | unconfigured, configured | moderation, runtime-settings |
 
 ## Networks
 
@@ -30,7 +31,7 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 
 ## Counts
 
-- The access intent binds `68` transitions, `11` invariants, `20` actions and `88` tests.
+- The access intent binds `70` transitions, `11` invariants, `21` actions and `90` tests.
 
 ## Actions
 
@@ -53,7 +54,8 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | A-TEMPLATE-READ | template | `readBalance`, `revAddressOfEthAddress`, `isRevAddress`, `balanceTerm`, `requestAccounts`, `watchInjectedProvider` | network:read | AC60 |
 | A-TEMPLATE-FAUCET | template | `requestFaucet`, `runFaucetFlow`, `faucetCopy` | network:faucet | AC61 |
 | A-TEMPLATE-SUPPORT | template | `pickInjectedProvider`, `providerCandidates`, `providerKind`, `providerLabel`, `base58`, `unbase58`, `unhex`, `normalizeEthAddress`, `isEthAddress`, `NETWORKS`, `DEFAULT_NETWORK`, `MAINNET_DISABLED_REASON` |  | AC60 |
-| A-PUBLIC-HOST-AUTH | public.host | `/login`, `/oauth/<provider>/start`, `/oauth/<provider>/callback`, `/logout`, `/rhobuilder/api/session/sign-out`, `/healthz` | cap.provider:routable | AC66 |
+| A-PUBLIC-HOST-AUTH | public.host | `/login`, `/oauth/<provider>/start`, `/oauth/<provider>/callback`, `/starting`, `/starting/retry`, `/rhobuilder/api/instance/status`, `/logout`, `/rhobuilder/api/session/sign-out`, `/healthz` | cap.provider:routable | AC66 |
+| A-PUBLIC-HOST-ADMIN | public.host | `/admin`, `/rhobuilder/api/admin/accounts`, `/rhobuilder/api/admin/accounts/disable`, `/rhobuilder/api/admin/accounts/enable`, `/rhobuilder/api/admin/accounts/remove`, `/rhobuilder/api/admin/settings` | cap.public.admin:configured | AC68 |
 | A-STUDIO-HOST-SURFACES | studio.host | `/`, `/design-load`, `/design-save`, `/design-validate`, `/docs`, `/evidence`, `/examples`, `/health`, `/index.html`, `/preflight`, `/project-status`, `/readiness`, `/registry`, `/rhobuilder-ui/rhobuilder-favicon.svg`, `/rhobuilder-ui/rhobuilder-mark.svg`, `/rhobuilder/signed-out`, `/scaffold-plan`, `/session/sign-out`, `/studio/bind`, `/studio/catalog`, `/studio/credentials/lock`, `/studio/devnet`, `/studio/preset`, `/studio/providers`, `/studio/skills`, `/studio/status`, `/summary` |  | AC62 |
 | A-CLI-COMMANDS | cli | `baseline keygen`, `baseline plan`, `baseline preflight`, `baseline run`, `baseline verify`, `chain call`, `chain deploy-status`, `chain probe`, `chain status`, `check`, `design check`, `design report`, `design validate`, `formal check`, `formal sync`, `new`, `project status`, `provenance record`, `provenance verify`, `registry activation`, `registry drift`, `registry get`, `registry graph`, `registry list`, `registry verify`, `review record`, `review show`, `review verify`, `stage check`, `trace`, `version` |  | AC62 |
 
@@ -129,6 +131,8 @@ Two independent capability paths (AI model provider and deploy wallet) over a ga
 | T-HOST-10 | public.host | — | Public-hosting systemd, nginx, sudoers, config example and launcher stay aligned with launch_dsh flags and helper/config defaults. | `deploy/public-hosting/test/artifacts.test.mjs` — public hosting artifacts match the launcher, config and helper contract |
 | T-HOST-11 | public.host | — | The root instance helper accepts only fixed actions and valid ids and reads only a validated per-user launch URL. | `tools/tests/test_instancectl.py` — test_start_status_stop_use_the_fixed_unit_only |
 | T-HOST-12 | public.host | — | The release package includes the public launcher, control plane, helper, units and config examples with executable modes. | `tools/tests/test_public_host_package.py` — test_release_includes_public_hosting_artifacts |
+| T-HOST-13 | public.host | — | Owner admin routes derive authority from the verified account email or provider subject configured in public.json, refuse non-admins and Origin-less mutations, and protect the owner from self-disable or self-remove. | `deploy/public-hosting/test/admin-http.test.mjs` — owner admin routes require config-derived admin identity and refuse self-action |
+| T-HOST-14 | public.host | — | Runtime launch settings persist in the account database, override the config default immediately, reset to the config default, and bypass or restore the starting interstitial accordingly. | `deploy/public-hosting/test/admin-http.test.mjs` — runtime launch settings persist, apply immediately and reset to config |
 
 ## Invariants
 

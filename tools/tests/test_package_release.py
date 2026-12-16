@@ -35,6 +35,8 @@ REQUIRED = [
     "deploy/public-hosting/src/server.mjs",
     "deploy/public-hosting/src/launch-check.mjs",
     "deploy/public-hosting/src/accounts.mjs",
+    "deploy/public-hosting/src/admins.mjs",
+    "deploy/public-hosting/src/settings.mjs",
     "deploy/public-hosting/src/runtime-env.mjs",
     "deploy/public-hosting/src/sessions.mjs",
     "deploy/public-hosting/admin.mjs",

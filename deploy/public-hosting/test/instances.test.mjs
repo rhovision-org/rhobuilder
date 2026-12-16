@@ -121,6 +121,34 @@ test("max active evicts the oldest idle instance and refuses when all are busy",
   bobLease.release();
 });
 
+test("prepare starts without a lease, deduplicates polls and reports busy status", async () => {
+  const env = managerFor({ maxActive: 1, maxActiveEvict: false });
+  env.setLaunch("alice", "http://127.0.0.1:32000/?token=a");
+  env.setLaunch("bob", "http://127.0.0.1:32001/?token=b");
+  const alice = { id: "alice", port: 32000 };
+  const bob = { id: "bob", port: 32001 };
+
+  await Promise.all([env.manager.prepare(alice), env.manager.prepare(alice)]);
+  assert.equal(env.calls.filter(([action]) => action === "start").length, 1);
+  assert.equal(env.manager.state("alice").leases, 0);
+  assert.equal(env.manager.status(alice).phase, "ready");
+
+  // With no lease, an idle sweep can still retire a prepared instance.
+  env.advance(120_000);
+  await env.manager.sweep();
+  assert.equal(env.manager.state("alice"), null);
+
+  env.setLaunch("alice", "http://127.0.0.1:32000/?token=a");
+  await env.manager.prepare(alice);
+  await env.manager.prepare(bob);
+  assert.equal(env.calls.filter(([action]) => action === "start").length, 2);
+  const busy = env.manager.status(bob);
+  assert.equal(busy.phase, "error");
+  assert.equal(busy.retryable, true);
+  assert.match(busy.hint, /busy/i);
+  assert.equal(env.manager.status(alice).phase, "ready");
+});
+
 // @access:T-HOST-6
 // @state:SM-EVT-002
 test("an instance that never publishes a launch URL fails closed and is stopped", async () => {

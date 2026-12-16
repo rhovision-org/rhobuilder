@@ -12,18 +12,32 @@ This directory is the **public** environment. It is not the single-user hosting 
 ## What runs
 
 - `rhobuilder-public.service`: the control plane (Node 24, no npm dependencies), bound to
-  loopback. It serves `/login`, `/oauth/<provider>/*`, `/logout` and `/healthz`, creates or
-  finds an account from a verified Google/GitHub identity, stores accounts and sessions in
-  a SQLite database, holds the DSH auth cookie server-side and proxies HTTP/WebSocket to
-  the account's instance.
+  loopback. It serves `/login`, `/oauth/<provider>/*`, `/starting`, `/starting/retry`,
+  `/rhobuilder/api/instance/status`, `/logout`, `/healthz`, `/admin` and
+  `/rhobuilder/api/admin/*`, creates or finds an account
+  from a verified Google/GitHub identity, stores accounts and sessions in a SQLite
+  database, holds the DSH auth cookie server-side and proxies HTTP/WebSocket to the
+  account's instance. After OAuth the browser lands on the authenticated `/starting`
+  interstitial unless `startingInterstitial` (or its runtime override) is `false`, in
+  which case it goes straight to the studio. The interstitial polls the instance-status
+  endpoint (`starting`/`ready`/`error`) and moves to the studio when ready; failures and
+  timeouts show a retry button instead of hanging on a held request.
+- `/admin`: browser admin page for the server owner(s) named by `adminEmails` or
+  `adminSubjects` in `public.json`. It lists accounts, moderates them
+  (disable/enable/remove with session revocation, like `admin.mjs`) and toggles runtime
+  launch settings such as `startingInterstitial`; admin identity is never stored on
+  accounts or editable in-app. A same-origin JSON API backs the page under
+  `/rhobuilder/api/admin/*`.
 - `rhobuilder-public-instance@<account>.service`: one isolated DSH process per account,
   running `launch_dsh.py --hosted --environment public` as a systemd dynamic UID with a
   private `StateDirectory`, workspace, encrypted wallet, loopback port and systemd sandbox.
 - `rhobuilder-instancectl` (root, fixed allowlist) starts/stops/checks an account's unit
   and reads its 0600 launch-token URL from the fixed private state path. The unprivileged
   control plane calls it through sudo.
-- `admin.mjs`: moderation only — list, disable, enable or remove accounts. Accounts are
-  created automatically by sign-in; there is no invite or provisioning command.
+- `admin.mjs`: moderation only — list, disable, enable or remove accounts, and root
+  fallback for runtime launch settings (`setting get|set|reset startingInterstitial`).
+  Accounts are created automatically by sign-in; there is no invite or provisioning
+  command.
 - `migrate.mjs`: idempotent upgrade import from the legacy invitation-era `users.json`
   into the account database and systemd state directories.
 
@@ -50,8 +64,10 @@ deploy with `deploy-public.sh`; it installs the units and helper, validates the 
 migrates any legacy accounts, restarts the control plane and checks `/healthz`.
 
 1. Copy `public.json.example` to `/etc/rhobuilder/public.json` and set `publicUrl`, your
-   host, OAuth client IDs and secret-file paths. Keep the config readable by root and the
-   `rhobuilder-public` group (`0640` is enough when secrets live in separate files).
+   host, OAuth client IDs, secret-file paths and optional owner settings
+   (`startingInterstitial`, `adminEmails`, `adminSubjects`). Keep the config readable by
+   root and the `rhobuilder-public` group (`0640` is enough when secrets live in separate
+   files).
 2. Write the secrets as `0600` files:
    ```sh
    sudo sh -c 'openssl rand -hex 32 > /etc/rhobuilder/public-session-secret'
@@ -71,7 +87,14 @@ migrates any legacy accounts, restarts the control plane and checks `/healthz`.
    ```sh
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account list
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account disable <id>
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting get startingInterstitial
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting set startingInterstitial false
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting reset startingInterstitial
    ```
+   The same moderation and runtime launch-settings controls are available to configured
+   owners at `/admin` (guarded by their verified OAuth account and Origin-checked POSTs);
+   an admin cannot disable or remove their own account, and admin actions are logged to the
+   control-plane journal.
    Disabling blocks sign-in and revokes sessions; removing deletes the account record and
    sessions but lets the same verified identity sign up again unless disabled.
 
@@ -123,7 +146,10 @@ make public-host-test
 ```
 
 The suite is offline: a mock OAuth provider and fake DSH upstreams cover PKCE/state,
-automatic GitHub/Google signup, subject binding, disabled/conflicting identities, durable
-sessions, cookie signing, Host/Origin, per-account isolation, logout, upstream 401
-re-auth, WebSocket proxying, idle stop/eviction, config/secret permissions, migration,
-account moderation and no-leak checks. It runs in the `public-hosting` CI job.
+automatic GitHub/Google signup, the post-login starting interstitial and instance-status
+phases/retry, config-derived owner admin identity, admin moderation and runtime launch
+settings (including the `startingInterstitial` toggle), subject binding,
+disabled/conflicting identities, durable sessions, cookie signing, Host/Origin,
+per-account isolation, logout, upstream 401 re-auth, WebSocket proxying, idle
+stop/eviction, config/secret permissions, migration, account moderation and no-leak
+checks. It runs in the `public-hosting` CI job.

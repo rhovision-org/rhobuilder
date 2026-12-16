@@ -15,9 +15,14 @@ export const HOST = "studio.test";
 export const ORIGIN = "http://studio.test";
 
 export function request(port, path, options = {}) {
-  const { method = "GET", headers = {}, body, host = HOST } = options;
+  const { method = "GET", headers = {}, body, rawBody, host = HOST } = options;
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const payload =
+      rawBody !== undefined
+        ? rawBody
+        : body === undefined
+          ? undefined
+          : JSON.stringify(body);
     const req = http.request(
       {
         host: "127.0.0.1",
@@ -232,13 +237,14 @@ export async function startFakeDsh(label, listenPort = 0) {
   };
 }
 
-export function fakeController(dshByUser, { ensure = null } = {}) {
+export function fakeController(dshByUser, { ensure = null, controllerGate = null } = {}) {
   const active = new Set();
   const calls = [];
   return {
     calls,
     async start(id) {
       calls.push(["start", id]);
+      if (controllerGate?.start) await controllerGate.start(id);
       active.add(id);
     },
     async stop(id) {
@@ -250,6 +256,10 @@ export function fakeController(dshByUser, { ensure = null } = {}) {
     },
     async url(id) {
       calls.push(["url", id]);
+      if (controllerGate?.url) {
+        const override = await controllerGate.url(id);
+        if (override !== undefined) return override;
+      }
       if (!active.has(id)) return "";
       if (!dshByUser[id] && ensure) {
         dshByUser[id] = await ensure(id);
@@ -265,6 +275,7 @@ export async function startControlPlane({
   idp,
   configOverrides = {},
   createDsh = null,
+  controllerGate = null,
 }) {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-test-"));
   const accountsFile = join(directory, "accounts.sqlite3");
@@ -310,6 +321,7 @@ export async function startControlPlane({
   );
   const createdDsh = [];
   const controller = fakeController(dshByUser, {
+    controllerGate,
     ensure: createDsh
       ? async (id) => {
           const created = await createDsh(id);

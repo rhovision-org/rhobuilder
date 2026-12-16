@@ -9,6 +9,9 @@
   "startTimeoutMs": 30000,
   "portRange": [32000, 32999],
   "allowedDomains": [],
+  "startingInterstitial": true,
+  "adminEmails": [],
+  "adminSubjects": [],
   "oauth": {
     "github": {
       "clientId": "YOUR_GITHUB_OAUTH_CLIENT_ID",

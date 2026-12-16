@@ -31,6 +31,11 @@ export class StartError extends Error {
   }
 }
 
+const STARTING_HINT = "Your private studio is starting. First launch can take a few seconds.";
+const READY_HINT = "Your studio is ready.";
+const BUSY_HINT = "All studio slots are busy right now. Try again shortly.";
+const START_ERROR_HINT = "Your studio did not start. Try again.";
+
 export function helperController({ command, timeoutMs = 20_000 }) {
   const argv = Array.isArray(command) ? command : [command];
   if (argv.length === 0 || typeof argv[0] !== "string") {
@@ -193,6 +198,12 @@ export function createInstanceManager({
   const reauths = new Map();
   const stops = new Map();
   const changeWaiters = new Map();
+  // Failure outcomes outlive the lifecycle record (a failed start is cleaned up through
+  // stopping -> absent) and are only cleared by an explicit retry or sign-out.
+  const failures = new Map();
+  // One-shot background preparations keyed by account; cancelled by sign-out.
+  const prepares = new Map();
+  const stopTokens = new Map();
 
   function notify(id) {
     const waiters = changeWaiters.get(id);
@@ -267,6 +278,15 @@ export function createInstanceManager({
     };
   }
 
+  function recordFailure(id, epoch, error) {
+    const busy = error instanceof BusyError;
+    failures.set(id, {
+      epoch,
+      code: busy ? "busy" : "start",
+      hint: busy ? BUSY_HINT : START_ERROR_HINT,
+    });
+  }
+
   // @state:SM-EVT-001
   // @state:SM-EVT-002
   // @state:SM-INST-003
@@ -323,6 +343,7 @@ export function createInstanceManager({
         launchUrl,
         at: now(),
       });
+      failures.delete(id);
       attempt.resolve(true);
     } catch (error) {
       const failed = apply(id, {
@@ -352,6 +373,9 @@ export function createInstanceManager({
         error instanceof StartError || error instanceof BusyError
           ? error
           : new StartError(error?.message || "the instance could not start");
+      if ((stopTokens.get(id) ?? 0) === attempt.stopToken) {
+        recordFailure(id, user.epoch ?? 0, normalized);
+      }
       attempt.reject(normalized);
     } finally {
       if (attempts.get(id)?.generation === generation) attempts.delete(id);
@@ -363,6 +387,7 @@ export function createInstanceManager({
     const id = user.id;
     const current = records.get(id);
     if (current && current.phase !== "stopping") return null;
+    failures.delete(id);
     const result = apply(id, {
       type: "start.requested",
       id,
@@ -372,6 +397,7 @@ export function createInstanceManager({
     });
     const generation = result.record.generation;
     const attempt = deferred();
+    attempt.stopToken = stopTokens.get(id) ?? 0;
     attempts.set(id, { generation, promise: attempt.promise });
     enqueue(id, () => runStart(user, generation, attempt)).catch(() => {});
     return { promise: attempt.promise };
@@ -496,6 +522,113 @@ export function createInstanceManager({
     }
   }
 
+  // Prepare requests a start without taking a lease. It is idempotent while an attempt is
+  // pending or the instance is ready, and it never retries a retained failure unless the
+  // caller explicitly asks for a retry.
+  function prepare(user, { retry = false } = {}) {
+    const id = user.id;
+    const epoch = user.epoch ?? 0;
+    const existing = prepares.get(id);
+    const failure = failures.get(id);
+    if (existing?.epoch === epoch) {
+      if (!(retry && failure?.epoch === epoch)) return existing.promise;
+      prepares.delete(id);
+    }
+    if (failure) {
+      if (failure.epoch === epoch && !retry) return Promise.resolve();
+      failures.delete(id);
+    }
+    const token = Symbol(id);
+    const entry = { epoch, token, promise: null };
+    prepares.set(id, entry);
+    entry.promise = runPrepare(user, token)
+      .catch(() => {})
+      .finally(() => {
+        if (prepares.get(id)?.token === token) prepares.delete(id);
+      });
+    return entry.promise;
+  }
+
+  async function runPrepare(user, token) {
+    const id = user.id;
+    const epoch = user.epoch ?? 0;
+    try {
+      for (;;) {
+        if (prepares.get(id)?.token !== token) return;
+        const current = records.get(id);
+        if (current?.phase === "ready") {
+          if (current.identityEpoch === epoch) return;
+          await requestStop(id);
+          continue;
+        }
+        if (current?.phase === "starting") {
+          if (current.identityEpoch !== epoch) {
+            await requestStop(id);
+            continue;
+          }
+          const attempt = attempts.get(id);
+          if (attempt && attempt.generation === current.generation) {
+            try {
+              await attempt.promise;
+            } catch (error) {
+              if (prepares.get(id)?.token === token) recordFailure(id, epoch, error);
+              return;
+            }
+          } else {
+            await waitForChange(id);
+          }
+          continue;
+        }
+        if (current?.phase === "stopping") {
+          await waitForChange(id);
+          continue;
+        }
+        const started = beginStart(user);
+        if (started?.wait) {
+          try {
+            await started.wait;
+          } catch (error) {
+            if (prepares.get(id)?.token === token) recordFailure(id, epoch, error);
+            return;
+          }
+          continue;
+        }
+        if (started?.promise) {
+          try {
+            await started.promise;
+          } catch (error) {
+            if (prepares.get(id)?.token === token) recordFailure(id, epoch, error);
+            return;
+          }
+          continue;
+        }
+        await waitForChange(id);
+      }
+    } catch (error) {
+      if (prepares.get(id)?.token === token) recordFailure(id, epoch, error);
+    }
+  }
+
+  function status(user) {
+    const id = user.id;
+    const epoch = user.epoch ?? 0;
+    const current = records.get(id);
+    if (current?.phase === "ready" && current.identityEpoch === epoch) {
+      return { phase: "ready", hint: READY_HINT, retryable: false };
+    }
+    if (current?.phase === "starting") {
+      return { phase: "starting", hint: STARTING_HINT, retryable: false };
+    }
+    const failure = failures.get(id);
+    if (failure?.epoch === epoch) {
+      return { phase: "error", hint: failure.hint, retryable: true };
+    }
+    if (current?.phase === "stopping") {
+      return { phase: "starting", hint: STARTING_HINT, retryable: false };
+    }
+    return { phase: "starting", hint: STARTING_HINT, retryable: false };
+  }
+
   // @state:SM-INST-006
   // @state:SM-RECOVER-001
   async function reauth(user, lease = null) {
@@ -550,12 +683,17 @@ export function createInstanceManager({
 
   return {
     acquire,
+    prepare,
+    status,
     async ensure(user) {
       const lease = await acquire(user);
       return lease;
     },
     reauth,
     async stop(userId) {
+      prepares.delete(userId);
+      failures.delete(userId);
+      stopTokens.set(userId, (stopTokens.get(userId) ?? 0) + 1);
       return requestStop(userId);
     },
     // Startup reconciliation: sessions do not survive a restart, so any unit left running
@@ -566,6 +704,12 @@ export function createInstanceManager({
       return enqueue(userId, () => controller.stop(userId));
     },
     async stopAll() {
+      const ids = new Set([...records.keys(), ...prepares.keys()]);
+      for (const id of ids) {
+        prepares.delete(id);
+        failures.delete(id);
+        stopTokens.set(id, (stopTokens.get(id) ?? 0) + 1);
+      }
       await Promise.all([...records.keys()].map((id) => requestStop(id)));
     },
     state(userId) {

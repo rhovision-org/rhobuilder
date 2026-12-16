@@ -161,6 +161,9 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   // Config example and defaults align with the units, helper and sudoers.
   assert.equal(example.sessionSecretFile, "/etc/rhobuilder/public-session-secret");
   assert.equal(example.sessionSecret, undefined);
+  assert.equal(example.startingInterstitial, true);
+  assert.deepEqual(example.adminEmails, []);
+  assert.deepEqual(example.adminSubjects, []);
   for (const row of Object.values(example.oauth)) {
     assert.ok(row.clientSecretFile);
     assert.equal(row.clientSecret, undefined);

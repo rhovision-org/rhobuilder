@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Moderation CLI for public-hosting accounts. Accounts are created automatically by
 // verified OAuth sign-up; this tool only lists, disables, enables or removes accounts in
-// the account database and never creates accounts or Unix users.
+// the account database and reads/sets/resets allowlisted runtime launch settings. It never
+// creates accounts or Unix users.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { createAccountStore, validateAccountId } from "./src/accounts.mjs";
 import { normalizeConfig } from "./src/config.mjs";
+import { resetSetting, resolveSetting, setSetting } from "./src/settings.mjs";
 
 function usage() {
   return [
@@ -15,6 +17,9 @@ function usage() {
     "       admin.mjs --config <public.json> account disable <id>",
     "       admin.mjs --config <public.json> account enable <id>",
     "       admin.mjs --config <public.json> account remove <id>",
+    "       admin.mjs --config <public.json> setting get <key>",
+    "       admin.mjs --config <public.json> setting set <key> <true|false>",
+    "       admin.mjs --config <public.json> setting reset <key>",
   ].join("\n");
 }
 
@@ -37,7 +42,7 @@ export function runAdmin(argv, env = process.env) {
     configPath = args[index + 1];
     args.splice(index, 2);
   }
-  if (!configPath || !["account", "user"].includes(args[0]) || !args[1]) {
+  if (!configPath || !["account", "user", "setting"].includes(args[0]) || !args[1]) {
     throw new Error(usage());
   }
   const raw = JSON.parse(readFileSync(configPath, "utf8"));
@@ -45,6 +50,21 @@ export function runAdmin(argv, env = process.env) {
   const store = createAccountStore({ file: config.accountsFile });
   const action = args[1];
   try {
+    if (args[0] === "setting") {
+      const key = args[2];
+      if (!key) throw new Error(usage());
+      if (action === "get") {
+        return { action: "get", ...resolveSetting(store, config, key) };
+      }
+      if (action === "set") {
+        if (args.length < 4) throw new Error(usage());
+        return { action: "set", ...setSetting(store, config, key, args[3]) };
+      }
+      if (action === "reset") {
+        return { action: "reset", ...resetSetting(store, config, key) };
+      }
+      throw new Error(usage());
+    }
     if (action === "list") {
       const accounts = store.list().map((account) => ({
         id: account.id,

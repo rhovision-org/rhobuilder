@@ -21,7 +21,8 @@ browser --https--> nginx/Caddy (TLS, Host and WebSocket preserved)
                         |
                         v
              rhobuilder-public control plane (127.0.0.1:3090)
-             /login, /oauth/<provider>/*, /logout, /healthz
+             /login, /oauth/<provider>/*, /starting, /starting/retry, /logout, /healthz
+             /admin, /rhobuilder/api/admin/* (server-owner moderation and launch settings)
              signed rb_public_session cookie backed by SQLite sessions
              accounts: OAuth identity -> account id, port, status
              starts/stops instances and holds the DSH auth cookie server-side
@@ -90,6 +91,29 @@ Runtime environment values set by the launcher or control plane:
   email. A different provider subject cannot take over an email already bound to another
   account (`identity_conflict`), a disabled account is refused, and `allowedDomains` remains
   an optional admission policy (empty by default).
+- After a successful callback the browser goes to `/starting?next=<target>` instead of
+  waiting on a held `/` request. That authenticated interstitial answers immediately with a
+  branded "Starting your isolated studio…" page and asks the instance manager to prepare
+  the account's instance without taking a lease (`prepare` is one-shot, deduplicated per
+  account/epoch, and cancelled by sign-out). It polls `GET /rhobuilder/api/instance/status`,
+  an authenticated JSON endpoint returning
+  `{schema:"rhobuilder.instance-status/v1", ok, phase, hint, retryable}` with `phase` one of
+  `starting`, `ready` or `error`. On `ready` the page redirects to the sanitized local
+  `next` target; on `error` it shows the safe static hint and a **Try again** form posting
+  to `/starting/retry` (same-origin checked, then a fresh prepared attempt). Start failures
+  and `startTimeoutMs` timeouts are retained as error status until that explicit retry;
+  polling never auto-retries. The page's script and same-origin status fetch are allowed by
+  a per-response CSP nonce plus `connect-src 'self'`; the page never contains launch URLs,
+  instance ports, unit names, cookies or raw controller errors. Readiness is not a
+  reservation: the final `/` request still goes through the normal `acquire` and proxy
+  path, and existing start timeout, `maxActive` and idle-stop rules still apply.
+- `startingInterstitial` (default `true`) is the launch-config default for that flow. The
+  server owner can also override it at runtime from `/admin` (or with
+  `admin.mjs setting set startingInterstitial <true|false>`); when the effective value is
+  `false`, an OAuth callback redirects straight to the sanitized `next` target and
+  `/starting` plus `/starting/retry` redirect to it without preparing an instance. The
+  authenticated status endpoint remains available. Resetting the runtime override restores
+  the `public.json` default.
 - Accounts and sessions are stored in a 0600 SQLite database in the control-plane state
   directory. Session cookies are signed, `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS;
   sessions survive a control-plane restart, and disable/enable or removal increments the
@@ -103,6 +127,33 @@ Runtime environment values set by the launcher or control plane:
   plane stops their DSH instance, which clears its cached auth cookie and its in-memory
   wallet unlock. Other tabs or devices keep the instance running.
 
+## Server-owner admin
+
+The person who owns the server gets in-app admin rights from `public.json` only:
+
+- `adminEmails` matches the account's verified email case-insensitively; `adminSubjects`
+  matches stable `provider:subject` values (`github:...` or `google:...`). An account is an
+  admin when either list matches. Empty lists mean nobody is admin; rights are derived per
+  request and are never stored on accounts or editable in-app.
+- `/admin` is a session-gated HTML page (no inline script) for listed accounts and launch
+  settings. The JSON API provides `GET /rhobuilder/api/admin/accounts`,
+  `POST /rhobuilder/api/admin/accounts/disable`, `/enable`, `/remove`,
+  `GET /rhobuilder/api/admin/settings` and `POST /rhobuilder/api/admin/settings`.
+- Signed-out requests go to `/login?next=%2Fadmin` (page) or receive `401` JSON (API).
+  Signed-in non-admins receive `403`. Every POST requires the session and a matching
+  `Origin`; bodies are small, type-checked JSON or form data.
+- Moderation mirrors `admin.mjs`: disable marks the account disabled (bumping its epoch so
+  existing sessions are rejected) and stops its instance; enable reactivates it; remove
+  deletes the account record and sessions, stops the instance and retains systemd-managed
+  state for operator review. An admin cannot disable or remove their own account (`409`).
+- Runtime launch settings (currently `startingInterstitial`) are stored as allowlisted
+  boolean overrides in the account database (`settings` table), resolved on every request
+  before the config default. The admin page shows the effective value and whether it comes
+  from a runtime override or the config default, and can reset the override. Admin
+  moderation and setting changes are logged to the control-plane journal with actor and
+  target ids, never secrets. The root CLI fallback is
+  `admin.mjs setting get|set|reset startingInterstitial`.
+
 ## Configuration and secrets
 
 `/etc/rhobuilder/public.json` (see `deploy/public-hosting/public.json.example`) holds:
@@ -113,6 +164,9 @@ Runtime environment values set by the launcher or control plane:
   `instance.runtimeEnvDir` (default `<stateDir>/accounts`),
 - `sessionSecretFile` and per-provider `clientSecretFile` paths,
 - `idleMinutes`, `maxActive`, `startTimeoutMs`, `portRange`, `allowedDomains`,
+- `startingInterstitial` (boolean, default `true`),
+- `adminEmails` (array of verified account emails) and `adminSubjects` (array of
+  `provider:subject` strings) naming the server owner(s)/admins; both default to `[]`,
 - `oauth.github` / `oauth.google` client ids and endpoints,
 - `instance.helper` (default `["/usr/bin/sudo","-n","/usr/local/libexec/rhobuilder-instancectl"]`).
 
@@ -159,6 +213,9 @@ client secrets and the session secret never reach the browser, logs or another u
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account disable <id>
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account enable <id>
    node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json account remove <id>
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting get startingInterstitial
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting set startingInterstitial false
+   node deploy/public-hosting/admin.mjs --config /etc/rhobuilder/public.json setting reset startingInterstitial
    ```
    `disable` blocks future sign-in and revokes sessions; `remove` deletes the account record
    and sessions, but the same verified provider identity can sign up again unless it is
@@ -168,8 +225,8 @@ client secrets and the session secret never reach the browser, logs or another u
 <!-- spec:IF-ADMIN-PROVISION -->
 The per-account runtime env file holds only the loopback port, public URL, trusted host,
 idle minutes and a sanitized label. It never contains a provider API key, wallet password
-or OAuth secret. The account database holds identity/account metadata and session hashes,
-never provider keys or wallet passwords.
+or OAuth secret. The account database holds identity/account metadata, session hashes and
+allowlisted runtime launch-setting overrides, never provider keys or wallet passwords.
 
 ## Upgrade and migration
 
@@ -183,9 +240,11 @@ after migration.
 
 ## Lifecycle and limits
 
-- An instance starts on the account's first request. Starting waits for the unit to publish
-  its launch URL and accept loopback connections, exchanges the token for a DSH cookie,
-  and fails closed (502) if the URL or cookie does not appear within `startTimeoutMs`.
+- An instance starts on the account's first request (including the `/starting` page or
+  status endpoint, which prepare it without a lease) or, after the interstitial reports
+  ready, on the proxied `/` request. Starting waits for the unit to publish its launch URL
+  and accept loopback connections, exchanges the token for a DSH cookie, and fails closed
+  (502) if the URL or cookie does not appear within `startTimeoutMs`.
 - After `idleMinutes` with no HTTP or WebSocket activity, the instance is stopped. An open
   WebSocket keeps it warm. `maxActive` evicts the oldest idle instance; if every active
   instance has a live connection, a new user receives a 503 busy response.
@@ -219,7 +278,9 @@ after migration.
 - **Recovery:** if a unit fails, inspect its status and journal. The control plane returns
   a clear 502/503; an account's saved designs, wallet and key store remain in its private
   state directory.
-- **Account moderation:** `admin.mjs account disable|enable|remove <id>`. Disabling stops
+- **Account moderation:** owners named by `adminEmails`/`adminSubjects` can use `/admin`
+  or the `admin` API from the browser; the root CLI remains `admin.mjs account
+  disable|enable|remove <id>` and `admin.mjs setting get|set|reset <key>`. Disabling stops
   and revokes the account; removing keeps the systemd-managed state unless an operator
   deletes it.
 
@@ -247,10 +308,15 @@ after migration.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `70` tests.
+- The offline public-hosting suite has `83` tests.
 - The offline public-hosting suite covers normal GitHub/Google signup, account isolation,
   subject binding, session durability, disabled/unverified/conflicting identities,
-  migration, moderation, config/secret validation and artifact contracts.
+  migration, moderation, config/secret validation and artifact contracts, plus the
+  post-login starting interstitial, instance-status phases, no-lease preparation, retained
+  failure/timeout status, explicit retry, sign-out cancellation of a pending start,
+  config-derived owner admin identity, admin moderation endpoints, bounded admin request
+  bodies, persistent runtime launch settings with immediate effect/reset, and the
+  `startingInterstitial` config toggle.
 - `make public-host-test` runs the unit tests, the process-level launcher/control-plane test,
   the signup integration test, the artifact contract test, the instance-helper tests, Node
   syntax checks and shell syntax checks. The offline `public-hosting` GitHub Actions job
