@@ -4,7 +4,7 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 491 (60 governing documents, 431 code surfaces, 0 exclusions).
+- Classified files: 492 (61 governing documents, 431 code surfaces, 0 exclusions).
 - Commitments: 151 (151 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |
@@ -84,7 +84,7 @@
 | `R-NOTRUN` | access | `docs/src/access-model.md` | — | `test_run_suites_exits_2_without_RHOBUILDER_DEVNET_and_never_0` | bound |
 | `R-PLUGIN` | access | `docs/src/access-model.md` | — | `test_the_plugin_tool_snapshot_has_no_wallet_fund_or_execute_tools` | bound |
 | `R-TEMPLATE` | access | `docs/src/access-model.md` | — | `test_template_sources_contain_no_signing_rpc_outside_the_allowlist` | bound |
-| `SM-AUTH-001` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`entryHandler`), `agents/deepseek/ui/index.js` (`authRequiredResponse`) | `every DSH index path shares the entry handler and never relays a raw denial`, `an upstream readResource 401 becomes the branded sign-in page` (+1) | bound |
+| `SM-AUTH-001` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`entryHandler`), `agents/deepseek/ui/index.js` (`authRequiredResponse`) | `every DSH index path shares the entry handler and never relays a raw denial`, `an upstream readResource 401 becomes the branded sign-in page` (+2) | bound |
 | `SM-AUTH-002` | state | `docs/src/auth-process-model.md` | `deploy/public-hosting/src/proxy.mjs` (`proxyHttp`), `deploy/public-hosting/src/proxy.mjs` (`proxyUpgrade`) | `proxyHttp normalizes a second upstream 401 instead of piping DSH text`, `proxyHttp writes structured signed-out JSON when reauth yields no cookie` (+1) | bound |
 | `SM-AUTH-003` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`ENTRY_PATHS`) | `a token on a noncanonical entry path redirects to the canonical root` | bound |
 | `SM-AUTH-004` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`admitRequest`) | `a throwing admission API fails closed with structured auth state` | bound |

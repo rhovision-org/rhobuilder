@@ -1208,6 +1208,22 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rb-c
 // @state:SM-AUTH-003
 export const ENTRY_PATHS = ['/', '/index.html']
 
+// Entry pages are read-only top-level documents. DSH's API trust fence also rejects
+// cross-site fetch metadata, which would turn a link from another site into a host-refusal
+// 403. Keep the Host/authority check by presenting the request without those API-only
+// headers; API routes still receive the unmodified request.
+function entryTrustRequest(req) {
+  const headers = req?.headers
+  if (!headers || typeof headers !== 'object') return req
+  const filtered = {}
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    if (lower === 'sec-fetch-site' || lower === 'origin') continue
+    filtered[name] = value
+  }
+  return { ...req, headers: filtered }
+}
+
 function hostRefusedResponse(req, res) {
   const body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the studio at its configured address — rhobuilder</title></head><body><h1>Open the studio at its configured address</h1><p>This Host is not trusted by the studio. Use the address printed by the launcher or configured for this deployment; do not substitute a different hostname or forwarded Host header.</p></body></html>'
   res.writeHead(403, {
@@ -1306,7 +1322,10 @@ async function entryHandler(req, res, ctx, config) {
   } catch {
     entryUrl = new URL('/', 'http://studio.invalid')
   }
-  if (typeof ctx.connection?.isTrusted === 'function' && !ctx.connection.isTrusted(req)) {
+  if (
+    typeof ctx.connection?.isTrusted === 'function' &&
+    !ctx.connection.isTrusted(entryTrustRequest(req))
+  ) {
     hostRefusedResponse(req, res)
     return
   }
