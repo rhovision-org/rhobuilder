@@ -2,7 +2,7 @@
   "publicUrl": "https://studio.example.com",
   "listen": "127.0.0.1:3090",
   "stateDir": "/var/lib/rhobuilder-public",
-  "usersFile": "/var/lib/rhobuilder-public/users.json",
+  "accountsFile": "/var/lib/rhobuilder-public/accounts.sqlite3",
   "sessionSecretFile": "/etc/rhobuilder/public-session-secret",
   "idleMinutes": 30,
   "maxActive": 10,
@@ -21,7 +21,7 @@
   },
   "instance": {
     "helper": ["/usr/bin/sudo", "-n", "/usr/local/libexec/rhobuilder-instancectl"],
-    "envFileDir": "/etc/rhobuilder/public-users",
+    "runtimeEnvDir": "/var/lib/rhobuilder-public/accounts",
     "helperTimeoutMs": 20000
   }
 }

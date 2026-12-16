@@ -101,7 +101,7 @@ A small OAuth control plane at one origin signs users in, starts/stops one isola
 `rhobuilder-public-instance@<user>.service` per authenticated user, and reverse-proxies the
 same SPA to that instance. Each user still has a private `DSH_HOME`, workspace and key
 store, and no server-wide provider key is used. See
-[Public multi-user hosting](public-hosting.md) for OAuth setup, provisioning, systemd, TLS
+[Public multi-user hosting](public-hosting.md) for OAuth setup, automatic accounts, systemd, TLS
 and operations.
 
 ## Reverse proxy

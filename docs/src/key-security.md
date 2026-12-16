@@ -97,7 +97,7 @@ systemd drop-in:
 
 ```ini
 [Service]
-StandardInput=file:/etc/rhobuilder/public-users/alice.provider-key
+StandardInput=file:/var/lib/rhobuilder-public/accounts/<account>.provider-key
 ```
 
 The non-secret env file sets `RHOBUILDER_PROVIDER_KEY_SOURCE=stdin` and

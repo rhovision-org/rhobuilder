@@ -10,7 +10,7 @@ is in [State model](state-model.md); the findings that motivated this model are 
 
 ```text
 B  browser tab / SPA             C  public control plane
-R  users registry                I  instance supervisor (control plane side)
+R  account database              I  instance supervisor (control plane side)
 D  DSH process + rhobuilder UI   O  OAuth provider
 A  administrator CLI             P  reverse proxy (TLS termination)
 
@@ -25,7 +25,7 @@ Channels
   up(C,D)         upstream HTTP / WebSocket request and response
 ```
 
-A configuration is the tuple of live sessions, registry identities (with epochs), instance
+A configuration is the tuple of live sessions, account identities (with epochs), instance
 records (generation + identity epoch), leases, and browser projections. A **command** changes
 desired state; a **completion** re-enters with the generation/epoch it was issued for and
 has no effect when that token is stale. The process is the parallel composition of `B`, `C`,
@@ -65,14 +65,15 @@ must consume and replace.
 
 ### Identity and revocation
 
-Registry users carry a monotonically increasing **identity epoch** per user id. Sessions
-and instance records carry the epoch they were created under. An epoch changes when an id
-is added, disabled, enabled or removed; the epoch mapping survives deletion so re-adding the
-same id never reaches an old instance or cached DSH cookie.
+Accounts carry a monotonically increasing **identity epoch** per account id. Sessions and
+instance records carry the epoch they were created under. An epoch changes when an account
+is disabled or enabled, and the account epoch ledger survives removal so re-adding the same
+id never reaches an old instance or cached DSH cookie. New accounts use fresh random ids
+and start at their ledger epoch.
 
 | Clause | Rule |
 |---|---|
-| **SM-IDENT-001** | A request whose session epoch differs from the registry epoch is rejected as signed-out, and the principal's cached instance record is retired before any new principal can acquire it. No trace with an epoch mismatch yields authenticated content or a lease. |
+| **SM-IDENT-001** | A request whose session epoch differs from the account epoch is rejected as signed-out, and the principal's cached instance record is retired before any new principal can acquire it. No trace with an epoch mismatch yields authenticated content or a lease. |
 
 ### Recovery
 

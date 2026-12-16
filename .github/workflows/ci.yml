@@ -82,6 +82,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck nginx systemd
+      - name: Public open signup integration test
+        run: node --test deploy/public-hosting/test/signup.test.mjs
       - name: Public-hosting offline contracts and artifact validation
         run: RHOBUILDER_REQUIRE_ARTIFACT_TOOLS=1 make public-host-ci
 

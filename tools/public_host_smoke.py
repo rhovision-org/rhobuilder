@@ -711,10 +711,12 @@ def main(argv=None) -> int:
             encoding="utf-8",
         )
         control_port = free_port()
+        state_dir = control_dir / "state"
         config = {
             "publicUrl": PUBLIC_ORIGIN,
             "listen": f"127.0.0.1:{control_port}",
-            "stateDir": str(control_dir / "state"),
+            "stateDir": str(state_dir),
+            "accountsFile": str(state_dir / "accounts.sqlite3"),
             "usersFile": str(users_file),
             "sessionSecretFile": str(session_secret),
             "idleMinutes": 5,
@@ -733,12 +735,31 @@ def main(argv=None) -> int:
             },
             "instance": {
                 "helper": [sys.executable, str(helper_path), str(map_path)],
-                "envFileDir": str(control_dir / "env"),
+                "runtimeEnvDir": str(state_dir / "accounts"),
+                "privateStateRoot": str(control_dir / "private"),
             },
         }
         config_path = control_dir / "public.json"
         config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         config_path.chmod(0o600)
+        migration = subprocess.run(
+            [
+                shutil.which("node") or "node",
+                str(ROOT / "deploy/public-hosting/migrate.mjs"),
+                "--config",
+                str(config_path),
+            ],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        if migration.returncode != 0:
+            print(
+                f"public-host-smoke: fail: legacy account migration failed: {migration.stderr[-500:]}",
+                file=sys.stderr,
+            )
+            return 1
         control_log = control_dir / "control.log"
         logs.append(control_log)
         control_env = dict(environment)
