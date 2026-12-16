@@ -88,6 +88,9 @@ export function checkLaunchConfig(path, env = process.env) {
           runtimeEnvDir: config.runtimeEnvDir,
           idleMinutes: config.idleMinutes,
           maxActive: config.maxActive,
+          startingInterstitial: config.startingInterstitial,
+          adminEmails: config.adminEmails.length,
+          adminSubjects: config.adminSubjects.length,
         }
       : null,
   };

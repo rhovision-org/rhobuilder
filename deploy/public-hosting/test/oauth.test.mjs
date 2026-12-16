@@ -61,6 +61,34 @@ test("config normalizes public authority, secure cookies and OAuth defaults", ()
   assert.equal(config.oauth.github.authorizeUrl, "https://github.com/login/oauth/authorize");
   assert.equal(config.idleMinutes, 30);
   assert.equal(config.maxActive, 10);
+  assert.equal(config.startingInterstitial, true);
+  assert.deepEqual(config.adminEmails, []);
+  assert.deepEqual(config.adminSubjects, []);
+});
+
+test("config validates owner admin lists and the starting interstitial toggle", () => {
+  const config = normalizeConfig(
+    baseRaw({
+      startingInterstitial: false,
+      adminEmails: [" Owner@Example.COM ", "owner@example.com"],
+      adminSubjects: ["GitHub:12345", "google:abc-DEF"],
+    }),
+  );
+  assert.equal(config.startingInterstitial, false);
+  assert.deepEqual(config.adminEmails, ["owner@example.com"]);
+  assert.deepEqual(config.adminSubjects, ["github:12345", "google:abc-DEF"]);
+
+  assert.throws(() => normalizeConfig(baseRaw({ startingInterstitial: "false" })), /boolean/);
+  assert.throws(() => normalizeConfig(baseRaw({ adminEmails: "owner@example.com" })), /array/);
+  assert.throws(() => normalizeConfig(baseRaw({ adminEmails: ["not-an-email"] })), /email/);
+  assert.throws(
+    () => normalizeConfig(baseRaw({ adminSubjects: ["gitlab:123"] })),
+    /provider:subject/,
+  );
+  assert.throws(
+    () => normalizeConfig(baseRaw({ adminSubjects: ["github:"] })),
+    /provider:subject/,
+  );
 });
 
 test("PKCE and the authorization URL carry the required OAuth parameters", () => {

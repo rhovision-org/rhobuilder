@@ -93,6 +93,11 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
       id TEXT PRIMARY KEY,
       epoch INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   const byId = db.prepare("SELECT * FROM accounts WHERE id = ?");
@@ -114,6 +119,12 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
       (id, provider, subject, email, display_name, status, epoch, port, created_at, last_login_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const selectSetting = db.prepare("SELECT value FROM settings WHERE key = ?");
+  const saveSetting = db.prepare(`
+    INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `);
+  const deleteSettingRow = db.prepare("DELETE FROM settings WHERE key = ?");
 
   function transaction(fn) {
     db.exec("BEGIN IMMEDIATE");
@@ -255,6 +266,19 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
     },
     remove(id) {
       return db.prepare("DELETE FROM accounts WHERE id = ?").run(id).changes > 0;
+    },
+    // @state:SM-SET-001
+    getSetting(key) {
+      const row = selectSetting.get(String(key));
+      return row ? row.value : null;
+    },
+    // @state:SM-SET-001
+    setSetting(key, value) {
+      saveSetting.run(String(key), String(value), now());
+    },
+    // @state:SM-SET-001
+    deleteSetting(key) {
+      return deleteSettingRow.run(String(key)).changes > 0;
     },
     /** Import a legacy registry record without reallocating its id or port. */
     importLegacy(record) {

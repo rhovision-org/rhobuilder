@@ -4,8 +4,8 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 494 (62 governing documents, 432 code surfaces, 0 exclusions).
-- Commitments: 151 (151 with executable evidence, 0 with an owned gap).
+- Classified files: 498 (63 governing documents, 435 code surfaces, 0 exclusions).
+- Commitments: 154 (154 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |
 |---|---|---|---|---|---|
@@ -107,6 +107,7 @@
 | `SM-SESS-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`countForUser`) | `signing out the last session stops the user's instance; another session keeps it` | bound |
 | `SM-SESS-003` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`reconcilePresence`) | `an expired session is reconciled by stopping the instance with no remaining session` | bound |
 | `SM-SESS-004` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/server.mjs` (`reconcileStartup`) | `control-plane startup stops units left running by a previous process` | bound |
+| `SM-SET-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/settings.mjs` (`resolveSetting`), `deploy/public-hosting/src/accounts.mjs` (`setSetting`), `deploy/public-hosting/src/accounts.mjs` (`deleteSetting`) | `runtime launch settings persist, apply immediately and reset to config` | bound |
 | `SM-STORE-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/accounts.mjs` (`createAccountStore`) | `the account database is private and sessions survive a reopen` | bound |
 | `SM-UI-001` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/client.js` (`classifyHealth`) | `a capacity 503 is a retryable busy state, not a sign-in loop` | bound |
 | `SM-WALLET-001` | state | `docs/src/state-model.md` | `agents/deepseek/ui/wallet-session.mjs` (`acquire`) | `an operation lease snapshots the secret and releases its own copy`, `lock refuses new leases, drains held ones, then forgets the secret` | bound |
@@ -116,6 +117,8 @@
 | `T-HOST-10` | access | `docs/src/access-model.md` | — | `public hosting artifacts match the launcher, config and helper contract` | bound |
 | `T-HOST-11` | access | `docs/src/access-model.md` | — | `test_start_status_stop_use_the_fixed_unit_only` | bound |
 | `T-HOST-12` | access | `docs/src/access-model.md` | — | `test_release_includes_public_hosting_artifacts` | bound |
+| `T-HOST-13` | access | `docs/src/access-model.md` | — | `owner admin routes require config-derived admin identity and refuse self-action` | bound |
+| `T-HOST-14` | access | `docs/src/access-model.md` | — | `runtime launch settings persist, apply immediately and reset to config` | bound |
 | `T-HOST-2` | access | `docs/src/access-model.md` | — | `Host, Origin, OAuth state and verified identity admission are enforced` | bound |
 | `T-HOST-3` | access | `docs/src/access-model.md` | — | `the studio sign-out route clears the control-plane session; upstream 401 re-auths once` | bound |
 | `T-HOST-4` | access | `docs/src/access-model.md` | — | `WebSocket upgrades require Origin and the session and are proxied to the user instance` | bound |

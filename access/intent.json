@@ -77,6 +77,19 @@
         "deploy",
         "chain-switch"
       ]
+    },
+    {
+      "id": "cap.public.admin",
+      "kind": "authority",
+      "owner": "public.host",
+      "states": [
+        "unconfigured",
+        "configured"
+      ],
+      "provides": [
+        "moderation",
+        "runtime-settings"
+      ]
     }
   ],
   "networks": [
@@ -312,7 +325,13 @@
       "/rhobuilder/api/instance/status",
       "/logout",
       "/rhobuilder/api/session/sign-out",
-      "/healthz"
+      "/healthz",
+      "/admin",
+      "/rhobuilder/api/admin/accounts",
+      "/rhobuilder/api/admin/accounts/disable",
+      "/rhobuilder/api/admin/accounts/enable",
+      "/rhobuilder/api/admin/accounts/remove",
+      "/rhobuilder/api/admin/settings"
     ]
   },
   "actions": [
@@ -598,6 +617,22 @@
         "cap.provider:routable"
       ],
       "acceptance": "AC66"
+    },
+    {
+      "id": "A-PUBLIC-HOST-ADMIN",
+      "surface": "public.host",
+      "items": [
+        "/admin",
+        "/rhobuilder/api/admin/accounts",
+        "/rhobuilder/api/admin/accounts/disable",
+        "/rhobuilder/api/admin/accounts/enable",
+        "/rhobuilder/api/admin/accounts/remove",
+        "/rhobuilder/api/admin/settings"
+      ],
+      "requires": [
+        "cap.public.admin:configured"
+      ],
+      "acceptance": "AC68"
     },
     {
       "id": "A-STUDIO-HOST-SURFACES",
@@ -1472,6 +1507,28 @@
         "name": "test_release_includes_public_hosting_artifacts"
       },
       "acceptance": "AC65"
+    },
+    {
+      "id": "T-HOST-13",
+      "surface": "public.host",
+      "claim": "Owner admin routes derive authority from the verified account email or provider subject configured in public.json, refuse non-admins and Origin-less mutations, and protect the owner from self-disable or self-remove.",
+      "fails_if": "A non-admin reaches an admin route, a mutation without a matching Origin succeeds, or an admin can disable or remove their own account.",
+      "test": {
+        "file": "deploy/public-hosting/test/admin-http.test.mjs",
+        "name": "owner admin routes require config-derived admin identity and refuse self-action"
+      },
+      "acceptance": "AC68"
+    },
+    {
+      "id": "T-HOST-14",
+      "surface": "public.host",
+      "claim": "Runtime launch settings persist in the account database, override the config default immediately, reset to the config default, and bypass or restore the starting interstitial accordingly.",
+      "fails_if": "A runtime setting change needs a restart, survives reset, or fails to redirect the OAuth callback and starting routes when the interstitial is disabled.",
+      "test": {
+        "file": "deploy/public-hosting/test/admin-http.test.mjs",
+        "name": "runtime launch settings persist, apply immediately and reset to config"
+      },
+      "acceptance": "AC68"
     }
   ],
   "invariants": [

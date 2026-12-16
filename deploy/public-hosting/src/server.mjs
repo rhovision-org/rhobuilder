@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 
-import { createAccountStore } from "./accounts.mjs";
+import { createAccountStore, validateAccountId } from "./accounts.mjs";
+import { isAdmin } from "./admins.mjs";
 import { loadConfig, normalizeConfig } from "./config.mjs";
 import {
   BusyError,
@@ -26,6 +27,7 @@ import {
 import { proxyHttp, proxyUpgrade } from "./proxy.mjs";
 import { writeRuntimeEnv } from "./runtime-env.mjs";
 import { createSessionStore, createStateCookie } from "./sessions.mjs";
+import { allSettings, resetSetting, resolveSetting, setSetting } from "./settings.mjs";
 
 const PROVIDER_LABEL = { github: "GitHub", google: "Google" };
 const CSP =
@@ -44,6 +46,75 @@ function acceptsJson(req) {
     if (Number.isFinite(quality) && quality > 0) return true;
   }
   return false;
+}
+
+function adminWantsJson(req) {
+  if (acceptsJson(req)) return true;
+  const type = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  return type === "application/json";
+}
+
+function readControlBody(req, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    const type = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (type !== "application/json" && type !== "application/x-www-form-urlencoded") {
+      if (typeof req.resume === "function") req.resume();
+      reject(
+        Object.assign(new Error("unsupported content type"), {
+          code: "unsupported_media_type",
+        }),
+      );
+      return;
+    }
+    const declared = Number(req.headers?.["content-length"]);
+    if (Number.isFinite(declared) && declared > limit) {
+      reject(Object.assign(new Error("request body is too large"), { code: "too_large" }));
+      if (typeof req.resume === "function") req.resume();
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    const settle = (error, value) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(value);
+    };
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        settle(Object.assign(new Error("request body is too large"), { code: "too_large" }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        if (!text.trim()) {
+          settle(null, {});
+          return;
+        }
+        if (type === "application/json") {
+          const parsed = JSON.parse(text);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("body must be an object");
+          }
+          settle(null, parsed);
+          return;
+        }
+        const params = new URLSearchParams(text);
+        const out = {};
+        for (const [key, value] of params) out[key] = value;
+        settle(null, out);
+      } catch {
+        settle(Object.assign(new Error("invalid request body"), { code: "invalid_body" }));
+      }
+    });
+    req.on("error", (error) => settle(error));
+  });
 }
 
 function escapeHtml(value) {
@@ -89,7 +160,7 @@ function clientIp(req, trustedProxy) {
   return peer || "unknown";
 }
 
-function page({ title, body, status = 200, headers = {}, nonce = "" }) {
+function page({ title, body, status = 200, headers = {}, nonce = "", mainClass = "" }) {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -99,14 +170,17 @@ function page({ title, body, status = 200, headers = {}, nonce = "" }) {
 <style>
 body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}
 main{background:#111c33;border:1px solid #22314f;border-radius:14px;padding:28px;max-width:420px;width:calc(100% - 48px)}
+main.wide{max-width:760px}
 h1{font-size:20px;margin:0 0 10px}p{line-height:1.5;color:#b6c2d9}
 a.button,button.button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:11px 14px;margin-top:10px;border-radius:9px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600;border:0;cursor:pointer;font:inherit}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th,td{text-align:left;padding:6px 4px;border-bottom:1px solid #22314f;vertical-align:top}th{color:#b6c2d9}
+form.inline{display:inline-block;margin:4px 6px 0 0}form.inline button.button{display:inline-block;width:auto;padding:5px 9px;font-size:12px;margin-top:0}
 .spinner{width:36px;height:36px;margin:18px auto;border:4px solid #22314f;border-top-color:#2dd4bf;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 [hidden]{display:none!important}
 </style>
 </head>
-<body><main>${body}</main></body>
+<body><main${mainClass ? ` class="${escapeHtml(mainClass)}"` : ""}>${body}</main></body>
 </html>`;
   return {
     status,
@@ -438,6 +512,214 @@ export function createPublicServer(options) {
     return { session, user: account };
   }
 
+  function startingEnabled() {
+    return resolveSetting(accountStore, config, "startingInterstitial").value;
+  }
+
+  function adminAccountList() {
+    return accountStore.list().map((account) => ({
+      id: account.id,
+      email: account.email,
+      provider: account.provider,
+      status: account.status,
+      enabled: account.enabled,
+      port: account.port,
+      subjectBound: Boolean(account.subject),
+      createdAt: account.createdAt,
+      lastLoginAt: account.lastLoginAt,
+    }));
+  }
+
+  function formatTimestamp(value) {
+    if (!Number.isFinite(value)) return "-";
+    try {
+      return new Date(value).toISOString();
+    } catch {
+      return "-";
+    }
+  }
+
+  function adminActionForm(action, id, label) {
+    return `<form class="inline" method="post" action="/rhobuilder/api/admin/accounts/${action}"><input type="hidden" name="id" value="${escapeHtml(id)}"><button class="button" type="submit">${escapeHtml(label)}</button></form>`;
+  }
+
+  function adminPage(context, errorCode) {
+    const messages = {
+      self_action_refused: "You cannot disable or remove your own admin account.",
+      invalid_id: "That account id is not valid.",
+      not_found: "That account no longer exists.",
+      invalid_setting: "That launch setting value is not valid.",
+      admin_error: "The admin request could not be completed.",
+    };
+    const notice = errorCode
+      ? `<p role="alert">${escapeHtml(messages[errorCode] || messages.admin_error)}</p>`
+      : "";
+    const settings = allSettings(accountStore, config);
+    const toggle = settings.startingInterstitial;
+    const rows = adminAccountList()
+      .map((account) => {
+        const self = account.id === context.user.id;
+        const actions = self
+          ? "<span>Current account</span>"
+          : [
+              account.enabled
+                ? adminActionForm("disable", account.id, "Disable")
+                : adminActionForm("enable", account.id, "Enable"),
+              adminActionForm("remove", account.id, "Remove"),
+            ].join("");
+        return `<tr><td>${escapeHtml(account.id)}${self ? " (you)" : ""}</td><td>${escapeHtml(account.email)}</td><td>${escapeHtml(account.provider)}</td><td>${escapeHtml(account.status)}</td><td>${escapeHtml(account.port)}</td><td>${escapeHtml(formatTimestamp(account.lastLoginAt))}</td><td>${actions}</td></tr>`;
+      })
+      .join("");
+    const settingsForms = `<form class="inline" method="post" action="/rhobuilder/api/admin/settings"><input type="hidden" name="key" value="startingInterstitial"><input type="hidden" name="value" value="${toggle.value ? "false" : "true"}"><button class="button" type="submit">${toggle.value ? "Disable" : "Enable"} starting interstitial</button></form>${
+      toggle.source === "override"
+        ? `<form class="inline" method="post" action="/rhobuilder/api/admin/settings"><input type="hidden" name="key" value="startingInterstitial"><input type="hidden" name="reset" value="1"><button class="button" type="submit">Use config default</button></form>`
+        : ""
+    }`;
+    const body = `<h1>Server administration</h1>${notice}<p>Signed in as ${escapeHtml(context.user.email)}. Admin rights come from the server's public config.</p><h2>Launch settings</h2><p>Starting interstitial: <strong>${toggle.value ? "enabled" : "disabled"}</strong> (${toggle.source === "override" ? "runtime override" : "config default"}).</p>${settingsForms}<h2>Accounts</h2><table><thead><tr><th>Account</th><th>Email</th><th>Provider</th><th>Status</th><th>Port</th><th>Last login</th><th>Actions</th></tr></thead><tbody>${rows || `<tr><td colspan="7">No accounts.</td></tr>`}</tbody></table>`;
+    return page({ title: "Server administration", body, mainClass: "wide" });
+  }
+
+  function respondAdmin(req, res, status, payload) {
+    if (adminWantsJson(req)) {
+      jsonResponse(res, status, payload);
+      return;
+    }
+    if (status >= 400) {
+      redirect303(res, `/admin?error=${encodeURIComponent(payload.code || "admin_error")}`);
+      return;
+    }
+    redirect303(res, "/admin");
+  }
+
+  async function readAdminBody(req, res) {
+    try {
+      return await readControlBody(req);
+    } catch (error) {
+      const status =
+        error?.code === "too_large"
+          ? 413
+          : error?.code === "unsupported_media_type"
+            ? 415
+            : 400;
+      respondAdmin(req, res, status, {
+        ok: false,
+        code: error?.code || "invalid_body",
+        error: error?.message || "invalid request body",
+      });
+      return null;
+    }
+  }
+
+  async function handleModeration(req, res, action) {
+    if (req.method !== "POST") {
+      jsonResponse(res, 405, { ok: false, error: "use POST" }, { allow: "POST" });
+      return;
+    }
+    const context = sessionOrReject(req, res);
+    if (!context) return;
+    if (!isAdmin(config, context.user)) {
+      if (typeof req.resume === "function") req.resume();
+      jsonResponse(res, 403, { ok: false, code: "forbidden", error: "admin access required" });
+      return;
+    }
+    const body = await readAdminBody(req, res);
+    if (!body) return;
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    try {
+      validateAccountId(id);
+    } catch {
+      respondAdmin(req, res, 400, {
+        ok: false,
+        code: "invalid_id",
+        error: "invalid account id",
+      });
+      return;
+    }
+    if (id === context.user.id) {
+      respondAdmin(req, res, 409, {
+        ok: false,
+        code: "self_action_refused",
+        error: "you cannot change your own admin account",
+      });
+      return;
+    }
+    if (!accountStore.get(id)) {
+      respondAdmin(req, res, 404, {
+        ok: false,
+        code: "not_found",
+        error: "account not found",
+      });
+      return;
+    }
+    let stopped = "not-needed";
+    if (action === "enable") {
+      accountStore.setStatus(id, "active");
+    } else {
+      if (action === "disable") accountStore.setStatus(id, "disabled");
+      else accountStore.remove(id);
+      try {
+        await instances.stop(id);
+        stopped = "stopped";
+      } catch (failure) {
+        stopped = "stop-failed";
+        logger.error(
+          `public admin stop failed (user=${id}): ${failure?.message || failure}`,
+        );
+      }
+    }
+    const payload = {
+      schema: "rhobuilder.admin-account/v1",
+      ok: true,
+      action,
+      id,
+      stopped,
+    };
+    if (action !== "remove") {
+      const after = accountStore.get(id);
+      payload.status = after?.status ?? null;
+      payload.enabled = after?.enabled ?? false;
+    }
+    respondAdmin(req, res, 200, payload);
+  }
+
+  async function handleSettingsUpdate(req, res) {
+    if (req.method !== "POST") {
+      jsonResponse(res, 405, { ok: false, error: "use POST" }, { allow: "POST" });
+      return;
+    }
+    const context = sessionOrReject(req, res);
+    if (!context) return;
+    if (!isAdmin(config, context.user)) {
+      if (typeof req.resume === "function") req.resume();
+      jsonResponse(res, 403, { ok: false, code: "forbidden", error: "admin access required" });
+      return;
+    }
+    const body = await readAdminBody(req, res);
+    if (!body) return;
+    const key = typeof body.key === "string" ? body.key : "";
+    const reset = body.reset === true || body.reset === "1" || body.reset === "true";
+    let resolved;
+    try {
+      resolved = reset
+        ? resetSetting(accountStore, config, key)
+        : setSetting(accountStore, config, key, body.value);
+    } catch (error) {
+      respondAdmin(req, res, 400, {
+        ok: false,
+        code: "invalid_setting",
+        error: error?.message || "invalid setting",
+      });
+      return;
+    }
+    respondAdmin(req, res, 200, {
+      schema: "rhobuilder.admin-settings/v1",
+      ok: true,
+      key: resolved.key,
+      value: resolved.value,
+      source: resolved.source,
+    });
+  }
+
   function identityPolicyError(identity) {
     if (!identity?.emailVerified) return "email_not_verified";
     const email = String(identity?.email || "").trim().toLowerCase();
@@ -495,6 +777,11 @@ export function createPublicServer(options) {
       const next = sanitizeNext(url.searchParams.get("next"));
       const context = sessionOrReject(req, res, next);
       if (!context) return;
+      if (!startingEnabled()) {
+        if (retry) redirect303(res, next);
+        else redirect(res, next);
+        return;
+      }
       void instances.prepare(context.user, { retry });
       if (retry) {
         redirect303(res, `/starting?next=${encodeURIComponent(next)}`);
@@ -620,7 +907,10 @@ export function createPublicServer(options) {
         logger.info(
           `public sign-in accepted (user=${account.id}, provider=${providerName}${admitted.created ? ", created" : ""})`,
         );
-        redirect(res, `/starting?next=${encodeURIComponent(pending.next)}`, {
+        const landing = startingEnabled()
+          ? `/starting?next=${encodeURIComponent(pending.next)}`
+          : sanitizeNext(pending.next);
+        redirect(res, landing, {
           "set-cookie": [
             clearState,
             sessions.cookie(session, { secure: config.secureCookies }),
@@ -670,6 +960,90 @@ export function createPublicServer(options) {
         return;
       }
       redirect303(res, "/login", { "set-cookie": clear });
+      return;
+    }
+
+    if (pathname === "/admin") {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "use GET" }, { allow: "GET" });
+        return;
+      }
+      const context = sessionOrReject(req, res, "/admin");
+      if (!context) return;
+      if (!isAdmin(config, context.user)) {
+        const result = page({
+          title: "Server administration",
+          body: `<h1>Server administration</h1><p>You do not have admin access.</p><p><a href="/">Back to the studio</a></p>`,
+          status: 403,
+        });
+        res.writeHead(result.status, result.headers);
+        res.end(result.body);
+        return;
+      }
+      const result = adminPage(context, url.searchParams.get("error") || "");
+      res.writeHead(result.status, result.headers);
+      res.end(result.body);
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/accounts") {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "use GET" }, { allow: "GET" });
+        return;
+      }
+      const context = sessionOrReject(req, res);
+      if (!context) return;
+      if (!isAdmin(config, context.user)) {
+        jsonResponse(res, 403, {
+          ok: false,
+          code: "forbidden",
+          error: "admin access required",
+        });
+        return;
+      }
+      jsonResponse(res, 200, {
+        schema: "rhobuilder.admin-accounts/v1",
+        ok: true,
+        accounts: adminAccountList(),
+      });
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/accounts/disable") {
+      await handleModeration(req, res, "disable");
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/accounts/enable") {
+      await handleModeration(req, res, "enable");
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/accounts/remove") {
+      await handleModeration(req, res, "remove");
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/settings") {
+      if (req.method === "GET") {
+        const context = sessionOrReject(req, res);
+        if (!context) return;
+        if (!isAdmin(config, context.user)) {
+          jsonResponse(res, 403, {
+            ok: false,
+            code: "forbidden",
+            error: "admin access required",
+          });
+          return;
+        }
+        jsonResponse(res, 200, {
+          schema: "rhobuilder.admin-settings/v1",
+          ok: true,
+          settings: allSettings(accountStore, config),
+        });
+        return;
+      }
+      await handleSettingsUpdate(req, res);
       return;
     }
 

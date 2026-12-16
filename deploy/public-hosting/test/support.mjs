@@ -15,9 +15,14 @@ export const HOST = "studio.test";
 export const ORIGIN = "http://studio.test";
 
 export function request(port, path, options = {}) {
-  const { method = "GET", headers = {}, body, host = HOST } = options;
+  const { method = "GET", headers = {}, body, rawBody, host = HOST } = options;
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const payload =
+      rawBody !== undefined
+        ? rawBody
+        : body === undefined
+          ? undefined
+          : JSON.stringify(body);
     const req = http.request(
       {
         host: "127.0.0.1",

@@ -576,6 +576,32 @@
         }
       ],
       "counterexample": "a capacity 503 is shown as asleep with a sign-in loop instead of retryable busy"
+    },
+    {
+      "id": "SM-SET-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/settings.mjs",
+          "symbol": "resolveSetting"
+        },
+        {
+          "file": "deploy/public-hosting/src/accounts.mjs",
+          "symbol": "setSetting"
+        },
+        {
+          "file": "deploy/public-hosting/src/accounts.mjs",
+          "symbol": "deleteSetting"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/admin-http.test.mjs",
+          "name": "runtime launch settings persist, apply immediately and reset to config"
+        }
+      ],
+      "counterexample": "reading only config.startingInterstitial or caching the override makes the bound settings test fail after a runtime change or reset"
     }
   ],
   "cells": [
@@ -626,6 +652,14 @@
       "owner": "browser tab",
       "lifetime": "tab",
       "reset": "server probe or cross-tab broadcast"
+    },
+    {
+      "name": "runtime launch setting overrides",
+      "file": "deploy/public-hosting/src/accounts.mjs",
+      "symbol": "getSetting",
+      "owner": "account database writer",
+      "lifetime": "persisted",
+      "reset": "deleting the override row restores the public config default"
     }
   ]
 }
