@@ -250,7 +250,7 @@
       "tests": [
         {
           "file": "deploy/public-hosting/test/server.test.mjs",
-          "name": "Host, Origin, OAuth state and the invite boundary are enforced"
+          "name": "Host, Origin, OAuth state and verified identity admission are enforced"
         }
       ],
       "counterexample": "removing the guard for SM-OAUTH-001 makes its bound test fail"
@@ -403,14 +403,14 @@
       "status": "implemented",
       "owners": [
         {
-          "file": "deploy/public-hosting/src/registry.mjs",
-          "symbol": "saveRegistry"
+          "file": "deploy/public-hosting/src/accounts.mjs",
+          "symbol": "createAccountStore"
         }
       ],
       "tests": [
         {
           "file": "deploy/public-hosting/test/sessions.test.mjs",
-          "name": "registry saves atomically with mode 0600 and round-trips"
+          "name": "the account database is private and sessions survive a reopen"
         }
       ],
       "counterexample": "removing the guard for SM-STORE-001 makes its bound test fail"
@@ -521,8 +521,8 @@
       "status": "implemented",
       "owners": [
         {
-          "file": "deploy/public-hosting/src/registry.mjs",
-          "symbol": "userEpoch"
+          "file": "deploy/public-hosting/src/accounts.mjs",
+          "symbol": "createAccountStore"
         },
         {
           "file": "deploy/public-hosting/src/server.mjs",
@@ -612,12 +612,12 @@
       "reset": "lock zeroes the master after draining leases"
     },
     {
-      "name": "registry identity epochs",
-      "file": "deploy/public-hosting/src/registry.mjs",
-      "symbol": "revokeEpoch",
-      "owner": "public registry writer",
+      "name": "account identity epochs",
+      "file": "deploy/public-hosting/src/accounts.mjs",
+      "symbol": "createAccountStore",
+      "owner": "account database writer",
       "lifetime": "persisted",
-      "reset": "monotonic per user id; never reused"
+      "reset": "monotonic per account id; never reused"
     },
     {
       "name": "client auth projection",

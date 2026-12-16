@@ -1338,8 +1338,8 @@
     {
       "id": "T-HOST-1",
       "surface": "public.host",
-      "claim": "OAuth login binds a provisioned identity, issues a session and proxies only that user instance.",
-      "fails_if": "An unprovisioned or rebound identity gets a session, or a session reaches another user instance.",
+      "claim": "OAuth login finds or creates an account, binds the subject, issues a session and proxies only that account instance.",
+      "fails_if": "A disabled or conflicting identity gets a session, or a session reaches another account instance.",
       "test": {
         "file": "deploy/public-hosting/test/server.test.mjs",
         "name": "OAuth login binds the subject, issues a session and proxies only that user's instance"
@@ -1349,11 +1349,11 @@
     {
       "id": "T-HOST-2",
       "surface": "public.host",
-      "claim": "Host, Origin, OAuth state and the invite boundary are enforced at the control plane.",
-      "fails_if": "A forged Host or Origin, replayed state, or uninvited identity is admitted.",
+      "claim": "Host, Origin, OAuth state and verified-identity admission are enforced at the control plane.",
+      "fails_if": "A forged Host or Origin or replayed state is admitted, or an unverified or conflicting identity gets a session.",
       "test": {
         "file": "deploy/public-hosting/test/server.test.mjs",
-        "name": "Host, Origin, OAuth state and the invite boundary are enforced"
+        "name": "Host, Origin, OAuth state and verified identity admission are enforced"
       },
       "acceptance": "AC66"
     },
@@ -1415,11 +1415,11 @@
     {
       "id": "T-HOST-8",
       "surface": "public.host",
-      "claim": "Admin provisioning writes a private registry and a non-secret instance env file.",
-      "fails_if": "Provisioning writes secrets into the env file or leaves files readable by others.",
+      "claim": "Accounts are created automatically by sign-in and admin only moderates them; runtime env files hold no secrets.",
+      "fails_if": "An admin command creates an account or user, or a runtime env file contains a secret or is readable by others.",
       "test": {
         "file": "deploy/public-hosting/test/admin.test.mjs",
-        "name": "provisioning writes a private registry and a non-secret instance env file"
+        "name": "accounts are created by sign-in and admin only moderates them"
       },
       "acceptance": "AC66"
     },
@@ -1566,7 +1566,7 @@
       "fails_if": "A provider key, client secret or session secret appears in the instance env.",
       "test": {
         "file": "deploy/public-hosting/test/admin.test.mjs",
-        "name": "instance env text carries only non-secret public facts"
+        "name": "runtime env text carries only non-secret public facts and a sanitized label"
       },
       "acceptance": "AC66"
     },

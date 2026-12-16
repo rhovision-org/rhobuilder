@@ -58,13 +58,14 @@ The main risks are:
   that process memory only. Hosted mode removes every declared provider key ref from the
   child environment, so a server-wide key cannot serve every user. Private single-user
   hosting uses one launch-token process per person; public hosting layers an OAuth control
-  plane over one isolated instance per user (see [Hosting on a server](hosting.md) and
+  plane over one isolated instance per account (see [Hosting on a server](hosting.md) and
   [Public multi-user hosting](public-hosting.md)). There is never a shared multi-tenant
   DSH process.
 - In public mode the OAuth control plane holds the signed `rb_public_session` cookie and
   injects the per-user DSH auth cookie server-side; the browser never receives the DSH
-  launch token or cookie. The control plane validates Host/Origin, checks the
-  provisioned-identity allowlist, OAuth state/PKCE and client credentials. Proxy request
+  launch token or cookie. The control plane validates Host/Origin, admits verified Google/GitHub
+  identities (creating an account automatically on first sign-in), and checks OAuth
+  state/PKCE, subject/email conflicts, account status and client credentials. Proxy request
   bodies transit the control plane in memory but are never persisted or logged; OAuth
   client secrets and the session secret are owner-only server files (or 0600 config
   inline data), not environment-file fallbacks, and never sent to the browser.

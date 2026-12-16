@@ -8,7 +8,11 @@ set -uo pipefail
 umask 077
 
 # @state:SM-LAUNCH-001
-url_file="${RHOBUILDER_URL_FILE:-$HOME/.rhobuilder/url}"
+if [ -n "${STATE_DIRECTORY:-}" ]; then
+  export HOME="$STATE_DIRECTORY"
+  export XDG_CACHE_HOME="$STATE_DIRECTORY/.cache"
+fi
+url_file="${RHOBUILDER_URL_FILE:-${STATE_DIRECTORY:-$HOME}/.rhobuilder/url}"
 url_dir="$(dirname "$url_file")"
 mkdir -p "$url_dir"
 # A launch URL belongs to one process. Remove any leftover from an earlier run before

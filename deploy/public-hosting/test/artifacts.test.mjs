@@ -103,17 +103,20 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(publicUnit, /^ProcSubset=pid$/m);
   assert.match(publicUnit, /^Restart=on-failure$/m);
 
-  // Per-user instance unit.
-  assert.match(instanceUnit, /^User=%i$/m);
-  assert.match(instanceUnit, /^Group=%i$/m);
+  // Per-user instance unit: transient systemd UID and private state directory.
+  assert.match(instanceUnit, /^DynamicUser=yes$/m);
+  assert.match(instanceUnit, /^StateDirectory=rhobuilder-instance-%i$/m);
+  assert.match(instanceUnit, /^StateDirectoryMode=0700$/m);
+  assert.doesNotMatch(instanceUnit, /^User=/m);
+  assert.doesNotMatch(instanceUnit, /^Group=/m);
   assert.match(
     instanceUnit,
-    /^EnvironmentFile=\/etc\/rhobuilder\/public-users\/%i\.env$/m,
+    /^EnvironmentFile=\/var\/lib\/rhobuilder-public\/accounts\/%i\.env$/m,
   );
   assert.match(instanceUnit, /^Environment=RHOBUILDER_ENVIRONMENT=public$/m);
   assert.match(instanceUnit, /^Environment=RHOBUILDER_HOSTED=1$/m);
   assert.match(instanceUnit, /^Environment=RHOBUILDER_PUBLIC_INSTANCE=1$/m);
-  assert.match(instanceUnit, /^Environment=RHOBUILDER_URL_FILE=%h\/\.rhobuilder\/url$/m);
+  assert.doesNotMatch(instanceUnit, /Environment=RHOBUILDER_URL_FILE=/);
   assert.match(instanceUnit, /^MemoryMax=1500M$/m);
   assert.match(instanceUnit, /^TasksMax=256$/m);
   assert.match(instanceUnit, /^CPUQuota=100%$/m);
@@ -123,7 +126,6 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(instanceUnit, /^ProcSubset=pid$/m);
   assert.match(instanceUnit, /^ProtectSystem=strict$/m);
   assert.match(instanceUnit, /^ProtectHome=read-only$/m);
-  assert.match(instanceUnit, /^ReadWritePaths=%h\/\.dsh %h\/rhobuilder-workspace %h\/\.rhobuilder /m);
   assert.doesNotMatch(instanceUnit, /ReadWritePaths=.*\/opt\/rhobuilder\/docs\/book/);
   assert.match(instanceUnit, /^CapabilityBoundingSet=$/m);
   assert.doesNotMatch(instanceUnit, /DEEPSEEK_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY/);
@@ -135,8 +137,8 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.match(execLine, /\/opt\/rhobuilder\/tools\/launch-rhobuilder\.sh web/);
   assert.match(execLine, /--hosted/);
   assert.match(execLine, /--environment public/);
-  assert.match(execLine, /--dsh-home \$\{RHOBUILDER_DSH_HOME\}/);
-  assert.match(execLine, /--workspace \$\{RHOBUILDER_WORKSPACE\}/);
+  assert.match(execLine, /--dsh-home \$\{STATE_DIRECTORY\}\/\.dsh/);
+  assert.match(execLine, /--workspace \$\{STATE_DIRECTORY\}\/workspace/);
   assert.match(execLine, /--host 127\.0\.0\.1/);
   assert.match(execLine, /--port \$\{RHOBUILDER_PORT\}/);
   assert.match(execLine, /--no-open/);
@@ -173,7 +175,8 @@ test("public hosting artifacts match the launcher, config and helper contract", 
   assert.equal(config.authority, "studio.example.com");
   assert.equal(config.listen.host, "127.0.0.1");
   assert.equal(config.listen.port, 3090);
-  assert.equal(config.instance.envFileDir, "/etc/rhobuilder/public-users");
+  assert.equal(config.accountsFile, "/var/lib/rhobuilder-public/accounts.sqlite3");
+  assert.equal(config.runtimeEnvDir, "/var/lib/rhobuilder-public/accounts");
   assert.deepEqual(config.instance.helperCommand, [
     "/usr/bin/sudo",
     "-n",
@@ -192,9 +195,11 @@ test("public hosting artifacts match the launcher, config and helper contract", 
       `sudoers is missing ${action}`,
     );
   }
-  assert.match(helper, /^ENV_DIR = Path\("\/etc\/rhobuilder\/public-users"\)$/m);
+  assert.match(helper, /^ENV_DIR = Path\("\/var\/lib\/rhobuilder-public\/accounts"\)$/m);
+  assert.match(helper, /^STATE_ROOT = Path\("\/var\/lib\/private"\)$/m);
   assert.match(helper, /^SYSTEMCTL = "\/bin\/systemctl"$/m);
   assert.match(helper, /^ACTIONS = \{"start", "stop", "status", "url"\}$/m);
+  assert.doesNotMatch(helper, /useradd|chown/i);
 
   // nginx example matches the public authority and control-plane listener.
   assert.match(nginx, new RegExp(`server_name ${config.authority};`));

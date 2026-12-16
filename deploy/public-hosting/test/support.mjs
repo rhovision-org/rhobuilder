@@ -7,8 +7,8 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { createAccountStore } from "../src/accounts.mjs";
 import { normalizeConfig } from "../src/config.mjs";
-import { createRegistryStore, saveRegistry, SCHEMA } from "../src/registry.mjs";
 import { createPublicServer } from "../src/server.mjs";
 
 export const HOST = "studio.test";
@@ -142,7 +142,7 @@ export async function startMockIdp({ clients = { "github-client": "github-secret
   };
 }
 
-export async function startFakeDsh(label) {
+export async function startFakeDsh(label, listenPort = 0) {
   const token = `launch-${label}`;
   const state = { label, token, cookie: "", tokenExchanges: 0, revokeOnce: false, calls: [] };
   const server = http.createServer(async (req, res) => {
@@ -218,7 +218,7 @@ export async function startFakeDsh(label) {
     );
     socket.on("data", (chunk) => socket.write(`echo:${label}:${chunk}`));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => server.listen(listenPort, "127.0.0.1", resolve));
   const port = server.address().port;
   return {
     url: `http://127.0.0.1:${port}`,
@@ -232,7 +232,7 @@ export async function startFakeDsh(label) {
   };
 }
 
-export function fakeController(dshByUser) {
+export function fakeController(dshByUser, { ensure = null } = {}) {
   const active = new Set();
   const calls = [];
   return {
@@ -250,22 +250,35 @@ export function fakeController(dshByUser) {
     },
     async url(id) {
       calls.push(["url", id]);
-      return active.has(id) ? dshByUser[id]?.launchUrl || "" : "";
+      if (!active.has(id)) return "";
+      if (!dshByUser[id] && ensure) {
+        dshByUser[id] = await ensure(id);
+      }
+      return dshByUser[id]?.launchUrl || "";
     },
   };
 }
 
-export async function startControlPlane({ users, dsh, idp, configOverrides = {} }) {
+export async function startControlPlane({
+  users,
+  dsh,
+  idp,
+  configOverrides = {},
+  createDsh = null,
+}) {
   const directory = mkdtempSync(join(tmpdir(), "rhobuilder-public-test-"));
-  const usersFile = join(directory, "users.json");
-  const registry = { schema: SCHEMA, users: {} };
-  for (const user of users) registry.users[user.id] = user;
-  saveRegistry(usersFile, registry);
+  const accountsFile = join(directory, "accounts.sqlite3");
+  const runtimeEnvDir = join(directory, "accounts");
+  const store = createAccountStore({ file: accountsFile });
+  for (const user of users) {
+    store.importLegacy(user);
+  }
+  store.close();
   const raw = {
     publicUrl: ORIGIN,
     listen: "127.0.0.1:3090",
     stateDir: directory,
-    usersFile,
+    accountsFile,
     sessionSecret: "test-session-secret-".padEnd(48, "x"),
     idleMinutes: 5,
     maxActive: 4,
@@ -288,12 +301,23 @@ export async function startControlPlane({ users, dsh, idp, configOverrides = {} 
         userUrl: `${idp.url}/user`,
       },
     },
-    instance: { helper: "/nonexistent/helper" },
+    instance: { helper: "/nonexistent/helper", runtimeEnvDir },
     ...configOverrides,
   };
   const config = normalizeConfig(raw);
-  const dshByUser = Object.fromEntries(users.map((user) => [user.id, dsh[user.id]]));
-  const controller = fakeController(dshByUser);
+  const dshByUser = Object.fromEntries(
+    users.map((user) => [user.id, dsh?.[user.id]]),
+  );
+  const createdDsh = [];
+  const controller = fakeController(dshByUser, {
+    ensure: createDsh
+      ? async (id) => {
+          const created = await createDsh(id);
+          createdDsh.push(created);
+          return created;
+        }
+      : null,
+  });
   const app = createPublicServer({
     config,
     controller,
@@ -303,14 +327,17 @@ export async function startControlPlane({ users, dsh, idp, configOverrides = {} 
   const port = app.server.address().port;
   return {
     directory,
-    usersFile,
+    accountsFile,
+    runtimeEnvDir,
     config,
     controller,
     app,
     port,
-    registryStore: app.registryStore,
+    accountStore: app.accountStore,
+    createdDsh,
     close: async () => {
       await app.close();
+      for (const fake of createdDsh) await fake.close();
     },
   };
 }

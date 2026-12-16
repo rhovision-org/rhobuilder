@@ -55,12 +55,8 @@ if need_tool systemd-analyze "systemd unit verification"; then
     "$stage/opt/rhobuilder/deploy/public-hosting" \
     "$stage/opt/rhobuilder/tools" \
     "$stage/opt/rhobuilder/docs/book" \
-    "$stage/etc/rhobuilder/public-users" \
-    "$stage/home/.dsh" \
-    "$stage/home/rhobuilder-workspace" \
-    "$stage/home/.rhobuilder" \
-    "$stage/home/.npm" \
-    "$stage/home/.cache"
+    "$stage/etc/rhobuilder" \
+    "$stage/var/lib/rhobuilder-public/accounts"
   for exe in \
     "$stage/opt/rhobuilder/deploy/public-hosting/run-control-plane.sh" \
     "$stage/opt/rhobuilder/deploy/hosting/run.sh" \
@@ -68,16 +64,15 @@ if need_tool systemd-analyze "systemd unit verification"; then
     printf '#!/bin/sh\nexit 0\n' >"$exe"
     chmod 0755 "$exe"
   done
-  : >"$stage/etc/rhobuilder/public-users/testuser.env"
+  : >"$stage/var/lib/rhobuilder-public/accounts/testuser.env"
   render_unit() {
     local source=$1 target=$2
     sed \
       -e "s#/opt/rhobuilder#$stage/opt/rhobuilder#g" \
       -e "s#/etc/rhobuilder#$stage/etc/rhobuilder#g" \
+      -e "s#/var/lib/rhobuilder-public#$stage/var/lib/rhobuilder-public#g" \
       -e "s#%h#$stage/home#g" \
       -e "s#%i#testuser#g" \
-      -e "s#^User=testuser#User=root#" \
-      -e "s#^Group=testuser#Group=root#" \
       "$source" >"$target"
   }
   render_unit \
@@ -153,7 +148,7 @@ write_config() {
   "publicUrl": "$public_url",
   "listen": "127.0.0.1:3090",
   "stateDir": "$TMP/state",
-  "usersFile": "$TMP/users.json",
+  "accountsFile": "$TMP/state/accounts.sqlite3",
   "sessionSecretFile": "$session",
   "idleMinutes": 5,
   "oauth": {

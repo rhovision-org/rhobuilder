@@ -39,14 +39,15 @@ class InstancectlTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.env_dir = self.base / "env"
         self.env_dir.mkdir()
-        self.home = self.base / "home"
-        (self.home / ".rhobuilder").mkdir(parents=True)
-        self.url_file = self.home / ".rhobuilder" / "url"
+        self.state_root = self.base / "private"
+        self.state_dir = self.state_root / "rhobuilder-instance-alice"
+        (self.state_dir / ".rhobuilder").mkdir(parents=True)
+        self.url_file = self.state_dir / ".rhobuilder" / "url"
         self.url_file.write_text("http://127.0.0.1:32000/?token=abc\n", encoding="utf-8")
         self.url_file.chmod(0o600)
         self.env_file = self.env_dir / "alice.env"
         self.env_file.write_text(
-            f"RHOBUILDER_PORT=32000\nRHOBUILDER_DSH_HOME={self.home}/.dsh\n",
+            "RHOBUILDER_PORT=32000\nRHOBUILDER_PUBLIC_URL=http://studio.test\n",
             encoding="utf-8",
         )
         self.env_file.chmod(0o600)
@@ -74,6 +75,7 @@ class InstancectlTests(unittest.TestCase):
             [action, user],
             env_dir=self.env_dir,
             systemctl=str(self.systemctl),
+            state_root=self.state_root,
             **kwargs,
         )
 
@@ -91,6 +93,7 @@ class InstancectlTests(unittest.TestCase):
 
     def test_only_allowed_actions_and_ids_are_accepted(self) -> None:
         self.assertEqual(self.run_helper("restart"), 2)
+        self.assertEqual(self.run_helper("provision"), 2)
         self.assertEqual(self.run_helper("start", "Alice"), 2)
         self.assertEqual(self.run_helper("start", "../alice"), 2)
         self.assertEqual(self.run_helper("start", "alice;id"), 2)
@@ -121,14 +124,15 @@ class InstancectlTests(unittest.TestCase):
         self.assertEqual(self.run_helper("url"), 3)
         self.url_file.unlink()
 
+        # The URL location is fixed by the helper's state root; an env file cannot
+        # redirect it to another path.
         self.env_file.write_text(
-            "RHOBUILDER_DSH_HOME=relative/.dsh\n", encoding="utf-8"
+            f"RHOBUILDER_DSH_HOME={self.base}/escape/.dsh\n", encoding="utf-8"
         )
         self.assertEqual(self.run_helper("url"), 3)
-        self.env_file.write_text(
-            f"RHOBUILDER_DSH_HOME={self.base}/../escape/.dsh\n", encoding="utf-8"
-        )
-        self.assertEqual(self.run_helper("url"), 3)
+        self.url_file.write_text("http://127.0.0.1:32000/?token=abc\n", encoding="utf-8")
+        self.url_file.chmod(0o600)
+        self.assertEqual(self.run_helper("url"), 0)
 
     def test_sudoers_and_config_agree_with_the_helper_contract(self) -> None:
         sudoers = (ROOT / "deploy/public-hosting/sudoers.example").read_text(encoding="utf-8")
@@ -139,7 +143,7 @@ class InstancectlTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("/usr/local/libexec/rhobuilder-instancectl", config_example)
-        self.assertIn("/etc/rhobuilder/public-users", config_example)
+        self.assertIn("/var/lib/rhobuilder-public/accounts", config_example)
 
 
 if __name__ == "__main__":

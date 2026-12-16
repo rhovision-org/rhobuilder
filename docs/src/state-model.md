@@ -10,7 +10,7 @@ and tests drift apart; it is not a mechanized proof.
 
 | Class | Examples | Owner | Authority |
 |---|---|---|---|
-| Durable domain data | users registry, encrypted wallet, DSH credential records, designs | the process that writes the file | authoritative on disk (interactive provider keys are memory-only and not durable) |
+| Durable domain data | accounts and sessions database, account-private encrypted wallet, DSH credential records, designs | the process that writes the file | authoritative on disk (interactive provider keys are memory-only and not durable) |
 | Process state | control-plane sessions, OAuth transactions, per-user instance lifecycle, DSH wallet unlock | one long-lived process | authoritative in memory |
 | Cross-process resources | systemd units, loopback ports, launch URL/token file | the launcher/supervisor | authoritative by convention and verified by the reader |
 | Browser state | open dialogs, drafts, cached catalog, wallet display | the SPA tab | projection only; never authority |
@@ -70,7 +70,7 @@ not stored on the instance record.
 | **SM-SESS-001** | Signing out removes only the session presented by the request. Other sessions for the same principal remain valid. |
 | **SM-SESS-002** | When the last live session for a principal ends, the control plane stops that principal's instance, which clears its cached DSH cookie and its in-memory wallet unlock. With another session still live, the instance stays running. |
 | **SM-SESS-003** | Session expiry follows the same presence rule during the periodic reconciliation pass. |
-| **SM-SESS-004** | Control-plane startup stops every provisioned user's unit before opening the listener. Sessions do not survive a restart, so an instance left by a previous control-plane process cannot keep an unlock alive without a session. |
+| **SM-SESS-004** | Sessions are durable in the account database, but control-plane startup still stops every account's unit before opening the listener and clears cached DSH cookies. A previous process therefore cannot leave an unlock or stale instance credential attached to a live session; the next authenticated request starts a fresh instance. |
 
 The default sign-out is therefore per browser session. Stopping the instance when the last
 session ends is what makes the wallet lock and DSH auth cookie disappear; there is no separate
@@ -81,10 +81,10 @@ cross-process wallet-lock call.
 | Clause | Rule |
 |---|---|
 | **SM-OAUTH-001** | An OAuth transaction is a single-use, provider- and browser-bound record. Every callback consumes it before code exchange, so a replay, a wrong provider or a missing/expired state cookie has a terminal failure and no session. |
-| **SM-OAUTH-002** | A session is created only after code exchange, verified identity and registry binding succeed. A first login may bind the provider subject once; a failure after binding leaves no session. |
+| **SM-OAUTH-002** | A session is created only after code exchange, verified identity, account admission and subject binding succeed. A first verified login creates an account automatically or binds an imported account's provider subject once; disabled or conflicting identities are refused and failures leave no session. |
 
-Host, Origin, invite, domain and verified-email checks are part of the same transition and
-are covered by the same tests.
+Host, Origin, domain-policy, verified-email, subject/email-conflict and account-status
+checks are part of the same transition and are covered by the same tests.
 
 ### Launch artifact
 
@@ -117,7 +117,7 @@ No response, log, error or browser projection contains the password, key or ciph
 
 | Clause | Rule |
 |---|---|
-| **SM-STORE-001** | One writer owns a durable file. Updates are written atomically at the required mode (the users registry at 0600) and replace the whole file; readers never observe a partial record. |
+| **SM-STORE-001** | Accounts, unique identity bindings, port allocation and sessions are committed transactionally in a 0600 SQLite database; per-account runtime config is written via a 0600 temp file and atomic rename. Readers never observe a partial account, duplicate subject/email binding or session from a failed write. |
 
 Derived displays (balances, readiness, wallet address after unlock) are computed from the
 authoritative record and are not stored alongside it.
