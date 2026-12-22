@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New rhobuilder icon throughout the studio, favicon, manual and feedback form, and the new
+  logo lettering at the top left of the sidebar.
 - Add a feedback form at `/docs/feedback.html`, linked from DSH's first-run Preview Notice.
   Submissions pass a self-hosted ALTCHA proof-of-work check and are emailed to
   rhobuilder@rhovision.org by the new `deploy/feedback` relay.

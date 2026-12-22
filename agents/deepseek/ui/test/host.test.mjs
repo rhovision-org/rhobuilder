@@ -727,7 +727,13 @@ test('static brand assets are served', async () => {
   const { routes } = harness()
   const favicon = routes.find((route) => route.path.endsWith('rhobuilder-favicon.svg'))
   const mark = routes.find((route) => route.path.endsWith('rhobuilder-mark.svg'))
-  assert.ok(favicon && mark)
+  const wordmark = routes.find((route) => route.path.endsWith('rhobuilder-wordmark.svg'))
+  assert.ok(favicon && mark && wordmark)
+  assert.match(await (await wordmark.resource()).text(), /<svg/)
+  const icon = await (await mark.resource()).text()
+  for (const copy of ['../../../../theme/favicon.svg', '../../../../docs/src/rhobuilder-icon.svg']) {
+    assert.equal(readFileSync(new URL(copy, import.meta.url), 'utf8'), icon, copy)
+  }
   const body = await favicon.resource()
   assert.match(await body.text(), /<svg/)
   assert.equal(body.headers.get('content-type'), 'image/svg+xml')

@@ -238,8 +238,10 @@ one process per user behind a TLS reverse proxy that preserves `Host`; see
 ## Branding
 
 The title/favicon/description are applied through the supported `webServer.tapIndex`
-transform, not by editing DSH’s minified dist. The mark is an original SVG in
-`agents/deepseek/ui/assets`; the CSS uses `--dsw-alias-*` tokens with rhobuilder accents.
+transform, not by editing DSH’s minified dist. The icon,
+favicon and logo lettering are SVGs in `agents/deepseek/ui/assets`. The icon is also copied to
+`theme/favicon.svg` (manual) and `docs/src/rhobuilder-icon.svg` (feedback form); a test keeps
+the copies identical. The CSS uses `--dsw-alias-*` tokens with rhobuilder accents.
 Text, form fields, buttons and badges use the label, error/warn/success, border and layer
 tokens, so dark theme gets light text and light theme gets dark text. Do not hard-code a
 single theme’s ink or paper colour. Do not fork `@deepseek-ai/dsh-web-frontend`.
