@@ -346,6 +346,16 @@
       "pattern": "changes/security/*.md",
       "role": "descriptive",
       "reason": "security change record"
+    },
+    {
+      "pattern": "docs/src/feedback.html",
+      "role": "descriptive",
+      "reason": "static feedback form"
+    },
+    {
+      "pattern": "docs/src/vendor/**",
+      "role": "descriptive",
+      "reason": "vendored browser library for the feedback form"
     }
   ],
   "code_surfaces": [

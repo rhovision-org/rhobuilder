@@ -170,7 +170,7 @@ the blocks and drives both balances. Locking the wallet clears the password. See
 
 The bottom-left **More** menu, its **Feedback** link, the **credits/top-up** account view
 and **Settings → General → Open configuration file** are DeepSeek Harness chrome. The
-feedback form is DSH's. `Open configuration file` edits DSH's settings document
+feedback form there is DSH's. `Open configuration file` edits DSH's settings document
 (model/provider configuration); it is not the rhobuilder key store and cannot be moved
 without forking DSH. Use **Studio → Providers** for the rhobuilder key. Rhobuilder docs and
 the issue tracker are linked from **Settings → Rhobuilder settings**.
@@ -179,6 +179,11 @@ Rhobuilder adds its own rows and buttons to supported DSH sidebar seats. It does
 replace DSH's collapsed-sidebar expand badge or the account-notification area above the
 bottom-left More; both are single-occupant seats, and claiming them would hide DSH's
 update/connection state and account notices.
+
+The first-run **Preview Notice** is also DSH's. Rhobuilder only turns its feedback phrase into
+a link to the rhobuilder [feedback form](feedback.html); if a DSH update rewords the notice,
+the phrase stays plain text. The form posts to the relay described in
+`deploy/feedback/README.md`.
 
 ## Sidebar shortcuts
 
