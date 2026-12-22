@@ -18,6 +18,7 @@ const BORDER = 'var(--dsw-alias-border-l1, #d8d5cc)'
 const SOFT = 'var(--dsw-alias-bg-layer-1, #ffffff)'
 const HOVER_BG = 'var(--dsw-alias-interactive-bg-hover, rgba(15,23,42,0.06))'
 const DOCS_SHORTCUTS_URL = '/docs/ui.html#sidebar-shortcuts'
+const FEEDBACK_URL = '/docs/feedback.html'
 
 const CARD = {
   border: `1px solid ${BORDER}`,
@@ -1708,6 +1709,9 @@ function useDialogFocus({ enabled = true, onClose } = {}) {
     if (items.length > 0) items[0].focus()
     else if (ref.current && typeof ref.current.focus === 'function') ref.current.focus()
     const onKey = (event) => {
+      // DSH makes the app inert while its own modal (the first-run Preview Notice) is on
+      // top. The keys belong to that modal; taking them here would strand keyboard users.
+      if (ref.current?.closest?.('[inert]')) return
       if (event.key === 'Escape') {
         if (typeof event.preventDefault === 'function') event.preventDefault()
         closeRef.current?.()
@@ -4526,6 +4530,58 @@ function CliHandoff() {
   )
 }
 
+// The Preview Notice is DSH's own dialog and its copy is a plain string, so there is no slot
+// for a link. Wrap the feedback phrase after DSH renders it; the notice, its text and its
+// acknowledgement stay DSH's. If a DSH update rewords the phrase, it simply stays unlinked.
+const FEEDBACK_PHRASES = [
+  'welcome feedback and suggestions',
+  '反馈建议',
+  'フィードバックとご提案',
+  'comentarios y sugerencias',
+  'commentaires et suggestions',
+  'Feedback und Vorschläge',
+  'отзывы и предложения',
+  'comentários e sugestões',
+]
+const NEW_WINDOW_ICON =
+  '<svg viewBox="0 0 16 16" width="0.85em" height="0.85em" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-left:0.25em;vertical-align:-0.05em"><path d="M6.5 3H3v10h10V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5"/></svg>'
+
+function linkFeedbackPhrase(doc) {
+  for (const paragraph of doc.querySelectorAll('[role="dialog"] p')) {
+    const node = paragraph.firstChild
+    if (paragraph.childNodes.length !== 1 || node.nodeType !== 3) continue
+    const phrase = FEEDBACK_PHRASES.find((entry) => node.data.includes(entry))
+    if (!phrase) continue
+    const rest = node.splitText(node.data.indexOf(phrase))
+    rest.splitText(phrase.length)
+    const link = doc.createElement('a')
+    link.href = FEEDBACK_URL
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.title = 'Opens in a new window'
+    link.style.color = LINK
+    link.style.textDecoration = 'underline'
+    link.innerHTML = NEW_WINDOW_ICON
+    rest.replaceWith(link)
+    link.prepend(rest)
+    return true
+  }
+  return false
+}
+
+function PreviewNoticeLink() {
+  React.useEffect(() => {
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return undefined
+    // DSH portals the dialog into <body>, so watching direct children is enough and keeps
+    // chat streaming from waking this observer.
+    const observer = new MutationObserver(() => linkFeedbackPhrase(document))
+    observer.observe(document.body, { childList: true })
+    linkFeedbackPhrase(document)
+    return () => observer.disconnect()
+  }, [])
+  return null
+}
+
 function DocsButton({ href = '/docs', label = 'Docs' } = {}) {
   return h(
     'a',
@@ -6627,6 +6683,7 @@ window.__ModuleLoader__.load({
         'layout',
       ],
       internals: {
+        linkFeedbackPhrase,
         buildDesignDraft,
         formFromDesign,
         draftForSave,
@@ -7157,6 +7214,11 @@ window.__ModuleLoader__.load({
             // The seat is unavailable; its surface is simply absent.
           }
         }
+        register(
+          'shell.overlay',
+          { name: 'shell.overlay', id: 'rhobuilder-preview-notice-link', order: -800 },
+          PreviewNoticeLink,
+        )
         register('shell.overlay', { name: 'shell.overlay', id: 'rhobuilder-provider-setup', order: -1000 }, SetupGate)
         register(
           'shell.overlay',

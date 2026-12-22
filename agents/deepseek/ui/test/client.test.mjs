@@ -173,7 +173,7 @@ test('registers the rhobuilder surface', () => {
   const overlays = slots.entries.filter((entry) => entry.meta.name === 'shell.overlay')
   assert.deepEqual(
     overlays.map((entry) => entry.meta.id),
-    ['rhobuilder-provider-setup', 'rhobuilder-connection'],
+    ['rhobuilder-preview-notice-link', 'rhobuilder-provider-setup', 'rhobuilder-connection'],
   )
   assert.equal(slots.get('conversation.input.dock').meta.id, 'rhobuilder-composer-gate')
   assert.equal(slots.get('settings.section').meta.label, 'Rhobuilder settings')
@@ -1633,4 +1633,46 @@ test('the keystore save path verifies the picker and reports cancellation', asyn
 
   const fallback = await load().internals.saveKeystoreDocument('{}', 'x.json')
   assert.equal(fallback.ok, false)
+})
+
+test('the preview notice link targets the feedback page and leaves other dialogs alone', () => {
+  const slots = load()
+  const { linkFeedbackPhrase } = slots.internals
+  assert.ok(slots.entries.some((entry) => entry.meta.id === 'rhobuilder-preview-notice-link'))
+
+  const textNode = (data) => ({
+    nodeType: 3,
+    data,
+    splitText(at) {
+      const rest = textNode(this.data.slice(at))
+      this.data = this.data.slice(0, at)
+      rest.replaceWith = (link) => (rest.replacedBy = link)
+      this.next = rest
+      return rest
+    },
+  })
+  const page = (text) => {
+    const node = textNode(text)
+    return {
+      node,
+      querySelectorAll: (selector) =>
+        selector === '[role="dialog"] p' ? [{ firstChild: node, childNodes: [node] }] : [],
+      createElement: (tag) => ({ tag, style: {}, prepend(child) { this.child = child } }),
+    }
+  }
+
+  const notice = page('In preview. We welcome feedback and suggestions from all developers.')
+  assert.equal(linkFeedbackPhrase(notice), true)
+  const link = notice.node.next.replacedBy
+  assert.equal(notice.node.data, 'In preview. We ')
+  assert.equal(link.child.data, 'welcome feedback and suggestions')
+  assert.equal(link.child.next.data, ' from all developers.')
+  assert.equal(link.href, '/docs/feedback.html')
+  assert.equal(link.target, '_blank')
+  assert.equal(link.rel, 'noopener noreferrer')
+  assert.match(link.innerHTML, /<svg/)
+
+  const other = page('Delete this session?')
+  assert.equal(linkFeedbackPhrase(other), false)
+  assert.equal(other.node.data, 'Delete this session?')
 })

@@ -10,6 +10,12 @@ vendored. The plugin and launcher patterns are adapted from the azoth DSH integr
 AGPL-3.0-or-later. The adapted code remains under rhobuilder's AGPL-3.0-only licence, as
 permitted by the "or later" option.
 
+## ALTCHA
+
+`docs/src/vendor/altcha/altcha.min.js` is the unmodified `dist/main/altcha.min.js` from the
+npm package `altcha` 3.9.1 (MIT, Copyright (c) 2023-2026 Daniel Regeci, BAU Software s.r.o.).
+The licence text is next to it. It draws the spam check on the feedback form.
+
 ## RhoApp Lean library
 
 `formal/lean/RhoApp` is extracted from r-share's `spec/lean/RShare/Basic.lean` and

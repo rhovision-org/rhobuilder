@@ -90,6 +90,34 @@ test('the setup dialog traps Tab, closes on Escape and restores focus', async ()
   assert.equal(returned, true)
 })
 
+test('the setup dialog leaves the keyboard alone while a DSH modal makes the app inert', () => {
+  const document = dialogDocument()
+  const client = loadClient({ document })
+  let closed = 0
+  let prevented = 0
+  let inert = true
+  let ref
+  const element = {
+    focus() {},
+    querySelectorAll: () => [{ focus() {} }],
+    closest: (selector) => (inert && selector === '[inert]' ? {} : null),
+  }
+  client.render(() => {
+    ref = client.internals.useDialogFocus({ onClose: () => { closed += 1 } })
+    ref.current = element
+    return null
+  })
+  const press = (key) =>
+    document.listeners.get('keydown')({ key, preventDefault() { prevented += 1 } })
+  press('Tab')
+  press('Escape')
+  assert.deepEqual([prevented, closed], [0, 0])
+  inert = false
+  press('Tab')
+  press('Escape')
+  assert.deepEqual([prevented, closed], [2, 1])
+})
+
 test('the signed-out dialog closes on Escape through Stay signed out', () => {
   const document = dialogDocument()
   let stayed = 0

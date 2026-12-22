@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add a feedback form at `/docs/feedback.html`, linked from DSH's first-run Preview Notice.
+  Submissions pass a self-hosted ALTCHA proof-of-work check and are emailed to
+  rhobuilder@rhovision.org by the new `deploy/feedback` relay.
+- Fix keyboard access to DSH's first-run Preview Notice: the setup dialog underneath no
+  longer captures Tab and Escape while a DSH modal is on top.
 - Close the remaining key-security gaps. Agent file/search tools now run behind a
   fail-closed workspace read guard; units and wrappers disable core dumps and hide process
   metadata; a real-DSH key-boundary canary checks memory-only launch keys and the bash PID
