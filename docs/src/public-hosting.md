@@ -171,6 +171,11 @@ install and no secret to configure.
 - Sending needs no account, so each message needs a solved proof of work and is limited to
   5,000 characters. Limits are 5 messages an hour per address, 60 an hour in total and
   2,000 stored. A full inbox refuses new messages until an admin deletes some.
+- Local and private-hosted studios have one user and no control plane, so they have no inbox
+  and no sign-in notice. Their form sends to the rhobuilder team's inbox at
+  `build.rholo.org`, as every copy of the form does. Without a connection it offers a
+  pre-filled email. To collect feedback on your own public server instead, change the
+  `feedback-endpoint` tag in `docs/src/feedback.html` before building the docs.
 - Messages hold the sender's name and email address and are kept until an admin deletes
   them. They are included in backups of `accounts.sqlite3` and never written to the logs.
 
