@@ -98,6 +98,14 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
       value TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at INTEGER
+    );
   `);
 
   const byId = db.prepare("SELECT * FROM accounts WHERE id = ?");
@@ -125,6 +133,19 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `);
   const deleteSettingRow = db.prepare("DELETE FROM settings WHERE key = ?");
+  const insertFeedback = db.prepare(
+    "INSERT INTO feedback (name, email, message, created_at) VALUES (?, ?, ?, ?)",
+  );
+  const countFeedback = db.prepare(
+    "SELECT COUNT(*) AS total, COUNT(*) - COUNT(read_at) AS unread FROM feedback",
+  );
+  const selectFeedback = db.prepare(
+    "SELECT * FROM feedback ORDER BY read_at IS NOT NULL, id DESC LIMIT ?",
+  );
+  const markFeedback = db.prepare(
+    "UPDATE feedback SET read_at = COALESCE(read_at, ?) WHERE id = ?",
+  );
+  const deleteFeedback = db.prepare("DELETE FROM feedback WHERE id = ?");
 
   function transaction(fn) {
     db.exec("BEGIN IMMEDIATE");
@@ -279,6 +300,31 @@ export function createAccountStore({ file = ":memory:", now = () => Date.now() }
     // @state:SM-SET-001
     deleteSetting(key) {
       return deleteSettingRow.run(String(key)).changes > 0;
+    },
+    // @state:SM-FEED-001
+    addFeedback({ name, email, message }) {
+      return Number(insertFeedback.run(name, email, message, now()).lastInsertRowid);
+    },
+    feedbackCounts() {
+      const { total, unread } = countFeedback.get();
+      return { total, unread };
+    },
+    /** Unread messages first, newest first within each group. */
+    listFeedback(limit = 100) {
+      return selectFeedback.all(limit).map((row) => ({
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        message: row.message,
+        createdAt: row.created_at,
+        readAt: row.read_at ?? null,
+      }));
+    },
+    markFeedbackRead(id) {
+      return markFeedback.run(now(), id).changes > 0;
+    },
+    removeFeedback(id) {
+      return deleteFeedback.run(id).changes > 0;
     },
     /** Import a legacy registry record without reallocating its id or port. */
     importLegacy(record) {

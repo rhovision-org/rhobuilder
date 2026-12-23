@@ -3,9 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- CONNECT HERE: public address of the relay in deploy/feedback/server.mjs. It must match the
-     nginx location in deploy/feedback/README.md, step 4. The form calls GET <address>/challenge
-     and POST <address>/send. Until the relay is installed, the form offers an email instead. -->
+<!-- Public address of the feedback API in deploy/public-hosting/src/feedback.mjs. The form calls
+     GET <address>/challenge and POST <address>/send. If they fail, it offers an email instead. -->
 <meta name="feedback-endpoint" content="https://build.rholo.org/feedback-api">
 <title>Feedback and suggestions — rhobuilder</title>
 <style>
@@ -25,6 +24,7 @@ button[type=submit]{width:100%;padding:12px 16px;border:0;border-radius:999px;ba
 button[type=submit]:disabled{opacity:.6;cursor:default}
 a{color:var(--brand)}
 #error{color:var(--error);margin:16px 0 0}
+#about{margin:-16px 0 24px;color:var(--muted)}
 #sent{text-align:center}
 </style>
 </head>
@@ -36,6 +36,7 @@ a{color:var(--brand)}
   <circle cx="47" cy="18" r="5" fill="#f59e0b"/>
 </svg>
 <h1>Feedback and suggestions</h1>
+<p id="about">Your message, name and email address go to the rhobuilder team at build.rholo.org, whether this studio is hosted there or runs on your own computer or server.</p>
 <noscript><p>This form needs JavaScript. You can email <a href="mailto:rhobuilder@rhovision.org">rhobuilder@rhovision.org</a> instead.</p></noscript>
 <form id="form">
   <label for="name">Name</label>

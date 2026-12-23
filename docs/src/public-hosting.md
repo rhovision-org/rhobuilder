@@ -22,7 +22,8 @@ browser --https--> nginx/Caddy (TLS, Host and WebSocket preserved)
                         v
              rhobuilder-public control plane (127.0.0.1:3090)
              /login, /oauth/<provider>/*, /starting, /starting/retry, /logout, /healthz
-             /admin, /rhobuilder/api/admin/* (server-owner moderation and launch settings)
+             /admin, /rhobuilder/api/admin/* (server-owner moderation, launch settings and feedback)
+             /feedback-api/* (public feedback form; no session)
              signed rb_public_session cookie backed by SQLite sessions
              accounts: OAuth identity -> account id, port, status
              starts/stops instances and holds the DSH auth cookie server-side
@@ -153,6 +154,34 @@ The person who owns the server gets in-app admin rights from `public.json` only:
   moderation and setting changes are logged to the control-plane journal with actor and
   target ids, never secrets. The root CLI fallback is
   `admin.mjs setting get|set|reset startingInterstitial`.
+
+## Feedback inbox
+
+The [feedback form](feedback.html) posts to `/feedback-api/` on the control plane, which
+stores messages in the account database (`feedback` table). There is nothing extra to
+install and no secret to configure.
+
+- `/admin` lists messages, unread first, with **Mark as read**, **Delete** and a reply link
+  that opens the admin's own mail program. The JSON API is
+  `GET /rhobuilder/api/admin/feedback` and `POST /rhobuilder/api/admin/feedback/read` or
+  `/remove`.
+- An admin who signs in while messages are unread first sees how many are waiting, with
+  links to read them or continue to the studio. A browser that is still signed in does not
+  see this; check `/admin`.
+- Sending needs no account, so each message needs a solved proof of work and is limited to
+  5,000 characters. Limits are 5 messages an hour per address, 60 an hour in total and
+  2,000 stored. A full inbox refuses new messages until an admin deletes some.
+- Local and private-hosted studios have one user and no control plane, so they have no inbox
+  and no sign-in notice. Their form sends to the rhobuilder team's inbox at
+  `build.rholo.org`, as every copy of the form does. Without a connection it offers a
+  pre-filled email. To collect feedback on your own public server instead, change the
+  `feedback-endpoint` tag in `docs/src/feedback.html` before building the docs.
+- Messages hold the sender's name and email address and are kept until an admin deletes
+  them. They are included in backups of `accounts.sqlite3` and never written to the logs.
+
+The server sends no email. That would need a mailbox login on a public host, many hosting
+providers block outgoing mail ports by default, and undelivered mail is lost without
+anyone noticing. Running a mail server adds DNS, spam and abuse work for one form.
 
 ## Configuration and secrets
 
@@ -308,7 +337,7 @@ after migration.
 
 ## Tests and CI
 
-- The offline public-hosting suite has `83` tests.
+- The offline public-hosting suite has `89` tests.
 - The offline public-hosting suite covers normal GitHub/Google signup, account isolation,
   subject binding, session durability, disabled/unverified/conflicting identities,
   migration, moderation, config/secret validation and artifact contracts, plus the

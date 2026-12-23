@@ -331,7 +331,13 @@
       "/rhobuilder/api/admin/accounts/disable",
       "/rhobuilder/api/admin/accounts/enable",
       "/rhobuilder/api/admin/accounts/remove",
-      "/rhobuilder/api/admin/settings"
+      "/rhobuilder/api/admin/settings",
+      "/admin/new-feedback",
+      "/rhobuilder/api/admin/feedback",
+      "/rhobuilder/api/admin/feedback/read",
+      "/rhobuilder/api/admin/feedback/remove",
+      "/feedback-api/challenge",
+      "/feedback-api/send"
     ]
   },
   "actions": [
@@ -627,12 +633,26 @@
         "/rhobuilder/api/admin/accounts/disable",
         "/rhobuilder/api/admin/accounts/enable",
         "/rhobuilder/api/admin/accounts/remove",
-        "/rhobuilder/api/admin/settings"
+        "/rhobuilder/api/admin/settings",
+        "/admin/new-feedback",
+        "/rhobuilder/api/admin/feedback",
+        "/rhobuilder/api/admin/feedback/read",
+        "/rhobuilder/api/admin/feedback/remove"
       ],
       "requires": [
         "cap.public.admin:configured"
       ],
       "acceptance": "AC68"
+    },
+    {
+      "id": "A-PUBLIC-HOST-FEEDBACK",
+      "surface": "public.host",
+      "items": [
+        "/feedback-api/challenge",
+        "/feedback-api/send"
+      ],
+      "requires": [],
+      "acceptance": "AC69"
     },
     {
       "id": "A-STUDIO-HOST-SURFACES",
@@ -1529,6 +1549,28 @@
         "name": "runtime launch settings persist, apply immediately and reset to config"
       },
       "acceptance": "AC68"
+    },
+    {
+      "id": "T-HOST-15",
+      "surface": "public.host",
+      "claim": "Anyone can send bounded, proof-of-work-checked feedback without a session; only a config-derived admin can read, mark or delete it.",
+      "fails_if": "A non-admin or signed-out request reads or changes stored feedback, or feedback text reaches the admin page unescaped.",
+      "test": {
+        "file": "deploy/public-hosting/test/feedback.test.mjs",
+        "name": "anyone can send feedback but only an admin can read, mark or delete it"
+      },
+      "acceptance": "AC69"
+    },
+    {
+      "id": "T-HOST-16",
+      "surface": "public.host",
+      "claim": "An admin who signs in while feedback is unread sees a notice with links to the inbox and the studio; other accounts never do.",
+      "fails_if": "A non-admin learns about waiting feedback, or an admin with unread feedback goes straight to the studio after sign-in.",
+      "test": {
+        "file": "deploy/public-hosting/test/feedback.test.mjs",
+        "name": "an admin is told about unread feedback at sign-in and nobody else is"
+      },
+      "acceptance": "AC69"
     }
   ],
   "invariants": [

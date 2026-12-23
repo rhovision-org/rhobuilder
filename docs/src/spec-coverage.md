@@ -4,8 +4,8 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 506 (67 governing documents, 439 code surfaces, 0 exclusions).
-- Commitments: 154 (154 with executable evidence, 0 with an owned gap).
+- Classified files: 505 (68 governing documents, 437 code surfaces, 0 exclusions).
+- Commitments: 157 (157 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |
 |---|---|---|---|---|---|
@@ -90,6 +90,7 @@
 | `SM-AUTH-004` | state | `docs/src/auth-process-model.md` | `agents/deepseek/ui/index.js` (`admitRequest`) | `a throwing admission API fails closed with structured auth state` | bound |
 | `SM-EVT-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instance-state.mjs` (`reduceInstance`), `deploy/public-hosting/src/instances.mjs` (`runStart`) | `a stop during start prevents the old completion from publishing the instance`, `a reauth that finishes after a restart cannot overwrite the newer cookie` | bound |
 | `SM-EVT-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`runStart`) | `an instance that never publishes a launch URL fails closed and is stopped` | bound |
+| `SM-FEED-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/feedback.mjs` (`createFeedback`), `deploy/public-hosting/src/accounts.mjs` (`addFeedback`) | `a solved challenge stores exactly one message`, `feedback is limited per address, per hour and in total` | bound |
 | `SM-IDENT-001` | state | `docs/src/auth-process-model.md` | `deploy/public-hosting/src/accounts.mjs` (`createAccountStore`), `deploy/public-hosting/src/server.mjs` (`sessionOrReject`), `deploy/public-hosting/src/instances.mjs` (`beginStart`) | `removing and re-adding a user id revokes old sessions and never reuses the old instance` | bound |
 | `SM-INST-001` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instance-state.mjs` (`reduceInstance`) | `the pure model only publishes a completion for the current generation` | bound |
 | `SM-INST-002` | state | `docs/src/state-model.md` | `deploy/public-hosting/src/instances.mjs` (`beginStart`) | `a starting instance consumes capacity and concurrent admission does not exceed maxActive`, `two concurrent admissions cannot evict the same idle instance` (+1) | bound |
@@ -119,6 +120,8 @@
 | `T-HOST-12` | access | `docs/src/access-model.md` | — | `test_release_includes_public_hosting_artifacts` | bound |
 | `T-HOST-13` | access | `docs/src/access-model.md` | — | `owner admin routes require config-derived admin identity and refuse self-action` | bound |
 | `T-HOST-14` | access | `docs/src/access-model.md` | — | `runtime launch settings persist, apply immediately and reset to config` | bound |
+| `T-HOST-15` | access | `docs/src/access-model.md` | — | `anyone can send feedback but only an admin can read, mark or delete it` | bound |
+| `T-HOST-16` | access | `docs/src/access-model.md` | — | `an admin is told about unread feedback at sign-in and nobody else is` | bound |
 | `T-HOST-2` | access | `docs/src/access-model.md` | — | `Host, Origin, OAuth state and verified identity admission are enforced` | bound |
 | `T-HOST-3` | access | `docs/src/access-model.md` | — | `the studio sign-out route clears the control-plane session; upstream 401 re-auths once` | bound |
 | `T-HOST-4` | access | `docs/src/access-model.md` | — | `WebSocket upgrades require Origin and the session and are proxied to the user instance` | bound |

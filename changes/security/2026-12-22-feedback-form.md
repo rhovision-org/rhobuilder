@@ -1,5 +1,7 @@
 # Feedback form and mail relay change record
 
+Superseded in part by SEC-2026-12-23-FEEDBACK-INBOX: the mail relay was never installed and is removed; the form and its studio link remain.
+
 Change ID: SEC-2026-12-22-FEEDBACK-FORM
 Risk class: New unauthenticated public endpoint and a studio client link (no change to studio authentication, keys, wallets or instance isolation)
 KS invariants: KS-1, KS-2, KS-3, KS-4, KS-5, KS-6, KS-7 unchanged; no provider key, wallet secret or session cookie is read or sent by the form or the relay
