@@ -20,6 +20,7 @@ REQUIRED = [
     "deploy/public-hosting/src/accounts.mjs",
     "deploy/public-hosting/src/admins.mjs",
     "deploy/public-hosting/src/settings.mjs",
+    "deploy/public-hosting/src/feedback.mjs",
     "deploy/public-hosting/src/runtime-env.mjs",
     "deploy/public-hosting/src/sessions.mjs",
     "deploy/public-hosting/admin.mjs",

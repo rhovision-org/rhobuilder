@@ -3,8 +3,10 @@
 ## Unreleased
 
 - Add a feedback form at `/docs/feedback.html`, linked from DSH's first-run Preview Notice.
-  Submissions pass a self-hosted ALTCHA proof-of-work check and are emailed to
-  rhobuilder@rhovision.org by the new `deploy/feedback` relay.
+  Submissions pass a self-hosted ALTCHA proof-of-work check and are stored by the public
+  control plane. Server-owner admins read them at `/admin` and are told at sign-in when
+  messages are waiting. This replaces the `deploy/feedback` email relay, which was never
+  installed.
 - Fix keyboard access to DSH's first-run Preview Notice: the setup dialog underneath no
   longer captures Tab and Escape while a DSH modal is on top.
 - Close the remaining key-security gaps. Agent file/search tools now run behind a

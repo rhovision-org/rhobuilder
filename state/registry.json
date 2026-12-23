@@ -602,6 +602,32 @@
         }
       ],
       "counterexample": "reading only config.startingInterstitial or caching the override makes the bound settings test fail after a runtime change or reset"
+    },
+    {
+      "id": "SM-FEED-001",
+      "kind": "invariant",
+      "status": "implemented",
+      "owners": [
+        {
+          "file": "deploy/public-hosting/src/feedback.mjs",
+          "symbol": "createFeedback"
+        },
+        {
+          "file": "deploy/public-hosting/src/accounts.mjs",
+          "symbol": "addFeedback"
+        }
+      ],
+      "tests": [
+        {
+          "file": "deploy/public-hosting/test/feedback.test.mjs",
+          "name": "a solved challenge stores exactly one message"
+        },
+        {
+          "file": "deploy/public-hosting/test/feedback.test.mjs",
+          "name": "feedback is limited per address, per hour and in total"
+        }
+      ],
+      "counterexample": "one proof stores two messages, or anonymous posts grow the account database without bound"
     }
   ],
   "cells": [

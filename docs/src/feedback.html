@@ -3,9 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- CONNECT HERE: public address of the relay in deploy/feedback/server.mjs. It must match the
-     nginx location in deploy/feedback/README.md, step 4. The form calls GET <address>/challenge
-     and POST <address>/send. Until the relay is installed, the form offers an email instead. -->
+<!-- Public address of the feedback API in deploy/public-hosting/src/feedback.mjs. The form calls
+     GET <address>/challenge and POST <address>/send. If they fail, it offers an email instead. -->
 <meta name="feedback-endpoint" content="https://build.rholo.org/feedback-api">
 <title>Feedback and suggestions — rhobuilder</title>
 <style>

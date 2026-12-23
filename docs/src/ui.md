@@ -182,8 +182,8 @@ update/connection state and account notices.
 
 The first-run **Preview Notice** is also DSH's. Rhobuilder only turns its feedback phrase into
 a link to the rhobuilder [feedback form](feedback.html); if a DSH update rewords the notice,
-the phrase stays plain text. The form posts to the relay described in
-`deploy/feedback/README.md`.
+the phrase stays plain text. Messages go to the
+[server owner's feedback inbox](public-hosting.md#feedback-inbox).
 
 ## Sidebar shortcuts
 
