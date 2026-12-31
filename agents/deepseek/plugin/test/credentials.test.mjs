@@ -79,12 +79,16 @@ test('memory credential seam reads a launch socket and never exposes it in state
   const directory = mkdtempSync(join(tmpdir(), 'rhobuilder-credential-'))
   const path = join(directory, 'credential.sock')
   const server = createServer((socket) => {
-    socket.end('launch-canary\n')
+    // Model a launcher that delivers after the old 20 ms assumption.
+    setTimeout(() => socket.end('launch-canary\n'), 50)
   })
   await new Promise((resolve) => server.listen(path, resolve))
   try {
+  let resolveReady
+  const ready = new Promise((resolve) => { resolveReady = resolve })
   const values = new Map()
   const credentials = {
+    notifyUpdated(ref) { resolveReady(ref) },
     async resolve(ref) {
       return values.has(ref) ? { value: values.get(ref), source: 'file' } : undefined
     },
@@ -110,7 +114,15 @@ test('memory credential seam reads a launch socket and never exposes it in state
     }),
     true,
   )
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  let timer
+  try {
+    const ref = await Promise.race([ready, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('launch credential was not delivered')), 2000)
+    })])
+    assert.equal(ref, 'DEEPSEEK_API_KEY')
+  } finally {
+    clearTimeout(timer)
+  }
   const state = memoryCredentialState()
   assert.equal(state.enabled, true)
   assert.deepEqual(state.configuredRefs, ['DEEPSEEK_API_KEY'])
