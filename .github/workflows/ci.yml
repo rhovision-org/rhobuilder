@@ -106,7 +106,7 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("agents/deepseek/harness.toml", "rb"))["harness"]["dsh_version"])')
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.npm
           key: dsh-${{ runner.os }}-${{ steps.dsh.outputs.version }}
