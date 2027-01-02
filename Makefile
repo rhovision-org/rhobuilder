@@ -6,7 +6,7 @@ SOURCE_ROOT ?= $(HOME)
 DESIGN ?= fixtures/designs/booking.json
 
 .PHONY: help check rust-check fmt clippy test plugin-test ui-test launcher-test \
-	wallet-integration studio-smoke access-intent-check access-render feedback-test \
+	wallet-integration studio-smoke access-intent-check access-render \
 	agent-rules-check network-access-check network-live template-test public-host-test public-host-artifacts-check public-host-smoke public-host-ci state-check auth-check access-test \
 	sdk-signing-check sdk-signing-test \
 	docs docs-check doc-claims-check dsh-check registry-check registry-drift \
@@ -34,7 +34,6 @@ help:
 	@echo "  make network-access-check  deterministic fake network matrix"
 	@echo "  make network-live   opt-in read-only devnet/testnet probes (not in check)"
 	@echo "  make template-test  install and run the generated dApp template tests"
-	@echo "  make feedback-test  test the feedback form relay"
 	@echo "  make public-host-test  test the public OAuth control plane and hosting artifacts"
 	@echo "  make public-host-artifacts-check  validate units, nginx, sudoers and the launcher"
 	@echo "  make public-host-smoke  opt-in real DSH two-user public smoke"
@@ -117,10 +116,7 @@ template-test:
 	npm --prefix templates/dapp/full/web ci --no-audit --no-fund
 	npm --prefix templates/dapp/full/web test
 
-feedback-test:
-	$(NODE) --test deploy/feedback/test/*.test.mjs
-
-public-host-test: feedback-test
+public-host-test:
 	npm --prefix deploy/public-hosting test
 	for f in deploy/public-hosting/src/*.mjs deploy/public-hosting/admin.mjs; do node --check "$$f"; done
 	$(PY) -m unittest tools.tests.test_instancectl tools.tests.test_public_host_package -v

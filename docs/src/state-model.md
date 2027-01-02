@@ -119,6 +119,7 @@ No response, log, error or browser projection contains the password, key or ciph
 |---|---|
 | **SM-STORE-001** | Accounts, unique identity bindings, port allocation and sessions are committed transactionally in a 0600 SQLite database; per-account runtime config is written via a 0600 temp file and atomic rename. Readers never observe a partial account, duplicate subject/email binding or session from a failed write. |
 | **SM-SET-001** | Only allowlisted typed runtime launch settings are stored as overrides in the account database; every request resolves the override first and falls back to the public config default, and reset deletes the override row. |
+| **SM-FEED-001** | Feedback messages live in the account database. One solved proof of work stores at most one message; per-address, hourly and total limits are checked in the same step as the insert, and a full inbox refuses new messages instead of dropping old ones. |
 
 Derived displays (balances, readiness, wallet address after unlock) are computed from the
 authoritative record and are not stored alongside it.

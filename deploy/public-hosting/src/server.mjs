@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createAccountStore, validateAccountId } from "./accounts.mjs";
 import { isAdmin } from "./admins.mjs";
 import { loadConfig, normalizeConfig } from "./config.mjs";
+import { FEEDBACK_BODY_LIMIT, Refusal, createFeedback } from "./feedback.mjs";
 import {
   BusyError,
   StartError,
@@ -171,12 +172,15 @@ function page({ title, body, status = 200, headers = {}, nonce = "", mainClass =
 body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0}
 main{background:#111c33;border:1px solid #22314f;border-radius:14px;padding:28px;max-width:420px;width:calc(100% - 48px)}
 main.wide{max-width:760px}
-h1{font-size:20px;margin:0 0 10px}p{line-height:1.5;color:#b6c2d9}
+h1{font-size:20px;margin:0 0 10px}p{line-height:1.5;color:#b6c2d9}a{color:#2dd4bf}
 a.button,button.button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:11px 14px;margin-top:10px;border-radius:9px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600;border:0;cursor:pointer;font:inherit}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th,td{text-align:left;padding:6px 4px;border-bottom:1px solid #22314f;vertical-align:top}th{color:#b6c2d9}
 form.inline{display:inline-block;margin:4px 6px 0 0}form.inline button.button{display:inline-block;width:auto;padding:5px 9px;font-size:12px;margin-top:0}
 .spinner{width:36px;height:36px;margin:18px auto;border:4px solid #22314f;border-top-color:#2dd4bf;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;background:#f59e0b;color:#0f172a;font-size:13px;font-weight:600}
+article{border:1px solid #22314f;border-radius:9px;padding:12px 14px;margin-top:10px}article.unread{border-color:#f59e0b}
+article p{margin:0 0 6px;overflow-wrap:anywhere}article p.message{white-space:pre-wrap;color:#e2e8f0}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -222,6 +226,17 @@ function loginPage(config, providers, next, errorCode) {
     body: `<h1>Sign in to rhobuilder</h1>${notice}<p>Use your ${escapeHtml(
       providers.map((name) => PROVIDER_LABEL[name] || name).join(" or "),
     )} account. Each account gets its own isolated studio and its own model-provider key.</p>${buttons}<p>New accounts are created automatically on first sign-in.</p>`,
+  });
+}
+
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function feedbackNoticePage(unread, continueHref) {
+  return page({
+    title: "New feedback",
+    body: `<h1>New feedback is waiting</h1><p role="status">You have <strong>${plural(unread, "unread message")}</strong> from the feedback form.</p><a class="button" href="/admin#feedback">Read feedback</a><p><a href="${escapeHtml(continueHref)}">Continue to the studio</a></p>`,
   });
 }
 
@@ -381,6 +396,7 @@ export function createPublicServer(options) {
       now,
       sleep: options.sleep,
     });
+  const feedback = options.feedback || createFeedback({ store: accountStore, now });
   const fetchImpl = options.fetchImpl || fetch;
   const logger = options.logger || console;
   // @state:SM-OAUTH-001
@@ -516,6 +532,10 @@ export function createPublicServer(options) {
     return resolveSetting(accountStore, config, "startingInterstitial").value;
   }
 
+  function studioLanding(next) {
+    return startingEnabled() ? `/starting?next=${encodeURIComponent(next)}` : sanitizeNext(next);
+  }
+
   function adminAccountList() {
     return accountStore.list().map((account) => ({
       id: account.id,
@@ -543,11 +563,32 @@ export function createPublicServer(options) {
     return `<form class="inline" method="post" action="/rhobuilder/api/admin/accounts/${action}"><input type="hidden" name="id" value="${escapeHtml(id)}"><button class="button" type="submit">${escapeHtml(label)}</button></form>`;
   }
 
+  function feedbackActionForm(action, id, label) {
+    return `<form class="inline" method="post" action="/rhobuilder/api/admin/feedback/${action}"><input type="hidden" name="id" value="${id}"><button class="button" type="submit">${label}</button></form>`;
+  }
+
+  function feedbackSection() {
+    const { total, unread } = accountStore.feedbackCounts();
+    const entries = accountStore.listFeedback();
+    const articles = entries
+      .map((entry) => {
+        const reply = `mailto:${encodeURIComponent(entry.email).replace("%40", "@")}?subject=${encodeURIComponent("Your rhobuilder feedback")}`;
+        return `<article${entry.readAt === null ? ' class="unread"' : ""}><p>${entry.readAt === null ? '<span class="badge">New</span> ' : ""}<strong>${escapeHtml(entry.name)}</strong> · <a href="${escapeHtml(reply)}">${escapeHtml(entry.email)}</a> · ${escapeHtml(formatTimestamp(entry.createdAt))}</p><p class="message">${escapeHtml(entry.message)}</p>${entry.readAt === null ? feedbackActionForm("read", entry.id, "Mark as read") : ""}${feedbackActionForm("remove", entry.id, "Delete")}</article>`;
+      })
+      .join("");
+    const shown =
+      total > entries.length
+        ? `<p>Showing ${entries.length} of ${total} messages. Delete old messages to see the rest.</p>`
+        : "";
+    return `<h2 id="feedback">Feedback${unread ? ` <span class="badge" role="status">${unread} new</span>` : ""}</h2>${shown}${articles || "<p>No feedback yet.</p>"}`;
+  }
+
   function adminPage(context, errorCode) {
     const messages = {
       self_action_refused: "You cannot disable or remove your own admin account.",
       invalid_id: "That account id is not valid.",
       not_found: "That account no longer exists.",
+      feedback_not_found: "That message was already deleted.",
       invalid_setting: "That launch setting value is not valid.",
       admin_error: "The admin request could not be completed.",
     };
@@ -575,7 +616,7 @@ export function createPublicServer(options) {
         ? `<form class="inline" method="post" action="/rhobuilder/api/admin/settings"><input type="hidden" name="key" value="startingInterstitial"><input type="hidden" name="reset" value="1"><button class="button" type="submit">Use config default</button></form>`
         : ""
     }`;
-    const body = `<h1>Server administration</h1>${notice}<p>Signed in as ${escapeHtml(context.user.email)}. Admin rights come from the server's public config.</p><h2>Launch settings</h2><p>Starting interstitial: <strong>${toggle.value ? "enabled" : "disabled"}</strong> (${toggle.source === "override" ? "runtime override" : "config default"}).</p>${settingsForms}<h2>Accounts</h2><table><thead><tr><th>Account</th><th>Email</th><th>Provider</th><th>Status</th><th>Port</th><th>Last login</th><th>Actions</th></tr></thead><tbody>${rows || `<tr><td colspan="7">No accounts.</td></tr>`}</tbody></table>`;
+    const body = `<h1>Server administration</h1>${notice}<p>Signed in as ${escapeHtml(context.user.email)}. Admin rights come from the server's public config.</p>${feedbackSection()}<h2>Launch settings</h2><p>Starting interstitial: <strong>${toggle.value ? "enabled" : "disabled"}</strong> (${toggle.source === "override" ? "runtime override" : "config default"}).</p>${settingsForms}<h2>Accounts</h2><table><thead><tr><th>Account</th><th>Email</th><th>Provider</th><th>Status</th><th>Port</th><th>Last login</th><th>Actions</th></tr></thead><tbody>${rows || `<tr><td colspan="7">No accounts.</td></tr>`}</tbody></table>`;
     return page({ title: "Server administration", body, mainClass: "wide" });
   }
 
@@ -726,6 +767,68 @@ export function createPublicServer(options) {
     });
   }
 
+  async function handleFeedbackAction(req, res, action) {
+    if (req.method !== "POST") {
+      jsonResponse(res, 405, { ok: false, error: "use POST" }, { allow: "POST" });
+      return;
+    }
+    const context = sessionOrReject(req, res);
+    if (!context) return;
+    if (!isAdmin(config, context.user)) {
+      if (typeof req.resume === "function") req.resume();
+      jsonResponse(res, 403, { ok: false, code: "forbidden", error: "admin access required" });
+      return;
+    }
+    const body = await readAdminBody(req, res);
+    if (!body) return;
+    const id = Number(body.id);
+    const done =
+      Number.isSafeInteger(id) &&
+      id > 0 &&
+      (action === "read" ? accountStore.markFeedbackRead(id) : accountStore.removeFeedback(id));
+    if (!done) {
+      respondAdmin(req, res, 404, {
+        ok: false,
+        code: "feedback_not_found",
+        error: "feedback message not found",
+      });
+      return;
+    }
+    logger.info(`public admin feedback (actor=${context.user.id}, action=${action}, id=${id})`);
+    respondAdmin(req, res, 200, { schema: "rhobuilder.admin-feedback/v1", ok: true, action, id });
+  }
+
+  // Public and cookie-free: studios on other origins, including local ones, post here.
+  async function handleFeedbackApi(req, res, pathname) {
+    const headers = { "access-control-allow-origin": "*", "x-content-type-options": "nosniff" };
+    try {
+      if (pathname === "/feedback-api/challenge" && req.method === "GET") {
+        jsonResponse(res, 200, feedback.challenge(), headers);
+      } else if (pathname === "/feedback-api/send" && req.method === "POST") {
+        const fields = await readControlBody(req, FEEDBACK_BODY_LIMIT);
+        await feedback.submit(fields, clientIp(req, config.trustedProxy));
+        jsonResponse(res, 200, { ok: true }, headers);
+      } else {
+        if (typeof req.resume === "function") req.resume();
+        jsonResponse(res, 404, { ok: false, error: "Not found." }, headers);
+      }
+    } catch (error) {
+      if (!(error instanceof Refusal)) {
+        logger.error(`public feedback failed (code=${error?.code || "error"})`);
+      }
+      const status =
+        error instanceof Refusal
+          ? error.status
+          : { too_large: 413, unsupported_media_type: 415, invalid_body: 400 }[error?.code] || 500;
+      jsonResponse(
+        res,
+        status,
+        { ok: false, error: error instanceof Refusal ? error.message : "Your feedback was not sent." },
+        headers,
+      );
+    }
+  }
+
   function identityPolicyError(identity) {
     if (!identity?.emailVerified) return "email_not_verified";
     const email = String(identity?.email || "").trim().toLowerCase();
@@ -748,6 +851,11 @@ export function createPublicServer(options) {
     }
     if (pathname === "/healthz" && req.method === "GET") {
       jsonResponse(res, 200, { ok: true, service: "rhobuilder-public" });
+      return;
+    }
+
+    if (pathname.startsWith("/feedback-api/")) {
+      await handleFeedbackApi(req, res, pathname);
       return;
     }
 
@@ -913,9 +1021,13 @@ export function createPublicServer(options) {
         logger.info(
           `public sign-in accepted (user=${account.id}, provider=${providerName}${admitted.created ? ", created" : ""})`,
         );
-        const landing = startingEnabled()
-          ? `/starting?next=${encodeURIComponent(pending.next)}`
-          : sanitizeNext(pending.next);
+        const waiting =
+          isAdmin(config, account) &&
+          !pending.next.startsWith("/admin") &&
+          accountStore.feedbackCounts().unread > 0;
+        const landing = waiting
+          ? `/admin/new-feedback?next=${encodeURIComponent(pending.next)}`
+          : studioLanding(pending.next);
         redirect(res, landing, {
           "set-cookie": [
             clearState,
@@ -989,6 +1101,56 @@ export function createPublicServer(options) {
       const result = adminPage(context, url.searchParams.get("error") || "");
       res.writeHead(result.status, result.headers);
       res.end(result.body);
+      return;
+    }
+
+    // Shown once after an admin signs in while unread feedback is waiting.
+    if (pathname === "/admin/new-feedback") {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "use GET" }, { allow: "GET" });
+        return;
+      }
+      const next = sanitizeNext(url.searchParams.get("next"));
+      const context = sessionOrReject(req, res, next);
+      if (!context) return;
+      const { unread } = accountStore.feedbackCounts();
+      if (!isAdmin(config, context.user) || unread === 0) {
+        redirect(res, studioLanding(next));
+        return;
+      }
+      const result = feedbackNoticePage(unread, studioLanding(next));
+      res.writeHead(result.status, result.headers);
+      res.end(result.body);
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/feedback") {
+      if (req.method !== "GET") {
+        jsonResponse(res, 405, { ok: false, error: "use GET" }, { allow: "GET" });
+        return;
+      }
+      const context = sessionOrReject(req, res);
+      if (!context) return;
+      if (!isAdmin(config, context.user)) {
+        jsonResponse(res, 403, { ok: false, code: "forbidden", error: "admin access required" });
+        return;
+      }
+      jsonResponse(res, 200, {
+        schema: "rhobuilder.admin-feedback/v1",
+        ok: true,
+        ...accountStore.feedbackCounts(),
+        feedback: accountStore.listFeedback(),
+      });
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/feedback/read") {
+      await handleFeedbackAction(req, res, "read");
+      return;
+    }
+
+    if (pathname === "/rhobuilder/api/admin/feedback/remove") {
+      await handleFeedbackAction(req, res, "remove");
       return;
     }
 
