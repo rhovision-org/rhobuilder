@@ -356,6 +356,16 @@
       "pattern": "docs/src/vendor/**",
       "role": "descriptive",
       "reason": "vendored browser library for the feedback form"
+    },
+    {
+      "pattern": "docs/src/rhobuilder-icon.svg",
+      "role": "descriptive",
+      "reason": "brand icon for the feedback form"
+    },
+    {
+      "pattern": "theme/favicon.svg",
+      "role": "descriptive",
+      "reason": "brand icon for the manual"
     }
   ],
   "code_surfaces": [

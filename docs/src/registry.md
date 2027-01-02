@@ -45,18 +45,21 @@ primitive; BYOID/FreeTrust are external references.
 ## Networks
 
 - Devnet: shard `/root`.
-- Testnet uses the pinned [Rholo client release](https://github.com/rhovision-org/rholo/blob/2dcc69929320e47b28eb57e12eda796a809325df/spec/audit/runbooks/client-release/testnet.json).
-  It records the December 4 network `testnet-c21611d1de2d748`, shard `/testnet` and genesis
-  `c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3` (from `/api/blocks/0/0`).
+- Testnet uses the current reviewed chain identity and archived Rholo artifact in
+  `registry/networks/testnet.release.json`. It records the December 31 network
+  `testnet-b8ff68fc33437e42`, shard `/testnet`, and genesis
+  `b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919` (topology and block zero).
+  The previous December 4 release is preserved byte-for-byte under `registry/networks/history/`.
   The builder compares the profile with a read-only observation of the endpoint. The
-  release names the D-1 signing scheme and SDK revision; HTTP admission is `pending` until
-  rholo#729 lands. Signed writes stay gated.
+  release names the D-1 signing scheme and SDK revision; HTTP admission remains `pending`
+  and signed writes stay gated. The archived artifact digest is not independent current
+  host attestation. See the [baseline evidence](baseline.md).
 - Mainnet: no live rhovision rholo mainnet; the profile is read-only, refuses deploys, and
   points at `networks/mainnet.activation.json` for the unmet prerequisites.
 
 ## Testnet baseline
 
-The client release publishes no verified application roots for the December 4 genesis.
+The current client release publishes no verified application roots for the reviewed current genesis.
 Earlier candidate addresses belong to an earlier chain. See the [public testnet baseline](baseline.md)
 for blockers and approval checkpoints.
 

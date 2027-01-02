@@ -4,7 +4,7 @@
 > `tools/check_spec_coverage.py`. Edit the inputs, then run `make spec-render`.
 > Hand edits to this page fail the checker.
 
-- Classified files: 505 (68 governing documents, 437 code surfaces, 0 exclusions).
+- Classified files: 511 (72 governing documents, 439 code surfaces, 0 exclusions).
 - Commitments: 157 (157 with executable evidence, 0 with an owned gap).
 
 | Claim | Domain | Norm | Owners | Evidence | Status |

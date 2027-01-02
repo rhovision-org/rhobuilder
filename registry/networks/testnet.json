@@ -2,9 +2,9 @@
   "schema": "rhobuilder.network/v1",
   "network": "testnet",
   "chain": "rholo",
-  "networkId": "testnet-c21611d1de2d748",
+  "networkId": "testnet-b8ff68fc33437e42",
   "shardId": "/testnet",
-  "genesisBlockHash": "c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3",
+  "genesisBlockHash": "b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919",
   "endpoint": "https://testnet.rhobot.net",
   "status": "live",
   "deploy": "gated",
@@ -17,9 +17,9 @@
     "limit": 8000000
   },
   "observed": {
-    "nodeBuild": "f7517ee122689f29a1448380dd881e30d3b44b5d",
-    "networkId": "testnet-c21611d1de2d748",
-    "genesisBlockHash": "c21611d1de2d748727489cca89fdaed7e9187f0235e7e10f41bff6ec6b7acdd3"
+    "nodeBuild": "9c108dc299905992e50d0410cd645ef9009185f5",
+    "networkId": "testnet-b8ff68fc33437e42",
+    "genesisBlockHash": "b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919"
   },
   "roots": {
     "r-cash": {
