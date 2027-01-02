@@ -99,7 +99,7 @@ The `networkId`, `shardId`, `genesisBlockHash`, `nodeBuild` and `faucet` checks 
 `ok`. At capture the node reported height 35 and finalized height 31; only the identity
 fields above are durable.
 
-The pinned client release (`registry/networks/testnet.release.json`) records `sourceSha`
+The archived December 4 client release (`registry/networks/history/testnet-c21611d1.release.json`) records `sourceSha`
 `f7517ee122689f29a1448380dd881e30d3b44b5d` and `binarySha256`
 `0a2b7fdce8ba9036b40e58a05bde46e2b1a7a8799e1ef94fa5f8b3ceb31c6b35`; its evidence is
 [rholo#686](https://github.com/rhovision-org/rholo/issues/686#issuecomment-7401014429).
@@ -116,6 +116,30 @@ preview with no key load, signed bytes or POST.
 
 This is a read-only identity qualification, not a deploy or signing record. It does not
 satisfy the signed-path checks above.
+
+### December 31 current chain identity (read-only)
+
+The December 4 chain and release above are historical. The current network is
+`testnet-b8ff68fc33437e42`, shard `/testnet`, genesis
+`b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919`.
+Public topology and block zero agreed at 12:07 UTC on 2026-12-31; four direct
+validator status responses at 11:48:59 UTC reported build
+`9c108dc299905992e50d0410cd645ef9009185f5`, tip 1464 and finalized 1460.
+This is a node self-report, not an independent current host executable attestation.
+
+The current client release record names the archived build artifact from
+[Rholo run 51781733163](https://github.com/rhovision-org/rholo/actions/runs/51781733163),
+artifact ID 17847661172, ZIP SHA-256
+`cf53e922ebfcc6525d76413ba463693a60bdf55d239de1da33488c21f3df7812`,
+ELF SHA-256 `2cafbcd5760ef6ffc97051e26d7d5ef4035e22c4b2436630b1610a63e97d69c2`,
+and [Jim's December 25 operator record](https://github.com/rhovision-org/rholo/issues/789#issuecomment-8067002965).
+The digest identifies the independently verified archived binary; it is not a new
+measurement of each running host. See also [the operator issue](https://github.com/rhovision-org/rholo/issues/729).
+
+HTTP admission remains pending in the release record, deployment remains gated,
+the install manifest is empty/not installed, every application Root remains
+missing/unverified, and both campaign templates remain unapproved. No current
+builder chain probe, signed install, funding, Root verification or rollout is claimed.
 
 ## What is implemented
 
