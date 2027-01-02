@@ -3,7 +3,7 @@
 Change ID: SEC-2026-12-23-BRAND-ARTWORK
 Risk class: Routine (static images; no change to authentication, keys, wallets, networks or instance isolation)
 KS invariants: KS-1, KS-2, KS-3, KS-4, KS-5, KS-6, KS-7 unchanged
-Assets and trust boundaries: SVG files supplied by rhovision, without scripts, event handlers or external links; one new public static route, `/rhobuilder-ui/rhobuilder-wordmark.svg`, beside the two existing icon routes
+Assets and trust boundaries: SVG files supplied by rhovision, stripped of their XML prolog and DOCTYPE (no external DTD reference) and without scripts, event handlers or external links; one new public static route, `/rhobuilder-ui/rhobuilder-wordmark.svg`, beside the two existing icon routes
 Data flow: the studio serves the images from `agents/deepseek/ui/assets`; no user data is read or sent
 Alternatives considered: inlining the lettering in the client (rejected: the existing brand assets are served files)
 Rollout flag: none

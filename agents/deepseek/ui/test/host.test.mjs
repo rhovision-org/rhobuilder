@@ -735,7 +735,7 @@ test('static brand assets are served', async () => {
     assert.equal(readFileSync(new URL(copy, import.meta.url), 'utf8'), icon, copy)
   }
   const body = await favicon.resource()
-  assert.match(await body.text(), /<svg/)
+  assert.equal(await body.text(), icon)
   assert.equal(body.headers.get('content-type'), 'image/svg+xml')
 })
 
