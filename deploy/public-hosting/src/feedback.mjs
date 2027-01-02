@@ -130,23 +130,30 @@ export function createFeedback({
     accepted = accepted.filter((entry) => entry.at > time - HOUR_MS);
   }
 
+  function checkLimits(address) {
+    const mine = accepted.filter((entry) => entry.address === address).length;
+    if (mine >= perAddressPerHour || accepted.length >= perHour) {
+      throw new Refusal(429, "Too much feedback has been sent recently.");
+    }
+    if (store.feedbackCounts().total >= maxStored) {
+      throw new Refusal(503, "The feedback inbox is full.");
+    }
+  }
+
   return {
     challenge: () => createChallenge(secret, now()),
     async submit(fields, address) {
       const feedback = readFeedback(fields);
+      prune();
+      // Refuse over-limit senders before the expensive proof derivation.
+      checkLimits(address);
       const proof = await verifyPayload(fields.altcha, secret, now());
       // No await below, so one proof stores one message and the limits cannot be raced.
       prune();
       if (!proof || used.has(proof.signature)) {
         throw new Refusal(400, "The spam check expired or was not completed.");
       }
-      const mine = accepted.filter((entry) => entry.address === address).length;
-      if (mine >= perAddressPerHour || accepted.length >= perHour) {
-        throw new Refusal(429, "Too much feedback has been sent recently.");
-      }
-      if (store.feedbackCounts().total >= maxStored) {
-        throw new Refusal(503, "The feedback inbox is full.");
-      }
+      checkLimits(address);
       store.addFeedback(feedback);
       used.set(proof.signature, proof.expiresAt);
       accepted.push({ address, at: now() });

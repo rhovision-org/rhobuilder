@@ -87,6 +87,7 @@ test("feedback is limited per address, per hour and in total", async (t) => {
   const send = (address) => submit({ altcha: solve(feedback.challenge()) }, address);
   await send("192.0.2.1");
   await assert.rejects(send("192.0.2.1"), refused(429));
+  await assert.rejects(submit({ altcha: "bogus" }, "192.0.2.1"), refused(429));
   await send("192.0.2.2");
   await assert.rejects(send("192.0.2.3"), refused(429));
   time += 61 * 60 * 1000;
