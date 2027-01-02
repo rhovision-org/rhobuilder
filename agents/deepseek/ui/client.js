@@ -84,7 +84,18 @@ function BrandMark({ size = 26 }) {
     alt: 'rhobuilder',
     width: size,
     height: size,
-    style: { display: 'block', borderRadius: Math.round(size * 0.24) },
+    style: { display: 'block' },
+  })
+}
+
+// The lettering of the rhobuilder logo, sized to sit beside the 24px BrandMark as drawn.
+function BrandName() {
+  return h('img', {
+    src: '/rhobuilder-ui/rhobuilder-wordmark.svg',
+    alt: 'rhobuilder',
+    width: 102,
+    height: 17.5,
+    style: { display: 'block' },
   })
 }
 
@@ -124,7 +135,7 @@ function Wordmark({ size = 30, compact = false }) {
       alt: '',
       width: size,
       height: size,
-      style: { display: 'block', borderRadius: Math.round(size * 0.24) },
+      style: { display: 'block' },
     }),
     h(
       'div',
@@ -7259,9 +7270,7 @@ window.__ModuleLoader__.load({
           // A build without the settings shell keeps its own title.
         }
         register('sidebar.brand.mark', { name: 'sidebar.brand.mark' }, BrandMark)
-        register('sidebar.brand.name', { name: 'sidebar.brand.name' }, () =>
-          h('span', { style: { fontWeight: 700, color: INK } }, 'rhobuilder'),
-        )
+        register('sidebar.brand.name', { name: 'sidebar.brand.name' }, BrandName)
         register(
           'sidebar.panellist',
           { name: 'sidebar.panellist', id: 'rhobuilder-studio', order: 9, label: 'Studio' },

@@ -7,6 +7,7 @@
      nginx location in deploy/feedback/README.md, step 4. The form calls GET <address>/challenge
      and POST <address>/send. Until the relay is installed, the form offers an email instead. -->
 <meta name="feedback-endpoint" content="https://build.rholo.org/feedback-api">
+<link rel="icon" type="image/svg+xml" href="rhobuilder-icon.svg">
 <title>Feedback and suggestions — rhobuilder</title>
 <style>
 :root{color-scheme:light dark;--ink:#1f2328;--paper:#fbfaf7;--field:#fff;--line:#8b867a;--muted:#5b6472;--brand:#0f766e;--on-brand:#fff;--error:#b42318}
@@ -30,11 +31,7 @@ a{color:var(--brand)}
 </head>
 <body>
 <main>
-<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="rhobuilder">
-  <rect width="64" height="64" rx="15" fill="#0f766e"/>
-  <path d="M17 46V18h13.5c7 0 11.5 4 11.5 10.2 0 5.1-3 8.7-7.8 9.8L42 46h-8.2l-6.7-7.8H24V46h-7zm7-13.7h6.2c3 0 4.7-1.4 4.7-3.9 0-2.4-1.7-3.8-4.7-3.8H24v7.7z" fill="#ffffff"/>
-  <circle cx="47" cy="18" r="5" fill="#f59e0b"/>
-</svg>
+<img class="logo" src="rhobuilder-icon.svg" alt="rhobuilder" width="72" height="72">
 <h1>Feedback and suggestions</h1>
 <noscript><p>This form needs JavaScript. You can email <a href="mailto:rhobuilder@rhovision.org">rhobuilder@rhovision.org</a> instead.</p></noscript>
 <form id="form">

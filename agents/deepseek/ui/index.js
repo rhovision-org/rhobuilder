@@ -3131,6 +3131,11 @@ export function apply(ctx, config = {}) {
   })
   web.register({
     kind: 'exact',
+    path: '/rhobuilder-ui/rhobuilder-wordmark.svg',
+    resource: staticAsset('rhobuilder-wordmark.svg', 'image/svg+xml'),
+  })
+  web.register({
+    kind: 'exact',
     path: '/rhobuilder/signed-out',
     handler: (req, res) => {
       signedOutHandler(req, res, config)
